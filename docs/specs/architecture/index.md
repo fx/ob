@@ -125,6 +125,8 @@ package.json
 - Production source MUST live under `src/`. Tests MUST live under `test/` mirroring the `src/` layout.
 - New top-level directories MUST NOT be added without a change document amending this spec.
 
+Repo-owned gate scripts (`test/check-coverage.ts`, `test/check-comments.ts`) live under `test/` for that reason, named without `.test.ts` so `bun test` does not collect them.
+
 ### Shared Service Core
 
 REST and MCP MUST be two interfaces to the same functionality, not two implementations of the same functionality. Concretely:
@@ -154,7 +156,7 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 - The image MUST `EXPOSE 3000` and define `HEALTHCHECK` against `GET /healthz`.
 - The image MUST NOT bake any secrets.
 - The runtime stage's apt packages (`tini`, `curl`, `ca-certificates`) MUST be installed unpinned. Debian removes superseded versions from the archive on every point release, so an exact `=<version>` pin turns into `E: Version '...' was not found` and breaks every build — including unrelated PRs — until someone hand-edits the string. apt-level reproducibility is deliberately traded for build resilience; image reproducibility instead rests on the base images, which MUST be pinned by multi-arch index digest (`NODE_DIGEST`, `BUN_DIGEST`), each changed together with its version ARG, and on the toolchain build ARGs (`NODE_VERSION`, `BUN_VERSION`, `OBSIDIAN_HEADLESS_VERSION`), which MUST stay pinned to an exact version.
-- Hadolint's DL3008 ("pin versions in apt get install") MUST therefore be suppressed narrowly, via an inline `# hadolint ignore=DL3008` directive on the affected instruction. It MUST NOT be disabled repo-wide. The directive MUST be the bare form with its justification in the adjacent comment — hadolint 2.12 (the version CI installs) does not parse a same-line reason.
+- Hadolint's DL3008 ("pin versions in apt get install") MUST therefore be suppressed narrowly, via a bare `# hadolint ignore=DL3008` directive line on the affected instruction. It MUST NOT be disabled repo-wide. The directive carries no reason and no comment sits beside it (see [Code Comments](#code-comments)); the reason is the bullet above. hadolint 2.12 (the version CI installs) does not parse a reason on the directive line anyway.
 
 ### Testing & Lint
 
@@ -162,10 +164,40 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 - Coverage MUST be measured by `bun test --coverage` and MUST report ≥ 100% line and branch coverage on `src/` for CI to pass. New code without tests is a defect.
 - Network calls to Obsidian's servers and to OpenAI MUST be mocked in unit tests. LanceDB MUST be exercised with a real store rooted in a `Bun.tmpdirSync()` directory — it is embedded, so isolation is cheap.
 - The `ob` binary MUST be exercised in at least one integration test per top-level change (a smoke test that runs `ob --help` and asserts exit 0). Tests MUST NOT call `ob login`, `ob sync-setup`, or `ob sync` against real Obsidian servers.
-- Biome MUST be the only linter and formatter. `biome.json` MUST extend `recommended`, enable `noExplicitAny`, and ignore: `node_modules/`, `dist/`, `data/`, `coverage/`, `*.md`, `bun.lockb`, lockfiles, `site/`, and any path under `vault/`.
+- Biome MUST be the only third-party linter and formatter for TypeScript and JavaScript. `bun run lint` runs Biome, the repo-owned comment checker (see [Code Comments](#code-comments)), and hadolint on the `Dockerfile`; each failing blocks merge. `biome.json` MUST extend `recommended`, keep `noExplicitAny` an error, turn `complexity/noUselessConstructor` off, and ignore: `node_modules/`, `dist/`, `data/`, `coverage/`, `*.md`, `bun.lockb`, lockfiles, `site/`, and any path under `vault/`.
 - TypeScript MUST be type-checked in CI via `tsc --noEmit`. A failing type-check MUST block merge.
-- `// @ts-expect-error`, `// biome-ignore`, and `// eslint-disable*` MUST carry a one-line justification on the same comment.
+- A lint or type error MUST be fixed in the code, or settled for the whole repo by a rule setting in `biome.json` whose reason is recorded in this section. Inline suppressions (`biome-ignore`, `@ts-expect-error`, `@ts-ignore`, `eslint-disable`) are comments and are not allowed.
 - For every capability exposed by both REST and MCP, a **parity test** MUST exist that drives both adapters with the same inputs against the same fixture vault and asserts structurally identical successful payloads (modulo each adapter's transport envelope) and identical error `code`s on failure. Parity tests live under `test/parity/`.
+
+`complexity/noUselessConstructor` is off because Bun's coverage counts a synthesised constructor as an uncovered function, so a class whose constructor only calls `super` declares it explicitly to stay at 100%.
+
+### Code Comments
+
+Tracked code and config files carry no comments. Code states intent through names, types and structure; a test pins behaviour; a contract, or a constraint a maintainer would otherwise break, is written in the spec that owns the area — a contract in its normative section, anything else as Design prose — and a fact a spec already states is not repeated. Everything else is deleted.
+
+- **Covered**, decided by tracked path: `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`, `.css`, `.html`, `.yml`, `.yaml`, `.toml`, `.sh`, `Dockerfile`, `Makefile`, and `.gitignore`, `.dockerignore` and `.npmrc` files. Nothing else is covered: not `docs/`, Markdown, `.env.example` (its comments are its documentation), lockfiles, JSON, files under `test/fixtures/`, or generated files such as `CHANGELOG.md`.
+- A covered file MUST NOT contain a comment, other than exactly these: a shebang on line 1; `# syntax=…` on line 1 of a `Dockerfile`; and a `Dockerfile` line consisting only of `# hadolint ignore=<rules>`. The ban includes suppressions, TODOs, license headers, JSDoc, JSX comments (`{/* … */}`), comments inside a `<script>` or `<style>` block of an HTML file, and comment lines inside scripts embedded in YAML (a workflow's `run:` block).
+- `bun run lint` MUST fail while any covered file has a comment, and print `path:line` for each one. A `//`, `/*`, `#` or `<!--` inside a string, template literal, regular expression, URL or JSX text is not a comment and MUST NOT be reported.
+- `site/` is covered although CI skips site-only changes, so the Pages workflow MUST run the comment checker on every run, and a violation fails its build job before anything is deployed.
+
+#### Scenario: A comment fails lint
+
+- **GIVEN** a tracked `src/vault/files.ts` whose line 12 ends with `// fast path`
+- **WHEN** `bun run lint` runs
+- **THEN** it prints `src/vault/files.ts:12` and exits non-zero
+
+#### Scenario: Comment syntax inside a literal is not a comment
+
+- **GIVEN** tracked files containing only `const u = "http://x/#a";`, ``const t = `/* ${x} */`;``, `const r = /\/\//;`, and `<p>// hi</p>` in a `.tsx` file
+- **WHEN** the comment checker runs
+- **THEN** it reports nothing
+
+#### Scenario: The allowed directives pass
+
+- **GIVEN** a `Dockerfile` whose line 1 is `# syntax=docker/dockerfile:1.7` and which has a bare `# hadolint ignore=DL3008` line above one `RUN`
+- **WHEN** the comment checker runs
+- **THEN** it reports nothing for the `Dockerfile`
+- **AND** a `# hadolint ignore=DL3008 apt pins dropped` line, or a `# syntax=` line anywhere but line 1, is reported
 
 ### Observability
 
@@ -275,3 +307,4 @@ process.on("SIGINT", shutdown);
 | 2026-10-15 | Observability: `/healthz` now fails on persistent sync failure — a `failed` vault, or `consecutiveFailures` at `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD` — reversing 0015's dependency-free rule, with the rationale recorded; it still never reflects indexer state or reads blocking state, and sync health never gates request handling. Config table gains `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD`, and the `OB_SYNC_*` row gains `OB_SYNC_MAX_CRASHES` / `OB_SYNC_MAX_STALL_KILLS`. | [Change 0017](../../changes/0017-sync-liveness.md) |
 | 2026-11-14 | Build & Container: every `FROM` now pins its base image by multi-arch index digest (`NODE_DIGEST` for `node:${NODE_VERSION}-bookworm-slim`, `BUN_DIGEST` for `oven/bun:${BUN_VERSION}`), so a republished tag cannot change the image. Each digest is bumped or overridden together with its version ARG, and the digests join the toolchain ARGs as the basis for image reproducibility. | — |
 | 2026-11-15 | Policy change: CI's Codecov upload now authenticates via GitHub OIDC (fork PRs fall back to Codecov's tokenless upload), so no `CODECOV_TOKEN` secret is needed; it runs in a separate `coverage` job, which holds the workflow's only `id-token: write` grant and runs no project code, and an upload failure now fails `CI / coverage` (`fail_ci_if_error: true`, no `continue-on-error`) so coverage silently going to the wrong place or nowhere is caught. Supersedes the token auth and non-blocking-upload details recorded in [0009 — CI test suite](../../changes/0009-ci-test-suite.md), which stands as the historical record of the original decision. | — |
+| 2026-12-15 | Policy change: tracked code and config files carry no comments (new [Code Comments](#code-comments) section), enforced by a repo-owned checker in `bun run lint` and in the Pages workflow. Inline suppressions are no longer allowed: errors are fixed in code or settled by a `biome.json` rule setting with its reason recorded here, and `complexity/noUselessConstructor` is turned off. Biome stays the only third-party linter for TypeScript; the DL3008 directive is bare with its reason in Build & Container. Supersedes the same-comment justification rule recorded in earlier change documents, which stand as the historical record. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
