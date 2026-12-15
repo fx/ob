@@ -108,7 +108,7 @@ The path tools' descriptions MUST state that they work on files and folders alik
 `search` MUST document in its tool description that it ranks Markdown content only; binary files are not embedded in v1. The description MUST also state: default `mode: "hybrid"` blends vector and full-text retrieval and is the right choice for almost every query; pass `mode: "vector"` only for pure-semantics evaluation; pass `mode: "fts"` only for exact-phrase / proper-noun queries where you've confirmed semantics aren't needed. The other knobs (`threshold`, `mmrLambda`, `maxPerPath`) are tuning levers; the defaults are good.
 
 - Every tool MUST validate its input via a Zod schema and return an `isError` result with `code: "invalid_input"` and the validation message on failure.
-- Every tool MUST translate underlying errors using the same `code` set as the REST error model (`vault_not_found`, `not_found`, `invalid_path`, etc.).
+- Every tool MUST translate underlying errors using the same `code` set as the REST error model (`vault_not_found`, `not_found`, `invalid_path`, etc.). An unexpected error MUST be reported as `internal` with a generic message, never its own text. A call to an unregistered tool name returns `not_found`.
 - Tools MUST NOT block on long-running work other than the underlying read/write/embed call; long indexing operations are not exposed.
 
 #### Scenario: Read a missing file
@@ -176,6 +176,8 @@ The path tools' descriptions MUST state that they work on files and folders alik
   - `resources/list` MUST page through documents per vault (one page per call, cursor returned).
   - Resource URIs MUST take the form `obvault://<slug>/<path>`.
   - `resources/read` of an `obvault://` URI MUST return the document text with `mimeType: "text/markdown"`.
+  - Only Markdown files are listed. A page is taken over all files before the rest are dropped, so it can hold fewer resources than the page size, even none, and still carry a cursor. The cursor is opaque; one naming a vault that is no longer configured ends the listing.
+  - A `resources/read` of a URI that does not address a Markdown document in a configured vault MUST fail with JSON-RPC error `-32002` whose `data.code` is `"not_found"`. Any other failure surfaces as a generic JSON-RPC server error.
 
 ### Capabilities
 
@@ -231,9 +233,25 @@ export const readFile = (deps: Deps) => ({
 });
 ```
 
+The advertised `inputSchema` is the input side of the Zod schema, so a field with a default stays optional on the wire. A success is a single text content block holding the JSON payload, not structured content, so parity tests compare it with the REST body directly.
+
 ### Shared core with REST
 
 All tool handlers MUST call into the same internal service modules used by REST handlers (e.g. `src/vault/files.ts`). The HTTP route and the MCP tool MUST be thin adapters; behavior parity is enforced by sharing code, not by re-implementing.
+
+### Sessions
+
+- Each session gets its own SDK server, because the SDK binds a server to one transport. The tool registry and resource handler are shared: built once for the unscoped mount and once per scope. Per-scope surfaces sit in a least-recently-used cache of 64 entries, because the cache key is client-controlled URL text; an evicted surface is rebuilt on its next request, which needs no I/O.
+- A request with a missing, unknown or wrong-scope session id is rejected before any transport or server is allocated, with the envelopes the SDK itself would send (`400` / `-32000` for a missing id, `404` / `-32001` for an unknown one), so a flood of bad requests allocates nothing. A `POST` without a session id is taken to be `initialize`; any other body gets the SDK's "Server not initialized" error.
+- Ending a session (`DELETE`, or the transport closing) also closes its server. The SDK closes only the transport, and the server's handlers would otherwise outlive the session. A failed close is logged.
+- `POST` answers are always one-shot JSON, because no tool streams; `GET` still opens the SSE stream.
+- A tool call's abort signal fires on `notifications/cancelled` and when the session closes, and `grep` treats it as the client cancelling. The call's arrival, which starts `grep`'s 5-second budget, is taken when the `tools/call` reaches the server, before the scope-root check runs.
+
+### Scoped confinement
+
+- A scoped session is confined by re-rooting its vault at the scope root. Every service-core operation resolves and guards paths against the root it is handed, so all of them stay inside the scope and report scope-relative paths with no scope logic of their own. The indexer is the one dependency translated explicitly, because it stores vault-relative paths: the prefix is added to every path going in and stripped from every path coming out, and a result outside the scope, such as a stale entry, is dropped. Indexability is judged on the vault-relative path, so a session scoped under `node_modules/pkg` still cannot index its notes.
+- The index's path filters match by string prefix, so the forced search and tag filter is the prefix plus a trailing `/` (scope `agents/a` must not match `agents/ab/`), and a caller's own path prefix is validated and nested under it. The vault-root scope forces no filter, since an indexed path never starts with `/`.
+- The per-operation symlink guards stop at the root they are handed, so the span between the scope root and the vault root is walked separately, before any argument is handled. A scope root that does not exist yet passes: the scope lists as empty and its first write creates it. The walk's own errors are never passed on, because they carry the prefix or an absolute path. During a session, a symlinked root becomes `invalid_path` naming `.` for a tool and `not_found` for a resource, while a permission or I/O failure becomes an internal error, so an operational fault is not reported as the client's bad path. At `initialize`, either failure is the invalid-scope `400`.
 
 ## Constraints
 
@@ -268,3 +286,4 @@ All tool handlers MUST call into the same internal service modules used by REST 
 | 2026-11-09 | New `move` (links rewritten by default) and `copy` tools mirroring the REST `:move` / `:copy` routes, with scoped-session rules for both paths and for link rewriting. | [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-11-09 | New read-only `list_tags` tool. | [Change 0021](../../changes/0021-list-tags.md) |
 | 2026-11-09 | New read-only `grep` tool. | [Change 0022](../../changes/0022-grep.md) |
+| 2026-12-15 | Knowledge moved from code comments: unexpected and unknown-tool errors, resource listing and read errors, and new Design sections on sessions (per-session server, scope cache, early rejection, teardown, cancellation and `grep`'s arrival time) and scoped confinement (re-rooting, indexer translation, trailing-slash filters, scope-root check errors). | [Change 0023](../../changes/0023-zero-code-comments.md) |
