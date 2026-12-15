@@ -1,11 +1,3 @@
-/**
- * Move, copy, and the writers against the REAL indexer (LanceDB store, real
- * watcher, a controllable embedder): `reindex` failures reach every
- * response's `indexed`, reindexes run under the path's lock so a concurrent
- * PUT always wins, an outside writer's recreated old path is reconciled by
- * the watcher, and moved notes are re-embedded under their new path.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +30,6 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 
 interface ControlledEmbedder extends Embedder {
   texts: string[];
   fail: boolean;
-  /** When set, an embed of a text containing this marker waits for `release()`. */
   holdOn: string | null;
   held: Promise<void>;
   release(): void;
@@ -116,7 +107,6 @@ async function fixture(
     mkdirSync(join(root, rel, ".."), { recursive: true });
     writeFileSync(join(root, rel), content);
   };
-  /** The indexed text for `path`, from a search filtered to it. */
   const rowText = async (path: string): Promise<string> => {
     const hits = await indexer.search("v", "anything", { filter: { pathPrefix: path }, limit: 20 });
     return hits
@@ -195,7 +185,6 @@ describe("reindexes run under the path's lock", () => {
           ? movePath(fx.deps, "v", "a.md", { destination: "b.md", updateLinks: false })
           : copyPath(fx.deps, "v", "a.md", { destination: "b.md" });
       await fx.embedder.held;
-      // The reindex of `b.md` is mid-embed, holding `b.md`'s lock.
       const putDone = writeFile(fx.deps, "v", "b.md", {
         kind: "markdown",
         content: "# B\n\nFRESH-CONTENT",
@@ -231,14 +220,11 @@ describe("move indexing against the real index", () => {
       ...fx.deps,
       hooks: {
         beforeStep: async (site) => {
-          // No ob lock: an outside writer, right after the publish.
           if (site === "move.afterPublish") fx.put("a.md", "# A\n\nNEW-CONTENT");
         },
       },
     };
     await movePath(deps, "v", "a.md", { destination: "b.md" });
-    // Eventually consistent: once the watcher processed the change, the
-    // rows reflect the new content.
     await waitFor(async () => (await fx.rowText("a.md")).includes("NEW-CONTENT"));
     expect(await fx.rowText("a.md")).not.toContain("OLD-CONTENT");
   }, 20_000);

@@ -1,10 +1,3 @@
-/**
- * Extra transport tests covering the orphan-session branches in
- * `buildMcpRoutes`: GET / DELETE without `Mcp-Session-Id` AND with an
- * unknown id. These keep `src/mcp/index.ts` at 100% line + function
- * coverage.
- */
-
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { makeMcpFixture } from "./helpers.ts";
@@ -65,10 +58,6 @@ test("DELETE /mcp with an unknown session id → 404 -32001", async () => {
 });
 
 test("stale Mcp-Session-Id short-circuits without allocating a new session", async () => {
-  // The fast-path for unknown / missing session ids must NOT call
-  // `randomUUID` — that would imply a fresh transport+server got built
-  // just to let the SDK 4xx. Use the randomUUID override as a probe; if
-  // it's never invoked the fast path held.
   const { buildMcpRoutes } = await import("../../src/mcp/index.ts");
   const fx = await makeMcpFixture({ label: "tx-fast-path" });
   cleanup.push(fx.stop);
@@ -85,7 +74,6 @@ test("stale Mcp-Session-Id short-circuits without allocating a new session", asy
   const { Hono } = await import("hono");
   const app = new Hono();
   app.route("/mcp", sub);
-  // Stale POST sid → fast-path 404, no allocation.
   const stalePost = await app.request("/mcp", {
     method: "POST",
     headers: { accept: ACCEPT, "content-type": "application/json", "mcp-session-id": "ghost" },
@@ -96,13 +84,11 @@ test("stale Mcp-Session-Id short-circuits without allocating a new session", asy
   expect(staleBody.error.code).toBe(-32001);
   expect(staleBody.error.message).toBe("Session not found");
 
-  // GET without sid → fast-path 400, no allocation.
   const noGet = await app.request("/mcp", { method: "GET" });
   expect(noGet.status).toBe(400);
   const noGetBody = (await noGet.json()) as { error: { code: number } };
   expect(noGetBody.error.code).toBe(-32000);
 
-  // DELETE with stale sid → fast-path 404, no allocation.
   const delStale = await app.request("/mcp", {
     method: "DELETE",
     headers: { "mcp-session-id": "ghost" },
@@ -111,10 +97,7 @@ test("stale Mcp-Session-Id short-circuits without allocating a new session", asy
   expect(uuidCalls).toBe(0);
 });
 
-test("randomUUID override is exercised by the route deps shape", async () => {
-  // The route-builder accepts a `randomUUID` override (used for
-  // deterministic tests). Confirm by initialising with a stub generator and
-  // asserting the generated session id matches.
+test("a randomUUID override supplies the session id", async () => {
   const { buildMcpRoutes } = await import("../../src/mcp/index.ts");
   const fx = await makeMcpFixture({ label: "tx-rid" });
   cleanup.push(fx.stop);
@@ -146,9 +129,6 @@ test("randomUUID override is exercised by the route deps shape", async () => {
 });
 
 test("transport.onerror logs to the configured logger", async () => {
-  // Trigger a transport error by sending an unparseable JSON body. The SDK
-  // calls `onerror` which logs; we capture the warn line via a fixture
-  // logger.
   const { buildMcpRoutes } = await import("../../src/mcp/index.ts");
   const { Hono } = await import("hono");
   const fx = await makeMcpFixture({ label: "tx-onerr" });
@@ -173,9 +153,6 @@ test("transport.onerror logs to the configured logger", async () => {
     headers: { accept: ACCEPT, "content-type": "application/json" },
     body: "not json",
   });
-  // SDK returns 400 with JSON-RPC parse-error -32700 when the body is
-  // unparseable. Pin both so a future SDK upgrade has to acknowledge any
-  // change.
   expect(r.status).toBe(400);
   const body = (await r.json()) as { error: { code: number } };
   expect(body.error.code).toBe(-32700);
@@ -183,9 +160,6 @@ test("transport.onerror logs to the configured logger", async () => {
 });
 
 test("a rejected server.close() on session teardown is logged, not thrown", async () => {
-  // Teardown is fire-and-forget (`disposeServer`): the SDK does not await the
-  // `onsessionclosed` callback, so a failing `Server.close()` has no caller to
-  // surface to and must be logged instead.
   const { buildMcpRoutes } = await import("../../src/mcp/index.ts");
   const { Hono } = await import("hono");
   const fx = await makeMcpFixture({ label: "tx-close-fail" });
@@ -232,7 +206,6 @@ test("a rejected server.close() on session teardown is logged, not thrown", asyn
       headers: { "mcp-session-id": sid ?? "" },
     });
     expect(del.status).toBe(200);
-    // The rejection is handled on a later microtask; let it settle.
     await new Promise((r) => setTimeout(r, 0));
     expect(close).toHaveBeenCalled();
   } finally {

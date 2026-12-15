@@ -1,7 +1,3 @@
-/**
- * MCP tool: `vault_status`. Mirrors `GET /v1/vaults/:slug`.
- */
-
 import { z } from "zod";
 import { VaultNotFoundError } from "../../errors.ts";
 import { type StatusDeps, vaultStatus } from "../../vault/status.ts";
@@ -16,8 +12,6 @@ export function vaultStatusTool(deps: StatusDeps): ToolDefinition {
     Input,
     async (args) => {
       const status = vaultStatus(deps, args.vault);
-      // The service core returns null on unknown slugs; the typed error
-      // translates to the same `vault_not_found` code REST uses.
       if (status === null) throw new VaultNotFoundError(args.vault);
       return status;
     },

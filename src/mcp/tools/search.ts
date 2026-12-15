@@ -1,8 +1,3 @@
-/**
- * MCP tool: `search`. Mirrors `POST /v1/vaults/:slug/search`. Ranks Markdown
- * content only — binaries are not embedded in v1.
- */
-
 import { z } from "zod";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { search } from "../../vault/search.ts";

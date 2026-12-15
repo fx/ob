@@ -1,13 +1,3 @@
-/**
- * Unit tests for `src/mcp/scope.ts`.
- *
- * Every containment assertion drives the REAL `safeJoin` /
- * `assertSafeRelativePath` / `assertNotSymlinkEscape` against REAL on-disk
- * tmpdirs — no `fs` mocking — matching `test/vault/files.test.ts`. The only
- * doubles here are the supervisor and the indexer, which are process-level
- * services with no filesystem semantics of their own.
- */
-
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,10 +36,6 @@ import type { VaultDescriptor } from "../../src/vault/files.ts";
 import { deletePath, listPaths } from "../../src/vault/paths.ts";
 import { type StatusDeps, listVaults, vaultStatus } from "../../src/vault/status.ts";
 import { makeVaultStatus } from "../helpers/vaultStatus.ts";
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 interface IndexerCalls {
   readonly reindex: { slug: string; path: string }[];
@@ -112,18 +98,12 @@ interface ScopeFixture {
   readonly statusDeps: StatusDeps;
   readonly dataDir: string;
   readonly calls: IndexerCalls;
-  /** Absolute root of a configured vault. */
   root(slug: string): string;
   setHits(hits: readonly SearchHit[]): void;
   setTags(listing: TagListing): void;
-  /** Vault-relative paths the fake index holds; `indexedPaths` filters them by prefix. */
   setIndexed(paths: readonly string[]): void;
 }
 
-/**
- * Build real vault roots under a tmpdir plus a recording supervisor/indexer.
- * `slugs[0]` is the vault the tests scope into.
- */
 function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
   const dataDir = mkdtempSync(join(tmpdir(), "ob-scope-"));
   for (const s of slugs) mkdirSync(join(dataDir, "vaults", s), { recursive: true });
@@ -150,7 +130,6 @@ function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
       calls.reindex.push({ slug: s, path: p });
       return { indexed: true };
     },
-    // The drop guard is re-checked inside the drop, on the REAL vault root.
     drop: async (s, p, opts) => {
       if (opts?.unlessIndexable === true) {
         calls.isIndexable.push({ slug: s, path: p });
@@ -173,7 +152,6 @@ function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
       calls.indexedPaths.push({ slug: s, prefix });
       return indexed.filter((p) => p.startsWith(prefix));
     },
-    // The real predicate on the REAL vault root, as the real indexer does.
     isIndexable: async (s, p) => {
       calls.isIndexable.push({ slug: s, path: p });
       return isIndexablePath(root(s), p);
@@ -211,26 +189,14 @@ function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
   };
 }
 
-/** Every configured slug in the fixtures below. */
 const hasV = (s: string): boolean => s === "v";
 
-/**
- * A path component past POSIX `NAME_MAX` (255). `lstat` on it fails
- * ENAMETOOLONG on every filesystem and for every user, which makes it the one
- * deterministic way to drive `assertNotSymlinkEscape`'s raw-rethrow branch —
- * a `chmod 000` EACCES fixture would silently stop failing when the suite runs
- * as root.
- */
 const LONG_SEGMENT = "a".repeat(300);
 
 function expectOk(result: ReturnType<typeof parseScope>): McpScope {
   if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.rejection)}`);
   return result.scope;
 }
-
-// ---------------------------------------------------------------------------
-// parseScope
-// ---------------------------------------------------------------------------
 
 describe("parseScope", () => {
   test("resolves slug + multi-segment prefix", () => {
@@ -244,8 +210,6 @@ describe("parseScope", () => {
   });
 
   test("a prefix of only `.` and empty segments is the vault-root scope", () => {
-    // `assertSafeRelativePath` rejects `""`, so the vault-root scope must
-    // never be routed through it.
     const scope = expectOk(parseScope(["v", ".", "", "."], hasV));
     expect(scope.prefix).toBe("");
   });
@@ -275,29 +239,16 @@ describe("parseScope", () => {
   });
 
   test("scope keys distinguish a prefix from a longer one sharing its bytes", () => {
-    // The boundary case a per-scope registry memo actually has to survive:
-    // `agents/a` and `agents/ab` share a byte prefix and must not share a key.
     expect(scopeKey({ slug: "v", prefix: "agents/a" })).not.toBe(
       scopeKey({ slug: "v", prefix: "agents/ab" }),
     );
   });
 
   test("no reachable scope can put NUL in either key field", () => {
-    // The NUL separator is unambiguous only because neither field can contain
-    // it. It is worth being precise about what that does and does NOT mean:
-    // `scopeKey({slug:"v",prefix:"a"})` and `scopeKey({slug:"v\0a",prefix:""})`
-    // ARE equal — the guarantee is that the second is unreachable, not that
-    // the two keys differ. Assert the reachability side directly.
-    //
-    // Prefix half: this module owns it — `assertSafeRelativePath` rejects NUL.
     expect(parseScope(["v", "a\0b"], hasV)).toEqual({
       ok: false,
       rejection: { kind: "invalid_prefix" },
     });
-    // Slug half: owned by `src/config/index.ts`, whose `slugify` reduces every
-    // configured slug to `[a-z0-9-]`. A NUL-bearing slug is therefore never a
-    // configured vault, which `parseScope` reports as `unknown_vault` — it
-    // never reaches `scopeKey` at all.
     expect(parseScope(["v\0a"], hasV)).toEqual({
       ok: false,
       rejection: { kind: "unknown_vault", slug: "v\0a" },
@@ -316,8 +267,6 @@ describe("parseScope", () => {
     });
 
     test("a percent-encoded traversal carrying its own separator", () => {
-      // `%2e%2e%2f` decodes to `../` — caught by the separator rule before
-      // normalization ever sees it.
       expect(parseScope(["v", "agents", "%2e%2e%2fetc"], hasV)).toEqual(invalid);
     });
 
@@ -354,25 +303,17 @@ describe("parseScope", () => {
     });
 
     test("a Windows drive prefix", () => {
-      // The separator rule fires first for `C:\` and `C:/` alike, so a drive
-      // prefix can only reach `assertSafeRelativePath` in encoded form — which
-      // is also a separator. Both spellings are refused.
       expect(parseScope(["v", "C%3A%5Cwindows"], hasV)).toEqual(invalid);
       expect(parseScope(["v", "C%3A%2Fwindows"], hasV)).toEqual(invalid);
     });
 
     test("a leading separator, which can only arrive encoded", () => {
-      // Empty segments collapse, so the normalized prefix can never begin with
-      // a separator — `assertSafeRelativePath`'s leading-separator check is a
-      // backstop, and the segment-level rule is the primary gate.
       expect(parseScope(["v", "", "agents", "a"], hasV).ok).toBe(true);
       expect(parseScope(["v", "%2Fagents", "a"], hasV)).toEqual(invalid);
     });
   });
 
   test("decodes exactly once, so a double-encoded traversal stays literal", () => {
-    // `%252e%252e` decodes ONCE to the harmless literal `%2e%2e`. A second
-    // decode would turn it into `..` after validation had already passed.
     const scope = expectOk(parseScope(["v", "%252e%252e"], hasV));
     expect(scope.prefix).toBe("%2e%2e");
     expect(scope.prefix).not.toBe("..");
@@ -386,8 +327,6 @@ describe("parseScope", () => {
   });
 
   test("validates the prefix BEFORE looking the slug up", () => {
-    // Otherwise a scan of the URL space could distinguish "bad prefix on a
-    // real vault" from "bad prefix on a fake one".
     expect(parseScope(["w", ".."], hasV)).toEqual({
       ok: false,
       rejection: { kind: "invalid_prefix" },
@@ -403,10 +342,6 @@ describe("parseScope", () => {
     expect(seen).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// scopeRootPath / assertScopeRootSafe
-// ---------------------------------------------------------------------------
 
 describe("scopeRootPath", () => {
   test("joins the prefix onto the vault root", () => {
@@ -434,8 +369,6 @@ describe("assertScopeRootSafe", () => {
   });
 
   test("accepts a scope root that does not exist yet", async () => {
-    // A missing root is an empty scope, not a rejection — creation is deferred
-    // to the first write.
     const fx = makeScopeFixture();
     const root = fx.root("v");
     await assertScopeRootSafe(join(root, "agents", "new"), root);
@@ -472,10 +405,6 @@ describe("assertScopeRootSafe", () => {
   });
 
   test("surfaces an operational failure as an internal error, not invalid_path", async () => {
-    // A path component past NAME_MAX makes `lstat` fail ENAMETOOLONG — an
-    // operational error `assertNotSymlinkEscape` rethrows raw, standing in for
-    // the EACCES / EPERM / EIO family. It is the client's fault only in this
-    // synthetic fixture; the classification must not depend on that.
     const fx = makeScopeFixture();
     const root = fx.root("v");
     const err = await assertScopeRootSafe(join(root, LONG_SEGMENT), root).then(
@@ -484,8 +413,6 @@ describe("assertScopeRootSafe", () => {
     );
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(OBError);
-    // The raw error's message embeds the ABSOLUTE path; the replacement must
-    // carry neither it nor the prefix.
     const typed = err as Error;
     expect(typed.message).toBe("scope root check failed");
     expect(typed.message).not.toContain(root);
@@ -509,8 +436,6 @@ describe("assertScopeRootSafe", () => {
       assertScopeRootSafe(join(root, LONG_SEGMENT), root, logger),
     ).rejects.toBeInstanceOf(Error);
     expect(logged.length).toBe(1);
-    // The operator DOES get the detail the client is denied — that is the
-    // whole point of routing it here instead of dropping it.
     expect(String(logged[0]?.fields?.err)).toContain("ENAMETOOLONG");
   });
 
@@ -535,10 +460,6 @@ describe("assertScopeRootSafe", () => {
     expect(logged).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// guard wrappers
-// ---------------------------------------------------------------------------
 
 function echoTool(seen: unknown[]) {
   return tool("echo", "echo the input", z.object({ path: z.string() }).strict(), async (args) => {
@@ -613,9 +534,6 @@ describe("guardToolDefinition", () => {
     };
     expect(result.isError).toBe(true);
     const body = JSON.parse(result.content[0]?.text ?? "") as { code: string; message: string };
-    // NOT `invalid_path` — an I/O fault is the server's problem, not a bad
-    // path from the client. `mapErrorToMcpResult` also discards the message
-    // for any non-`OBError`, so the envelope is path-free by construction.
     expect(body.code).toBe("internal");
     expect(body.message).toBe("internal server error");
     expect(seen).toEqual([]);
@@ -629,11 +547,9 @@ describe("guardToolDefinition", () => {
     const seen: unknown[] = [];
     const wrapped = guardToolDefinition(echoTool(seen), () => assertScopeRootSafe(scopeRoot, root));
 
-    // Bind-time shape: a real directory, so the call goes through.
     const before = (await wrapped.call({ path: "memory.md" })) as { isError?: boolean };
     expect(before.isError).toBeUndefined();
 
-    // Someone (ob sync pulling a crafted tree, say) swaps it mid-session.
     const outside = mkdtempSync(join(tmpdir(), "ob-outside-"));
     writeFileSync(join(outside, "passwd"), "secret");
     rmSync(scopeRoot, { recursive: true });
@@ -740,8 +656,6 @@ describe("guardResourceHandler", () => {
   });
 
   test("propagates an operational check failure instead of calling it not_found", async () => {
-    // "Not found" is a routine, unalarming answer. An I/O fault reported that
-    // way disappears; it has to reach the SDK as a server error.
     const fx = makeScopeFixture();
     const root = fx.root("v");
     const inner = recordingResources();
@@ -759,10 +673,6 @@ describe("guardResourceHandler", () => {
     expect(inner.read_).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// scopeDeps — vault lookup
-// ---------------------------------------------------------------------------
 
 const AGENTS_A: McpScope = { slug: "v", prefix: "agents/a" };
 const ROOT_SCOPE: McpScope = { slug: "v", prefix: "" };
@@ -810,12 +720,9 @@ describe("scopeDeps vault lookup", () => {
 
     const scoped = scopeDeps(fx.deps, AGENTS_A);
 
-    // Sibling scopes are mutually invisible, and `agents/ab` is NOT a string
-    // prefix match for `agents/a`.
     const page = await listPaths(scoped, "v", {});
     expect(page.items.map((i) => i.path)).toEqual(["note.md"]);
 
-    // Traversal out of the scope is refused by the real `safeJoin`.
     const err = await readFile(scoped, "v", "../b/secret.md").then(
       () => null,
       (e: unknown) => e,
@@ -824,7 +731,6 @@ describe("scopeDeps vault lookup", () => {
     expect((err as InvalidPathError).message).not.toContain("agents/a");
     expect((err as InvalidPathError).message).not.toContain(root);
 
-    // Another vault is unreachable through the scoped deps.
     await expect(readFile(scoped, "w", "x.md")).rejects.toMatchObject({
       code: "vault_not_found",
     });
@@ -843,10 +749,6 @@ describe("scopeDeps vault lookup", () => {
     expect(fx.calls.reindex).toEqual([{ slug: "v", path: "agents/new/memory.md" }]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// scopeDeps — indexer translation
-// ---------------------------------------------------------------------------
 
 describe("scopeDeps indexer", () => {
   test("delegates status / list / stop unchanged", async () => {
@@ -893,8 +795,6 @@ describe("scopeDeps indexer", () => {
 
   test("indexedPaths prefixes the input and strips and filters the output", async () => {
     const fx = makeScopeFixture();
-    // `agents/ab/…` shares the scope's bytes but is outside it; a fake index
-    // that over-reports must still never leak it.
     fx.setIndexed(["agents/a/f/x.md", "agents/a/f/y/z.md", "agents/ab/f/x.md", "top.md"]);
     const scoped = scopeDeps(
       {
@@ -940,9 +840,6 @@ describe("scopeDeps indexer", () => {
   });
 
   test("a session scoped under node_modules judges a recreated note non-indexable", async () => {
-    // The scope sees `note.md`; the vault-relative path is
-    // `node_modules/pkg/note.md`, which is never indexable, so the drop guard
-    // drops its rows even though an ordinary Markdown file is back there.
     const fx = makeScopeFixture();
     const scopeRoot = join(fx.root("v"), "node_modules", "pkg");
     mkdirSync(scopeRoot, { recursive: true });
@@ -1029,8 +926,6 @@ describe("scopeDeps indexer", () => {
     fx.setHits([
       hit("agents/a/coffee.md"),
       hit("agents/a/sub/tea.md"),
-      // Defensive drops: a stale index entry outside the scope, and the
-      // boundary case a bare `starts_with` filter would have let through.
       hit("notes/coffee.md"),
       hit("agents/ab/other.md"),
       hit("agents/a"),
@@ -1082,7 +977,6 @@ describe("scopeDeps indexer tags", () => {
     const opts = { pathPrefix: "journal/", limit: 5 };
     await scopeDeps(fx.deps, AGENTS_A).indexer.tags("v", opts);
     expect(fx.calls.tags[0]?.opts).toEqual({ pathPrefix: "agents/a/journal/", limit: 5 });
-    // The caller's object is not mutated.
     expect(opts).toEqual({ pathPrefix: "journal/", limit: 5 });
   });
 
@@ -1130,15 +1024,9 @@ describe("scopeDeps indexer tags", () => {
     const fx = makeScopeFixture();
     const listing = { items: [{ tag: "agents/a", count: 2 }], total: 4 };
     fx.setTags(listing);
-    // Tag names are note content, not paths: a tag that happens to spell the
-    // scope prefix passes through verbatim.
     expect(await scopeDeps(fx.deps, AGENTS_A).indexer.tags("v")).toEqual(listing);
   });
 });
-
-// ---------------------------------------------------------------------------
-// scopeStatusDeps
-// ---------------------------------------------------------------------------
 
 describe("scopeStatusDeps", () => {
   test("listVaults reports only the scoped vault in a two-vault deployment", () => {
@@ -1147,7 +1035,6 @@ describe("scopeStatusDeps", () => {
     const scoped = scopeStatusDeps(fx.statusDeps, AGENTS_A);
     const summaries = listVaults(scoped);
     expect(summaries.map((s) => s.slug)).toEqual(["v"]);
-    // Counts remain VAULT-wide — there is no per-prefix accounting.
     expect(summaries[0]?.indexer.documents).toBe(3);
   });
 
@@ -1168,11 +1055,6 @@ describe("scopeStatusDeps", () => {
   });
 
   test("listVaults falls back to the empty indexer status when the indexer has no entry", () => {
-    // Startup race: the supervisor knows the vault but the indexer has not
-    // registered it yet. Filtering an already-empty indexer listing keeps it
-    // empty, so `listVaults` must still report the scoped vault — with the
-    // `starting` placeholder from `src/vault/status.ts` — rather than dropping
-    // it or throwing.
     const fx = makeScopeFixture(["v"]);
     const racing: StatusDeps = {
       supervisor: fx.statusDeps.supervisor,

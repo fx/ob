@@ -1,8 +1,3 @@
-/**
- * `GET /v1/vaults/:slug/tags` through the real Hono app, backed by a real
- * fake-embedder indexer over a real LanceDB store.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +12,6 @@ afterEach(async () => {
   }
 });
 
-/** The Vault Indexer spec's tag-listing fixture, indexed through the real hooks. */
 async function seeded(label: string): Promise<HttpFixture> {
   const fx = await makeHttpFixture(label);
   cleanup.push(fx.stop);
@@ -68,7 +62,6 @@ describe("GET /v1/vaults/:slug/tags", () => {
       items: [{ tag: "todo", count: 2 }],
       total: 3,
     });
-    // An empty prefix matches every document.
     expect(((await get(fx, "/v1/vaults/v/tags?prefix=")).body as { total: number }).total).toBe(3);
   });
 

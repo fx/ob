@@ -1,7 +1,3 @@
-/**
- * `vault_status` tool — happy path + invalid input + unknown vault.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { makeMcpFixture } from "../helpers.ts";
 

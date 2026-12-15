@@ -1,11 +1,3 @@
-/**
- * Tests for `src/obsidian/syncconfig.ts`.
- *
- * Drives the env → argv → spawn pipeline through `createFakeSpawner`,
- * mirroring the test harness used by `setup.test.ts`. No real `ob` binary
- * is invoked.
- */
-
 import { describe, expect, test } from "bun:test";
 import type { SyncConfigEnv } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
@@ -97,7 +89,6 @@ describe("buildSyncConfigArgs — single-flag cases", () => {
 describe("buildSyncConfigArgs — multi-flag ordering", () => {
   test("emits flags in spec table order regardless of object insertion order", () => {
     const env: SyncConfigEnv = {
-      // intentionally insert in scrambled order; result MUST follow spec table order.
       configs: "app",
       mode: "bidirectional",
       fileTypes: "image,audio",
@@ -186,8 +177,8 @@ describe("applyVaultSyncConfig — happy paths", () => {
 describe("applyVaultSyncConfig — retries", () => {
   test("retries once on a transient non-zero exit, then succeeds", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // attempt 1
-    sp.enqueue({ exitCode: 0 }); // attempt 2 succeeds
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     const sleeps: number[] = [];
     const sleep = async (ms: number): Promise<void> => {
       sleeps.push(ms);
@@ -200,8 +191,6 @@ describe("applyVaultSyncConfig — retries", () => {
       },
     );
     expect(sp.calls).toHaveLength(2);
-    // Initial backoff window (1_000ms) is sliced into ≤250ms chunks for
-    // prompt stop-signal handling — total wait is unchanged.
     expect(sleeps.reduce((a, b) => a + b, 0)).toBe(1_000);
     expect(sleeps.every((ms) => ms <= 250)).toBe(true);
   });
@@ -296,11 +285,10 @@ describe("applyVaultSyncConfig — cancellation", () => {
 
   test("shouldStop short-circuits between attempts", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // attempt 1 fails
+    sp.enqueue({ exitCode: 1 });
     let attemptsSeen = 0;
     const shouldStop = (): boolean => {
       attemptsSeen++;
-      // Allow the first call (before attempt 1), reject the second (before attempt 2).
       return attemptsSeen > 1;
     };
     await applyVaultSyncConfig(

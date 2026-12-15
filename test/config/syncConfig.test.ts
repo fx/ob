@@ -1,13 +1,3 @@
-/**
- * Tests for `loadSyncConfigEnv` — the validator/normaliser for the
- * `OB_SYNC_*` env-var family that drives `ob sync-config`.
- *
- * Three states per var: unset → `undefined`; empty string → `""` (the
- * upstream "empty to clear" sentinel); non-empty string → verbatim value.
- * Invalid enum values must throw `ConfigError` (exit 78), naming the
- * offending var and the acceptable values.
- */
-
 import { describe, expect, test } from "bun:test";
 import { ConfigError, loadSyncConfigEnv } from "../../src/config/index.ts";
 
@@ -43,10 +33,6 @@ describe("loadSyncConfigEnv — OB_SYNC_FILE_TYPES", () => {
   });
 
   test("accepts whitespace around tokens and normalizes them out", () => {
-    // Per the validator contract: whitespace is permitted in the source env
-    // var but the value forwarded downstream must be the trimmed/normalized
-    // CSV. Otherwise " image , audio " would survive into the `ob sync-config
-    // --file-types` argv and turn a config typo into a runtime failure.
     const out = loadSyncConfigEnv({ OB_SYNC_FILE_TYPES: " image , audio " });
     expect(out.fileTypes).toBe("image,audio");
   });

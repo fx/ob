@@ -1,16 +1,3 @@
-/**
- * Tests for `src/obsidian/watchdog.ts` — sync-log resolution and the
- * incremental tail.
- *
- * Every filesystem condition is driven through the injected `WatchdogFs` and
- * every timing through the injected clock, so nothing here waits on real
- * wall-clock time or a real filesystem. `watchdog.real.test.ts` covers the
- * same feature areas against a real `Bun.tmpdirSync()` tree.
- *
- * Stall detection is driven the same way: the anchor, the threshold, and the
- * verdict all move through `driver.advance()`, never through real time.
- */
-
 import { describe, expect, test } from "bun:test";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
@@ -51,7 +38,6 @@ interface Captured {
 interface Capture {
   readonly logger: Logger;
   readonly lines: Captured[];
-  /** Forwarded `sync.log` lines, in order. */
   tailed(): string[];
   of(msg: string): Captured[];
 }
@@ -92,7 +78,6 @@ function logPathOf(dir: string): string {
   return `${SYNC_DIR}/${dir}/sync.log`;
 }
 
-/** Lay down one resolvable `<dir>/{config.json,sync.log}` pair. */
 function seedVaultDir(
   fs: FakeWatchdogFs,
   dir: string,
@@ -106,7 +91,6 @@ function seedVaultDir(
   if (opts.log !== undefined) fs.write(logPathOf(dir), opts.log, opts.logMtime ?? 1_000);
 }
 
-/** Default verdict sink for the tests that are not about stall detection. */
 const ignoreStall = (_reason: string): void => undefined;
 
 function start(
@@ -544,7 +528,6 @@ describe("watchdog — tail", () => {
 
     const wd = start(fs, driver, log);
     await driver.settle();
-    // Same inode, smaller size — a truncation rather than a rotation.
     fs.write(logPathOf("aaa"), "line one\nline two\n", 2_000);
     await driver.nextPoll();
     expect(log.tailed()).toEqual(["line one", "line two"]);
@@ -596,9 +579,6 @@ describe("watchdog — tail", () => {
     fs.addDir(SYNC_DIR, ["aaa"]);
     seedVaultDir(fs, "aaa", { log: "" });
 
-    // 9 bytes of prefix + a 10-byte tail, capped at 10: the retained span
-    // starts at byte 9, immediately after the prefix's newline. Nothing was
-    // cut mid-line, so both complete lines must survive.
     const wd = start(fs, driver, log, { maxTailBytes: 10 });
     await driver.settle();
     fs.append(logPathOf("aaa"), "junkjunk\nkept\nmore\n", 2_000);
@@ -637,7 +617,6 @@ describe("watchdog — tail", () => {
     await driver.settle();
     fs.append(logPathOf("aaa"), "lost\n", 2_000);
     const boom = new Error("EIO: read failed");
-    // Fail only the ranged read; `stat` succeeded a moment earlier.
     const original = fs.readRange.bind(fs);
     let failNext = true;
     Object.assign(fs, {
@@ -720,7 +699,6 @@ describe("watchdog — activity reporting and memory", () => {
     fs.append(logPathOf("aaa"), "tick\n", 2_222);
     await driver.nextPoll();
     expect(wd.snapshot().lastSyncActivityAt).toBe(2_222);
-    // A log that keeps moving is never killed, so the count stays at zero.
     expect(wd.snapshot().watchdog.stallKills).toBe(0);
     wd.stop();
   });
@@ -744,7 +722,6 @@ describe("watchdog — activity reporting and memory", () => {
     expect(snap.lastSyncActivityAt).toBe(1_500);
     expect(log.of("resolved sync log became unreadable; returning to resolving")).toHaveLength(1);
 
-    // Re-resolves cleanly once the log comes back, without replaying it.
     fs.write(logPathOf("aaa"), "reborn\n", 3_000);
     await driver.nextPoll();
     expect(wd.snapshot().watchdog.state).toBe("armed");
@@ -769,7 +746,6 @@ describe("watchdog — activity reporting and memory", () => {
       stallKills: 0,
     });
 
-    // The replacement child starts unresolved but still shows the evidence.
     const driver2 = createPollDriver();
     const fs2 = createFakeWatchdogFs();
     const second = startWatchdog(
@@ -804,12 +780,9 @@ describe("watchdog — lastActivityObservedAt()", () => {
 
     const wd = start(fs, driver, log);
     await driver.settle();
-    // Nothing to resolve yet: no evidence for this child at all.
     expect(wd.lastActivityObservedAt()).toBeNull();
 
     fs.addDir(SYNC_DIR, ["aaa"]);
-    // An ancient mtime does not matter: the anchor is the instant of
-    // resolution, exactly as for the stall clock.
     seedVaultDir(fs, "aaa", { log: "", logMtime: 1 });
     driver.advance(30_000);
     await driver.nextPoll();
@@ -834,12 +807,10 @@ describe("watchdog — lastActivityObservedAt()", () => {
     await driver.nextPoll();
     expect(wd.lastActivityObservedAt()).toBe(30_000);
 
-    // A poll that finds nothing new leaves it where it was.
     driver.advance(30_000);
     await driver.nextPoll();
     expect(wd.lastActivityObservedAt()).toBe(30_000);
 
-    // And it outlives the child: the run loop reads it after stop().
     wd.stop();
     expect(wd.lastActivityObservedAt()).toBe(30_000);
   });
@@ -875,7 +846,6 @@ describe("watchdog — lifecycle", () => {
     wd.stop();
     wd.stop();
 
-    // Releasing the parked sleep must not produce another poll.
     fs.append(logPathOf("aaa"), "after stop\n", 9_000);
     driver.release();
     for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -899,7 +869,6 @@ describe("watchdog — lifecycle", () => {
     const log = capture();
     fs.addDir(SYNC_DIR, ["aaa"]);
     seedVaultDir(fs, "aaa", { log: "" });
-    // Hold the directory scan open so `stop()` lands mid-poll.
     let release!: () => void;
     const gate = new Promise<void>((r) => {
       release = r;
@@ -934,7 +903,6 @@ describe("watchdog — lifecycle", () => {
     await driver.settle();
     fs.append(logPathOf("aaa"), "late line\n", 2_000);
 
-    // Hold the ranged read open, run one poll into it, then stop mid-flight.
     let release!: () => void;
     const gate = new Promise<void>((r) => {
       release = r;
@@ -955,8 +923,6 @@ describe("watchdog — lifecycle", () => {
   });
 
   test("stop() during a failing stat neither warns nor unresolves", async () => {
-    // The rejection paths need the same guard as the success paths: a child
-    // that has exited must produce no watchdog output at all.
     const fs = createFakeWatchdogFs();
     const driver = createPollDriver();
     const log = capture();
@@ -997,7 +963,6 @@ describe("watchdog — lifecycle", () => {
     });
     for (let i = 0; i < 50; i++) await Promise.resolve();
     expect(log.of("sync log poll loop stopped: sleep failed")).toHaveLength(1);
-    // The surface must not keep claiming a log is being watched.
     expect(wd.snapshot().watchdog.state).toBe("resolving");
     wd.stop();
   });
@@ -1006,8 +971,6 @@ describe("watchdog — lifecycle", () => {
     const fs = createFakeWatchdogFs();
     const driver = createPollDriver();
     const log = capture();
-    // A surface that violates its contract: `readDir` resolving to a
-    // non-iterable makes the scan throw outside every inner guard.
     Object.assign(fs, {
       readDir: async (): Promise<readonly string[]> => null as unknown as readonly string[],
     });
@@ -1022,7 +985,6 @@ describe("watchdog — lifecycle", () => {
 });
 
 describe("watchdog — stall detection", () => {
-  /** Seed one resolvable vault directory and start an armed watchdog. */
   function armed(
     over: Partial<WatchdogDeps> = {},
     opts: { log?: string; logMtime?: number } = {},
@@ -1051,7 +1013,6 @@ describe("watchdog — stall detection", () => {
     await fx.driver.settle();
     expect(fx.wd.snapshot().watchdog.state).toBe("armed");
 
-    // One tick short of the threshold: still no verdict.
     fx.driver.advance(299_999);
     await fx.driver.nextPoll();
     expect(fx.stalls).toEqual([]);
@@ -1084,15 +1045,12 @@ describe("watchdog — stall detection", () => {
   });
 
   test("staleness anchors at resolution, so an already-ancient mtime is not a kill", async () => {
-    // The production wedge left an mtime four and a half days old. Measuring
-    // `now - mtime` would kill this child on its very first poll.
     const fx = armed({}, { logMtime: 0 });
     fx.driver.advance(4 * 24 * 3_600_000);
     await fx.driver.settle();
     expect(fx.stalls).toEqual([]);
     expect(fx.wd.snapshot().lastSyncActivityAt).toBe(0);
 
-    // And it still gets its full threshold from the anchor, not a moment less.
     fx.driver.advance(299_999);
     await fx.driver.nextPoll();
     expect(fx.stalls).toEqual([]);
@@ -1107,7 +1065,6 @@ describe("watchdog — stall detection", () => {
     fs.addDir(SYNC_DIR, []);
     const wd = start(fs, driver, log, {}, (reason) => stalls.push(reason));
 
-    // Ten minutes of a sync directory that does not exist yet.
     await driver.settle();
     for (let i = 0; i < 20; i++) {
       driver.advance(30_000);
@@ -1116,7 +1073,6 @@ describe("watchdog — stall detection", () => {
     expect(stalls).toEqual([]);
     expect(wd.snapshot().watchdog.state).toBe("resolving");
 
-    // The log appears; the clock starts here.
     fs.addDir(SYNC_DIR, ["aaa"]);
     seedVaultDir(fs, "aaa", { log: "", logMtime: 1_000 });
     await driver.nextPoll();
@@ -1133,7 +1089,6 @@ describe("watchdog — stall detection", () => {
   test("a progressing sync is never killed however long it runs", async () => {
     const fx = armed({}, { logMtime: 1_000 });
     await fx.driver.settle();
-    // An hour of a healthy 30-second write cadence.
     for (let i = 1; i <= 120; i++) {
       fx.fs.append(logPathOf("aaa"), `Fully synced ${i}\n`, 1_000 + i * 30_000);
       fx.driver.advance(30_000);
@@ -1146,7 +1101,6 @@ describe("watchdog — stall detection", () => {
   });
 
   test("a slow-but-writing first sync survives past many thresholds", async () => {
-    // Slowness is not the signal; total silence is.
     const fx = armed({ config: { ...TAIL_ON, logTail: false } }, { logMtime: 1_000 });
     await fx.driver.settle();
     for (let i = 1; i <= 40; i++) {
@@ -1162,12 +1116,10 @@ describe("watchdog — stall detection", () => {
     const fx = armed({}, { logMtime: 1_000 });
     await fx.driver.settle();
     fx.driver.advance(299_000);
-    // Same mtime, brand-new inode: mtime alone would read this as silence.
     fx.fs.replaceFile(logPathOf("aaa"), "", { mtimeMs: 1_000, inode: "rotated" });
     await fx.driver.nextPoll();
     expect(fx.stalls).toEqual([]);
 
-    // The clock restarted at the rotation, so one threshold from THERE.
     fx.driver.advance(299_999);
     await fx.driver.nextPoll();
     expect(fx.stalls).toEqual([]);
@@ -1195,7 +1147,6 @@ describe("watchdog — stall detection", () => {
     fx.driver.advance(300_000);
     await fx.driver.nextPoll();
     expect(fx.stalls).toHaveLength(1);
-    // The child ignores the signal and the silence goes on; nothing re-fires.
     for (let i = 0; i < 5; i++) {
       fx.driver.advance(300_000);
       await fx.driver.nextPoll();
@@ -1221,7 +1172,6 @@ describe("watchdog — stall detection", () => {
     await fx.driver.settle();
     fx.driver.advance(600_000);
 
-    // Hold the stat open so `stop()` lands after the poll has begun.
     let release!: () => void;
     const gate = new Promise<void>((r) => {
       release = r;
@@ -1264,7 +1214,6 @@ describe("watchdog — stall detection", () => {
     await fx.driver.nextPoll();
     expect(fx.wd.snapshot().watchdog.state).toBe("resolving");
 
-    // Ignorance is not a stall: nothing is killed while unresolved.
     fx.driver.advance(600_000);
     await fx.driver.nextPoll();
     expect(fx.stalls).toEqual([]);

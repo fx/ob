@@ -28,7 +28,6 @@ test("patch_file single-edit parity", async () => {
   });
   expect(mcp.isError).toBe(false);
   expect(rest.isError).toBe(false);
-  // Both report 1 edit applied; both indexed=true.
   expect((mcp.body as { edits: number }).edits).toBe(1);
   expect((rest.body as { edits: number }).edits).toBe(1);
   expect(readFileSync(join(fx.vaultRoot, "m.md"), "utf8")).toBe("bar\nbody\n");
@@ -52,7 +51,6 @@ test("patch_file ambiguous abort parity", async () => {
   expect(rest.isError).toBe(true);
   expect((mcp.body as { code: string }).code).toBe("patch_ambiguous");
   expect((rest.body as { code: string }).code).toBe("patch_ambiguous");
-  // Both surface `editIndex` + `occurrences` in details.
   expect((mcp.body as { details: { editIndex: number; occurrences: number } }).details).toEqual({
     editIndex: 0,
     occurrences: 2,

@@ -97,7 +97,6 @@ describe("createLogger — defaults", () => {
 
   test("default write goes to process.stdout with newline; default now is real Date", () => {
     const captured: string[] = [];
-    // Override stdout for this test only — `mock` returns a chainable mock fn.
     process.stdout.write = mock((chunk: string | Uint8Array): boolean => {
       captured.push(typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk));
       return true;
@@ -113,7 +112,6 @@ describe("createLogger — defaults", () => {
     expect(parsed.msg).toBe("hi");
     expect(parsed.k).toBe("v");
     expect(typeof parsed.ts).toBe("string");
-    // ISO 8601 sanity check.
     expect(Number.isNaN(Date.parse(parsed.ts as string))).toBe(false);
   });
 });

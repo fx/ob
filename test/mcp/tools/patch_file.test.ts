@@ -1,8 +1,3 @@
-/**
- * `patch_file` tool — single edit, ambiguous-edit abort, binary rejection,
- * missing file rejection, validation.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -45,7 +40,6 @@ test("patch_file ambiguous edit aborts atomically", async () => {
   expect(parsed.code).toBe("patch_ambiguous");
   expect(parsed.details.editIndex).toBe(0);
   expect(parsed.details.occurrences).toBe(2);
-  // File on disk is untouched (atomicity).
   expect(readFileSync(join(fx.vaultRoot, "n.md"), "utf8")).toBe("foo\nfoo\n");
 });
 

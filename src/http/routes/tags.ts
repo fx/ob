@@ -1,9 +1,3 @@
-/**
- * Route: `GET /v1/vaults/:slug/tags`. Query validated against
- * `ListTagsQuery` — every behavior lives in `src/vault/tags.ts` and the
- * indexer it calls.
- */
-
 import type { Hono } from "hono";
 import { InvalidQueryError } from "../../errors.ts";
 import { ListTagsQuery } from "../../schemas/index.ts";

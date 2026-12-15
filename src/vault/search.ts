@@ -1,10 +1,3 @@
-/**
- * Service core: natural-language search over a single vault.
- *
- * Thin wrapper over `indexer.search(slug, query, opts)` so adapter handlers
- * can do parse → call → respond without reaching into the indexer module.
- */
-
 import { VaultNotFoundError } from "../errors.ts";
 import type { SearchHit } from "../indexer/index.ts";
 import type { SearchMode } from "../indexer/store.ts";
@@ -29,8 +22,6 @@ export async function search(
   slug: string,
   args: SearchArgs,
 ): Promise<SearchResult> {
-  // Reject unknown slugs explicitly so the adapter can map this to 404 — the
-  // indexer.search itself silently returns [] for unknown slugs.
   if (deps.vault(slug) === null) throw new VaultNotFoundError(slug);
   const opts: {
     limit?: number;

@@ -17,7 +17,6 @@ function jsonOk(vectors: number[][]): Response {
 
 describe("backoffDelay", () => {
   test("matches the documented schedule", () => {
-    // 1s, 2s, 4s, 8s, 16s — under cap
     expect(backoffDelay(0)).toBe(1_000);
     expect(backoffDelay(1)).toBe(2_000);
     expect(backoffDelay(2)).toBe(4_000);
@@ -132,7 +131,6 @@ describe("buildOpenAIEmbedder", () => {
     );
     await e.embed(["x"]);
     expect(attempts).toBe(3);
-    // Two retries → two backoff sleeps before the success: 1s, 2s.
     expect(sleepDelays).toEqual([1_000, 2_000]);
   });
 
@@ -284,8 +282,6 @@ describe("buildOpenAIEmbedder", () => {
   });
 
   test("response with fewer vectors than inputs rejects with EmbedderError", async () => {
-    // The actual empty-response branch in the production code: server
-    // returns 0 vectors for 1 input. `out.length !== batch.length` fires.
     const fakeFetch: typeof fetch = async () => jsonOk([]);
     const e = buildOpenAIEmbedder(
       { apiKey: "k", model: "m" },
@@ -309,12 +305,10 @@ describe("buildOpenAIEmbedder", () => {
       if (attempts === 1) return new Response("rate", { status: 429 });
       return jsonOk([[1, 2, 3]]);
     };
-    // Override OPENAI_BACKOFF.initialMs implicitly by using attempt 0 → 1s
-    // — too long for a unit test. Instead, stub `setTimeout` globally so
-    // backoffDelay still computes 1000 but the actual wait is microseconds.
     const realSetTimeout = globalThis.setTimeout;
-    // biome-ignore lint/suspicious/noExplicitAny: stubbing global timer for the duration of the call.
-    (globalThis as any).setTimeout = (cb: () => void): unknown => realSetTimeout(cb, 1);
+    Object.assign(globalThis, {
+      setTimeout: (cb: () => void): unknown => realSetTimeout(cb, 1),
+    });
     try {
       const e = buildOpenAIEmbedder({ apiKey: "k", model: "m" }, { fetch: fakeFetch });
       await e.embed(["x"]);

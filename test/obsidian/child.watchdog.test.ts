@@ -1,12 +1,3 @@
-/**
- * `VaultChild` ↔ watchdog integration.
- *
- * The child owns the watchdog's lifecycle: start it after a successful spawn,
- * stop it on every path out of the attempt, and fold its snapshot into
- * `VaultStatus`. Nothing here kills a child — the stall verdict, its kill
- * escalation, and its accounting live in `child.stall.test.ts`.
- */
-
 import { describe, expect, test } from "bun:test";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
@@ -29,7 +20,6 @@ const TAIL_ON: SyncWatchdogConfig = {
   logTail: true,
 };
 
-/** Drain the macrotask queue so the run loop can advance between assertions. */
 async function flush(): Promise<void> {
   for (let i = 0; i < 50; i++) await new Promise<void>((r) => setTimeout(r, 0));
 }
@@ -135,7 +125,6 @@ describe("VaultChild — watchdog wired", () => {
     resolveExit(0);
     await loop;
 
-    // Retained after the child is gone: the evidence outlives the process.
     const stopped = child.snapshot();
     expect(stopped.watchdog.state).toBe("resolving");
     expect(stopped.watchdog.logPath).toBe(logPath);
@@ -176,8 +165,6 @@ describe("VaultChild — watchdog wired", () => {
     resolveExit(0);
     await loop;
 
-    // Anything appended now belongs to no child; releasing the parked sleep
-    // must not resurrect the poll.
     fs.append(logPath, "orphan line\n", 9_000);
     driver.release();
     for (let i = 0; i < 30; i++) await Promise.resolve();
@@ -213,22 +200,17 @@ describe("VaultChild — watchdog wired", () => {
     });
     const loop = child.start();
 
-    // First child resolves its log, then crashes.
     await driver.settle();
     expect(child.snapshot().watchdog.state).toBe("armed");
-    // The sync directory disappears before the replacement spawns, so the
-    // new child genuinely cannot resolve a log.
     fs.remove(`${SYNC_DIR}/aaa/config.json`);
     resolveFirst(1);
     await flush();
-    // Wake the restart backoff so the replacement child spawns.
     driver.release();
     await driver.settle();
 
     const snap = child.snapshot();
     expect(sp.calls).toHaveLength(2);
     expect(snap.watchdog.state).toBe("resolving");
-    // `logPath` and `lastSyncActivityAt` survive from the previous child.
     expect(snap.watchdog.logPath).toBe(logPath);
     expect(snap.lastSyncActivityAt).toBe(1_234);
 

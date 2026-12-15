@@ -1,9 +1,3 @@
-/**
- * Test helpers for HTTP route tests. Builds a real Hono app via
- * `buildHttpApp`, backed by a fake supervisor and a real fake-embedder
- * indexer rooted at a `Bun.tmpdirSync()` directory.
- */
-
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,10 +37,6 @@ export interface HttpFixture {
   readonly stop: () => Promise<void>;
 }
 
-/**
- * `status` overrides fields of the fixture's single (otherwise healthy) vault
- * status — e.g. a vault whose sync is down, to prove routes ignore it.
- */
 export async function makeHttpFixture(
   label = "http",
   status: Partial<VaultStatus> = {},

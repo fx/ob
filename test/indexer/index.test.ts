@@ -55,7 +55,6 @@ afterEach(async () => {
   }
 });
 
-/** Start a real indexer over a vault seeded with `files`, waiting for `ready`. */
 async function tagFixture(label: string, files: Record<string, string>) {
   const dataDir = tmpDataDir(label);
   const root = join(dataDir, "vaults", "v");
@@ -73,7 +72,6 @@ async function tagFixture(label: string, files: Record<string, string>) {
   return { indexer, root };
 }
 
-/** The Vault Indexer spec's tag-listing fixture. */
 const SPEC_TAG_VAULT: Record<string, string> = {
   "a.md": "# One\n\nfirst #todo\n\n# Two\n\nsecond #todo\n",
   "work/b.md": "# B\n\n#todo and #project/alpha\n",
@@ -117,7 +115,6 @@ describe("Indexer.tags", () => {
     expect(DEFAULT_TAG_LIMIT).toBe(100);
     expect(listing.items.length).toBe(100);
     expect(listing.total).toBe(120);
-    // Equal counts fall back to tag order.
     expect(listing.items[0]).toEqual({ tag: "t000", count: 1 });
     expect(listing.items[99]).toEqual({ tag: "t099", count: 1 });
   }, 20_000);
@@ -144,8 +141,6 @@ describe("Indexer.tags", () => {
 
 describe("compareCodePoints", () => {
   test("orders by code point, not UTF-16 code unit", () => {
-    // U+FF01 (BMP, above the surrogates) vs U+1F600 (astral, a surrogate
-    // pair starting 0xD83D): code-unit order would put the emoji first.
     expect(compareCodePoints("\uFF01", "\u{1F600}")).toBeLessThan(0);
     expect(compareCodePoints("\u{1F600}", "\uFF01")).toBeGreaterThan(0);
     expect(["\u{1F600}", "\uFF01", "b", "a"].sort(compareCodePoints)).toEqual([
@@ -173,18 +168,12 @@ describe("startIndexer round-trip", () => {
     writeFileSync(join(root, "a.md"), "# Coffee\n\ncoffee notes about beans");
     writeFileSync(join(root, "b.md"), "# Tea\n\ntea notes about leaves");
 
-    // Map-based embedder: coffee → unit x, tea → unit y, query depends on
-    // input. As of change 0007 the embedder receives the chunk's
-    // `embedText` (path + heading + body) for indexed content; queries
-    // still go through unchanged. Map on both shapes so the warmup text
-    // also resolves to a meaningful (non-zero) vector.
     const map = new Map<string, number[]>([
       ["a.md\nCoffee\n\ncoffee notes about beans", [1, 0, 0, 0]],
       ["b.md\nTea\n\ntea notes about leaves", [0, 1, 0, 0]],
       ["coffee", [1, 0, 0, 0]],
       ["tea", [0, 1, 0, 0]],
     ]);
-    // Wrap to fall through with a small bias for unknowns (warm-up text).
     const inner = buildMapEmbedder(map, 4);
     const embedder: Embedder = {
       dim: 0,
@@ -192,14 +181,12 @@ describe("startIndexer round-trip", () => {
         return inner.embed(texts);
       },
     };
-    // Force dim getter to return 4 after first call:
     Object.defineProperty(embedder, "dim", {
       get: () => inner.dim,
     });
 
     const indexer = await startIndexer(cfg, { logger: silent(), embedder });
     cleanup.push(async () => indexer.stop());
-    // Wait for ready.
     await waitFor(() => indexer.status("v")?.state === "ready");
     const hits = await indexer.search("v", "coffee", { limit: 5 });
     expect(hits.length).toBe(2);
@@ -242,7 +229,6 @@ describe("startIndexer round-trip", () => {
     const oneShot: Embedder = {
       dim: 4,
       embed: async (texts) => {
-        // Return a vector for the warmup, none for queries.
         if (texts[0] === "ob:embedder-dim-warmup") return [new Float32Array(4)];
         return [];
       },
@@ -271,14 +257,10 @@ describe("startIndexer round-trip", () => {
     const cfg = makeConfig({ dataDir });
     const root = join(dataDir, "vaults", "v");
     mkdirSync(root, { recursive: true });
-    // Map keyed on the chunker's body output (heading line stripped) —
-    // not the raw Markdown — because that's what `pipeline.upsert`
-    // actually feeds the embedder.
     const indexer = await startIndexer(cfg, {
       logger: silent(),
       embedder: buildMapEmbedder(
         new Map<string, number[]>([
-          // 0007: indexed content embeds the full `embedText` (path + heading + body).
           ["n.md\nHello\n\nworld text", [1, 0, 0, 0]],
           ["world", [1, 0, 0, 0]],
         ]),
@@ -291,8 +273,6 @@ describe("startIndexer round-trip", () => {
     await indexer.reindex("v", "n.md");
     const hits = await indexer.search("v", "world", { limit: 1 });
     expect(hits[0]?.path).toBe("n.md");
-    // Score must be > zero-vector tie since the embedder mapped both
-    // chunk and query to the same unit vector.
     expect(hits[0]?.score).toBeGreaterThan(0.5);
   }, 20_000);
 
@@ -302,7 +282,6 @@ describe("startIndexer round-trip", () => {
     const root = join(dataDir, "vaults", "v");
     mkdirSync(root, { recursive: true });
     const map = new Map<string, number[]>([
-      // 0007: indexed content embeds the full `embedText` (path + heading + body).
       ["x.md\nX\n\ndoomed text", [1, 0, 0, 0]],
       ["doomed", [1, 0, 0, 0]],
     ]);
@@ -358,13 +337,11 @@ describe("startIndexer round-trip", () => {
     const dataDir = tmpDataDir("mm");
     const cfg = makeConfig({ dataDir });
     mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
-    // First: build the table at dim=384.
     const idx384 = await startIndexer(cfg, {
       logger: silent(),
       embedder: buildHashEmbedder(384),
     });
     await idx384.stop();
-    // Now: try to re-open with a 1536-dim embedder.
     let err: unknown;
     try {
       await startIndexer(cfg, {
@@ -430,7 +407,6 @@ describe("startIndexer round-trip", () => {
     };
     const indexer = await startIndexer(cfg, { logger: silent(), embedder: e });
     cleanup.push(async () => indexer.stop());
-    // Indexer should not have called embed for warmup since dim was known.
     expect(calls).toBe(0);
   });
 
@@ -458,7 +434,6 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
       scanVault: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "string scan error";
       },
     });
@@ -467,11 +442,6 @@ describe("startIndexer round-trip", () => {
   });
 
   test("watcher upsert through the pipeline accounts pending and writes the file", async () => {
-    // Two-phase wait per LDn6: pending must become non-zero (proves the
-    // watcher event was observed) AND the file must show up in search
-    // (proves the upsert committed). A drop scenario where the watcher
-    // misses the event would leave pending at 0 and the file invisible —
-    // the previous "pending === 0 OR found" form would silently green.
     const dataDir = tmpDataDir("watcher");
     const cfg = makeConfig({ dataDir });
     const root = join(dataDir, "vaults", "v");
@@ -483,10 +453,6 @@ describe("startIndexer round-trip", () => {
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
     let observedPending = false;
-    // Sample the pending counter on a tight loop while the write
-    // propagates through the watcher → debounce → batcher → store
-    // sequence. Even one tick of `pending > 0` proves the event was
-    // observed.
     const sampler = (async (): Promise<void> => {
       for (let i = 0; i < 200; i++) {
         const s = indexer.status("v");
@@ -499,7 +465,6 @@ describe("startIndexer round-trip", () => {
     })();
     writeFileSync(join(root, "live.md"), "# Live\n\nbody");
     await sampler;
-    // Then wait for the upsert to commit and become searchable.
     await waitFor(async () => {
       const hits = await indexer.search("v", "anything");
       return hits.some((h) => h.path === "live.md");
@@ -519,7 +484,6 @@ describe("startIndexer round-trip", () => {
     });
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
-    // Use the public drop hook (also exercised by REST). Both paths converge.
     await indexer.drop("v", "old.md");
   }, 20_000);
 
@@ -532,8 +496,6 @@ describe("startIndexer round-trip", () => {
       embedder: buildHashEmbedder(4),
     });
     cleanup.push(async () => indexer.stop());
-    // Reach into the on-disk lancedb directory by re-opening via the same
-    // helper; this confirms the default openStore wrote where we expect.
     const store = await openVaultStore({ dataDir, slug: "v", dim: 4 });
     expect(typeof store.dim).toBe("number");
     store.close();
@@ -633,7 +595,6 @@ describe("startIndexer round-trip", () => {
     test("reindex of unknown slug is a silent no-op (no validation needed)", async () => {
       const { indexer, teardown } = await buildIndexer();
       try {
-        // No throw; unknown slugs short-circuit before validation.
         await indexer.reindex("missing", "../escape");
         await indexer.drop("missing", "../escape");
       } finally {
@@ -645,8 +606,6 @@ describe("startIndexer round-trip", () => {
       const { indexer, teardown } = await buildIndexer();
       try {
         await waitForRoot(indexer);
-        // No file at this path — pipeline upsert will count an error,
-        // but no InvalidPathError is thrown.
         await indexer.reindex("v", "notes/legit.md");
         await indexer.drop("v", "notes/legit.md");
       } finally {
@@ -656,9 +615,6 @@ describe("startIndexer round-trip", () => {
   });
 
   test("partial init failure tolerates a rejecting watcher.stop", async () => {
-    // Covers the `.catch(() => undefined)` on the watcher.stop call in
-    // teardownAll: even if the cleanup itself throws, the rest of the
-    // teardown still runs and the original error is re-thrown.
     const dataDir = tmpDataDir("partial-throw");
     const cfg = makeConfig({
       dataDir,
@@ -711,8 +667,6 @@ describe("startIndexer round-trip", () => {
   });
 
   test("partial init failure tolerates a throwing store.close", async () => {
-    // Covers the try/catch around store.close() in teardownAll: a close
-    // that throws must not mask the original init error.
     const dataDir = tmpDataDir("partial-close-throw");
     const cfg = makeConfig({
       dataDir,
@@ -831,24 +785,18 @@ describe("startIndexer round-trip", () => {
       err = e;
     }
     expect((err as Error)?.message).toBe("second store fails");
-    // The first vault opened — its watcher was stopped and store closed.
     expect(openCount).toBe(2);
     expect(firstWatcherStopped).toBe(true);
     expect(firstStoreClosed).toBe(true);
-    // Suppress unused-warning lint for the close handle reference.
     void firstStop;
     void firstClose;
   });
 
   test("scenario: rolling forward triggers automatic rebuild (change 0007)", async () => {
-    // Seed a v1 data dir under PIPELINE_VERSION = 1, then start the indexer
-    // (binary version PIPELINE_VERSION = 2). Tables must drop and the
-    // sidecar must bump to 2.
     const dataDir = tmpDataDir("pv-roll-fwd");
     const cfg = makeConfig({ dataDir });
     const root = join(dataDir, "vaults", "v");
     mkdirSync(root, { recursive: true });
-    // Seed a row at v1.
     const seedStore = await openVaultStore({ dataDir, slug: "v", dim: 4 });
     await seedStore.upsert("a.md", [
       {
@@ -874,10 +822,7 @@ describe("startIndexer round-trip", () => {
       embedder: buildHashEmbedder(4),
     });
     cleanup.push(async () => indexer.stop());
-    // Sidecar bumped.
     expect(readPipelineVersion(dataDir)).toBe(PIPELINE_VERSION);
-    // Old table is gone — re-opening yields zero chunks (the scanner had
-    // nothing on disk to re-ingest, so it stays at 0).
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(indexer.status("v")?.chunks).toBe(0);
   }, 20_000);
@@ -906,12 +851,10 @@ describe("startIndexer round-trip", () => {
     const cfg = makeConfig({ dataDir });
     const root = join(dataDir, "vaults", "v");
     mkdirSync(root, { recursive: true });
-    // Pure flat-list file: 5 bullets => 5 chunks.
     writeFileSync(
       join(root, "tasks.md"),
       "## Work\n\n- ship feature A\n- ship feature B\n- ship feature C\n- ship feature D\n- ship feature E",
     );
-    // Prose file: single section => 1 chunk.
     writeFileSync(
       join(root, "prose.md"),
       "# Background\n\nA single paragraph of prose text describing context.",
@@ -923,11 +866,8 @@ describe("startIndexer round-trip", () => {
     });
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
-    // 5 (flat-list) + 1 (prose) = 6 chunks.
     expect(indexer.status("v")?.chunks).toBe(6);
 
-    // Inspect the persisted rows directly to confirm `embed_text` is
-    // populated with the path prefix.
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dataDir}/lancedb`);
     const table = await db.openTable("v");
@@ -939,7 +879,6 @@ describe("startIndexer round-trip", () => {
       const path = r.path as string;
       expect((e as string).startsWith(`${path}\n`)).toBe(true);
     }
-    // At least one row from each file is present.
     const tasksRows = rows.filter((r) => r.path === "tasks.md");
     const proseRows = rows.filter((r) => r.path === "prose.md");
     expect(tasksRows.length).toBe(5);
@@ -950,7 +889,6 @@ describe("startIndexer round-trip", () => {
     const dataDir = tmpDataDir("hung");
     const cfg = makeConfig({ dataDir });
     mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
-    // Hang the scan forever; stop() must still resolve via the timeout.
     const indexer = await startIndexer(cfg, {
       logger: silent(),
       embedder: buildHashEmbedder(4),

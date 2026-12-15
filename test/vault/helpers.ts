@@ -1,19 +1,3 @@
-/**
- * Test helpers for the vault service core.
- *
- * Builds a fake `VaultServiceDeps` rooted at a `Bun.tmpdirSync()` directory,
- * exposing the indexer hooks (`reindex`, `drop`, `search`, `tags`,
- * `indexedPaths`, `isIndexable`) so tests can assert that markdown writes call the indexer
- * once and binary writes don't. The fake keeps an in-memory set of indexed
- * paths (`reindex` adds, `drop` removes, `indexedPaths` filters it by literal
- * prefix) and answers `isIndexable` with the REAL `isIndexablePath` on the
- * vault root, so drop-guard tests observe real index state. Every indexer call
- * is also appended to `events` (`drop:<path>`, `indexedPaths:<prefix>`, …) so
- * tests can assert ordering against their own hook events.
- * Also captures `logger.warn` calls so tests can assert that indexer
- * failures are reported via the structured-log channel.
- */
-
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,19 +34,12 @@ export interface VaultFixture {
   readonly slug: string;
   readonly calls: FakeIndexerCalls;
   readonly logCalls: CapturedLogs;
-  /** Override what `indexer.search` returns for the next call(s). */
   setHits(hits: SearchHit[]): void;
-  /** Override what `indexer.tags` returns for the next call(s). */
   setTags(listing: TagListing): void;
-  /** Make `indexer.reindex` reject once. */
   failNextReindex(error: unknown): void;
-  /** Make `indexer.drop` reject once. */
   failNextDrop(error: unknown): void;
-  /** Make `indexer.indexedPaths` reject once. */
   failNextIndexedPaths(error: unknown): void;
-  /** The fake index: vault-relative paths that currently "have rows". */
   readonly indexed: Set<string>;
-  /** Ordered log of every indexer call, shared with test hooks. */
   readonly events: string[];
 }
 
@@ -114,9 +91,6 @@ export function makeVaultFixture(): VaultFixture {
   const deps: VaultServiceDeps = {
     vault: (s): VaultDescriptor | null => (s === slug ? descriptor : null),
     indexer: {
-      // Like the real indexer: the rule is applied INSIDE reindex, on the
-      // real vault root — an indexable path is indexed, any other has its
-      // rows dropped and reports `indexed: false`.
       reindex: async (s, p): Promise<{ indexed: boolean }> => {
         calls.reindex.push({ slug: s, path: p });
         events.push(`reindex:${p}`);
@@ -133,8 +107,6 @@ export function makeVaultFixture(): VaultFixture {
         indexed.delete(p);
         return { indexed: false };
       },
-      // Like the real indexer: with `unlessIndexable` the rule is re-checked
-      // inside the drop, and the rows are kept for an indexable note.
       drop: async (s, p, opts): Promise<void> => {
         if (opts?.unlessIndexable === true) {
           calls.isIndexable.push({ slug: s, path: p });

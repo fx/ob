@@ -1,9 +1,3 @@
-/**
- * Direct unit tests for `mapErrorToMcpResult`. Tool tests only exercise the
- * `OBError` path (every typed service-core error is an `OBError`); these
- * tests cover the `EmbedderError` and unknown-error branches.
- */
-
 import { expect, test } from "bun:test";
 import { EmbedderError } from "../../src/embeddings/index.ts";
 import { AlreadyExistsError, InvalidInputError } from "../../src/errors.ts";

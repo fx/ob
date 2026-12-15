@@ -20,9 +20,6 @@ permissions:
 
 jobs:
   ci:
-    # release-please PRs only bump package.json + CHANGELOG, so tests/lint are noise there.
-    # A job-level `if` keeps the check reported as skipped (not absent); there is no branch
-    # protection on this repo, so a skipped check blocks nothing. Still runs on push to main.
     if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
     steps:
@@ -30,7 +27,6 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          # Pinned to mise.toml — bump in lockstep.
           bun-version: 1.4.4
 
       - uses: actions/cache@v4
@@ -40,11 +36,6 @@ jobs:
           restore-keys: ${{ runner.os }}-bun-
 
       - name: Install hadolint
-        # GitHub-hosted runners execute steps as the unprivileged `runner`
-        # user, so writes into /usr/local/bin require sudo (this matches the
-        # README's local install recipe). The .sha256 file is published with
-        # each hadolint release; verifying it before install protects against
-        # a tampered or truncated download.
         run: |
           tmp=$(mktemp -d)
           base=https://github.com/hadolint/hadolint/releases/download/v2.12.0
@@ -66,8 +57,6 @@ jobs:
         run: bun run test:cov
 
       - name: Save coverage report
-        # Handed to the `coverage` job, so this job (which runs project code)
-        # never holds an id-token.
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -77,8 +66,6 @@ jobs:
           retention-days: 1
 
   coverage:
-    # Runs no project code, so the id-token is reachable only by the upload.
-    # Still uploads partial coverage when tests failed; skipped with `ci`.
     needs: ci
     if: ${{ !cancelled() && needs.ci.result != 'skipped' }}
     runs-on: ubuntu-latest
@@ -86,7 +73,6 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # Codecov maps report paths onto the source tree.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -100,7 +86,5 @@ jobs:
         uses: codecov/codecov-action@v5
         with:
           files: coverage/lcov.info
-          # GitHub withholds id-token from fork PRs; those fall back to
-          # Codecov's tokenless upload for public repos.
           use_oidc: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
           fail_ci_if_error: true

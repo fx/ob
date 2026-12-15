@@ -1,11 +1,3 @@
-/**
- * Tiny Pino-shaped JSON logger.
- *
- * Writes one JSON object per line to stdout. Each line carries `ts` (ISO 8601),
- * `level`, `msg`, and any caller-supplied fields (merged shallowly, with
- * top-level keys reserved for our own).
- */
-
 import type { LogLevel } from "./config/index.ts";
 
 export type LogFields = Record<string, unknown>;
@@ -35,8 +27,6 @@ const LEVEL_RANK: Record<LogLevel, number> = {
 const LEVELS: readonly LogLevel[] = ["trace", "debug", "info", "warn", "error"];
 
 function defaultWrite(line: string): void {
-  // process.stdout.write keeps a single syscall per line and avoids console's
-  // "second arg as inspect target" stringification.
   process.stdout.write(`${line}\n`);
 }
 
@@ -54,7 +44,6 @@ export function createLogger(opts: LoggerOptions): Logger {
     };
     if (fields !== undefined) {
       for (const [k, v] of Object.entries(fields)) {
-        // Reserve the top-level keys we own.
         if (k === "ts" || k === "level" || k === "msg") continue;
         base[k] = v;
       }

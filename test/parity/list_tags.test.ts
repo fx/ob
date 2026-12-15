@@ -1,11 +1,3 @@
-/**
- * REST ↔ MCP parity for tag listing: `GET /v1/vaults/:slug/tags` and the
- * `list_tags` tool return identical payloads for the same fixture vault, and
- * the same error `code` for every service-core failure. Input-validation
- * failures are adapter-specific (`invalid_query` on REST, `invalid_input` on
- * MCP) and are asserted in each adapter's own tests.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,13 +30,10 @@ test("list_tags parity (all, prefix, limit, empty prefix)", async () => {
   for (const { args, query } of cases) {
     const mcp = await callMcp(fx, "list_tags", { vault: "v", ...args });
     const rest = await callRestJson(fx, "GET", `/v1/vaults/v/tags${query}`);
-    // Assert success on both BEFORE comparing, so two matching error
-    // envelopes cannot pass as parity.
     expect(mcp.isError).toBe(false);
     expect(rest.status).toBe(200);
     expect(mcp.body).toEqual(rest.body);
   }
-  // Pin the shared payload too, so parity cannot hold over a wrong answer.
   const all = await callMcp(fx, "list_tags", { vault: "v" });
   expect(all.body).toEqual({
     items: [

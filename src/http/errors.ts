@@ -1,20 +1,3 @@
-/**
- * Error → HTTP envelope mapper.
- *
- * Translates the closed set of typed errors from `src/errors.ts` (plus
- * `EmbedderError` from `src/embeddings/`) into the JSON shape documented in
- * the REST API spec:
- *
- *     { error: { code, message, details? } }
- *
- * Anything else falls through to a 500 / `internal` envelope carrying
- * `requestId` (from middleware) so operators can correlate logs.
- *
- * The mapper is the only place the closed-set table lives; route handlers
- * never branch on error class. The MCP adapter (0005) imports these same
- * codes via the shared error classes — only the transport envelope differs.
- */
-
 import { EmbedderError } from "../embeddings/index.ts";
 import {
   AlreadyExistsError,
@@ -44,14 +27,6 @@ export interface HttpErrorEnvelope {
   };
 }
 
-/**
- * Map a thrown value into the documented HTTP error envelope.
- *
- * `requestId` is included in `details` for the 500 / unknown path so callers
- * can correlate with server logs. Typed errors do not get a synthesised
- * requestId — their `details` shape is part of the API contract and adding a
- * field would be a breaking change.
- */
 export function mapErrorToHttp(error: unknown, requestId?: string): HttpErrorEnvelope {
   if (error instanceof VaultNotFoundError) return envelope(404, error);
   if (error instanceof DocNotFoundError) return envelope(404, error);
@@ -71,9 +46,6 @@ export function mapErrorToHttp(error: unknown, requestId?: string): HttpErrorEnv
       body: { error: { code: "embedder_failed", message: error.message } },
     };
   }
-  // Any other thrown value (Error or non-Error) — surface a generic
-  // `internal` payload. The message is intentionally NOT echoed to the
-  // client to avoid leaking internals; it lives in the log line instead.
   const details: Record<string, unknown> = {};
   if (requestId !== undefined) details.requestId = requestId;
   return {

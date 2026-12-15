@@ -108,7 +108,6 @@ describe("mapErrorToHttp", () => {
     const env = mapErrorToHttp("string error");
     expect(env.status).toBe(500);
     expect(env.body.error.code).toBe("internal");
-    // No requestId provided → no `details`.
     expect(env.body.error.details).toBeUndefined();
   });
 });

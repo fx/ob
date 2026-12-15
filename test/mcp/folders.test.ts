@@ -1,10 +1,3 @@
-/**
- * Folder MCP tool — create_folder. Drives the registered tool in-process and
- * asserts error-envelope + payload parity with the REST route on the same
- * tmpdir vault. Listing and deleting folders are the `list` / `delete` path
- * tools (`test/mcp/tools/list.test.ts`, `delete.test.ts`).
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { promises as fs, writeFileSync } from "node:fs";
 import { join } from "node:path";

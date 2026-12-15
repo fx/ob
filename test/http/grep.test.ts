@@ -1,8 +1,3 @@
-/**
- * `POST /v1/vaults/:slug/grep` through the real Hono app and the real scan
- * worker, including the no-stall scenario at the production time budget.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,10 +14,6 @@ afterEach(async () => {
   await drainGrepSlots();
 });
 
-/**
- * Wait until every abandoned worker has exited (a slot is released only
- * then), so no cut-off evaluation keeps burning CPU into later tests.
- */
 async function drainGrepSlots(): Promise<void> {
   const never = new AbortController().signal;
   const held = await Promise.all([grepSlots.acquire(never), grepSlots.acquire(never)]);
@@ -59,7 +50,6 @@ function code(body: unknown): string {
   return (body as { error: { code: string } }).error.code;
 }
 
-/** Lines that each keep `(a+)+$` backtracking far past any budget. */
 const CATASTROPHIC = `${"a".repeat(10_000)}!\n`.repeat(50);
 
 describe("POST /v1/vaults/:slug/grep", () => {
@@ -157,7 +147,6 @@ describe("POST /v1/vaults/:slug/grep", () => {
 
   test("path-traversal-shaped prefixes match nothing rather than escaping", async () => {
     const fx = await fixture("grep-traversal", { "a.md": "SECRET\n" });
-    // A sibling of the vault that a traversal would reach.
     writeFileSync(join(fx.vaultRoot, "..", "outside.md"), "SECRET\n");
     for (const prefix of ["../", "..", "../outside.md", "/", "/etc/", "./a.md", "%2e%2e/"]) {
       const r = await post(fx, { pattern: "SECRET", prefix });
@@ -197,8 +186,6 @@ describe("POST /v1/vaults/:slug/grep", () => {
   );
 
   test("time spent receiving a slow body counts against the budget", async () => {
-    // The clock moves only while the body is being read: `elapsed` stands in
-    // for a client that streams the body that long after the request arrived.
     async function lateBody(label: string, elapsed: number): Promise<unknown> {
       let t = 0;
       const fx = await makeHttpFixture(label, {}, { clock: () => t });
@@ -212,7 +199,6 @@ describe("POST /v1/vaults/:slug/grep", () => {
             ctrl.close();
           },
         },
-        // Pull only when the handler reads the body, never at construction.
         { highWaterMark: 0 },
       );
       const res = await fx.app.request("/v1/vaults/v/grep", {

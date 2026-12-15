@@ -22,8 +22,6 @@ export function CommandBlock({ commands, label }: CommandBlockProps) {
 
   async function copy() {
     if (!(await writeToClipboard(commands.join("\n")))) return;
-    // The write is awaited, so the block can be gone by the time it resolves;
-    // starting the reset timer then would leave it running past cleanup.
     if (!mounted.current) return;
     setCopied(true);
     clearTimeout(timeout.current);
@@ -58,19 +56,12 @@ export function CommandBlock({ commands, label }: CommandBlockProps) {
   );
 }
 
-/**
- * `navigator.clipboard` is absent outside a secure context and can still
- * reject inside one when permission is denied, so the selection-based copy
- * backs up both cases rather than only the missing-API one.
- */
 async function writeToClipboard(text: string): Promise<boolean> {
   if (navigator.clipboard) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fall through to the selection-based copy.
-    }
+    } catch {}
   }
   try {
     return copyViaSelection(text);
@@ -79,7 +70,6 @@ async function writeToClipboard(text: string): Promise<boolean> {
   }
 }
 
-/** Reports failure by returning false rather than throwing. */
 function copyViaSelection(text: string): boolean {
   const area = document.createElement("textarea");
   area.value = text;

@@ -1,13 +1,3 @@
-/**
- * Service-core tests for `movePath` (REST API › Path operations, `:move`;
- * Link rewriting) against REAL on-disk tmpdir vaults — no `fs` mocking. A
- * concurrent ob call, a cooperating outside writer, or a failing filesystem
- * step is played through the `beforeStep` hook at an exact, named step. The
- * fake indexer (`./helpers.ts`) keeps an in-memory index and applies the real
- * indexable-path rule inside `reindex`, so index outcomes are asserted by
- * resulting index state and by its ordered `events` log.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -48,7 +38,6 @@ const read = (root: string, rel: string): string => readFileSync(join(root, rel)
 
 type Step = (site: GuardSite, paths: readonly string[]) => Promise<void> | void;
 
-/** Deps whose `beforeStep` runs `step`. */
 function stepping(fx: VaultFixture, step: Step): VaultServiceDeps {
   return { ...fx.deps, hooks: { beforeStep: async (site, paths) => step(site, paths) } };
 }
@@ -63,7 +52,6 @@ function errno(code: string): Error {
   return Object.assign(new Error(`${code}: injected`), { code });
 }
 
-/** Every entry of the vault, hidden ones included, for "nothing changed" assertions. */
 function tree(root: string): string[] {
   return (readdirSync(root, { recursive: true }) as string[]).sort();
 }
@@ -86,13 +74,11 @@ describe("movePath: scenarios", () => {
     });
     expect(existsSync(join(fx.root, "notes/old.md"))).toBe(false);
     expect(read(fx.root, "notes/new.md")).toBe("# Old\n\nbody");
-    // The hard link keeps the inode: bytes and modification time preserved.
     const after = statSync(join(fx.root, "notes/new.md"));
     expect(after.ino).toBe(before.ino);
     expect(after.mtimeMs).toBe(before.mtimeMs);
     expect(read(fx.root, "daily/today.md")).toBe("see [[new]]");
     expect([...fx.indexed].sort()).toEqual(["daily/today.md", "notes/new.md"]);
-    // Old rows go under the source lock before anything is reindexed.
     expect(fx.events.indexOf("drop:notes/old.md")).toBeLessThan(
       fx.events.indexOf("reindex:notes/new.md"),
     );
@@ -167,7 +153,6 @@ describe("movePath: scenarios", () => {
     expect(over).toMatchObject({ overwritten: true, indexed: true });
     expect(read(fx.root, "c.md")).toBe("B");
     expect(existsSync(join(fx.root, "b.md"))).toBe(false);
-    // The replaced content's rows were dropped before the new content was reindexed.
     const i = fx.events.lastIndexOf("drop:c.md");
     expect(i).toBeGreaterThan(-1);
     expect(i).toBeLessThan(fx.events.lastIndexOf("reindex:c.md"));
@@ -190,17 +175,14 @@ describe("movePath: scenarios", () => {
     put(fx.root, "proj/a.md", "# A");
     put(fx.root, "proj/.drafts/x.md", "# hidden");
     symlinkSync(join(out, "keep.md"), join(fx.root, "proj", "ref.md"));
-    // Rows left under a hidden entry (an earlier version, an outside writer).
     fx.indexed.add("proj/.drafts/x.md");
     fx.indexed.add("proj/a.md");
     const res = await movePath(fx.deps, fx.slug, "proj", { destination: "arch" });
     expect(res.type).toBe("folder");
     expect(read(fx.root, "arch/.drafts/x.md")).toBe("# hidden");
     expect(readFileSync(join(fx.root, "arch", "ref.md"), "utf8")).toBe("OUTSIDE");
-    // No row remains under the old folder, the hidden one included…
     expect([...fx.indexed].filter((p) => p.startsWith("proj/"))).toEqual([]);
     expect(fx.events).toContain("dropHidden:proj/.drafts/x.md");
-    // …and neither the hidden entry nor the symlink was reindexed or rewritten.
     expect(fx.calls.reindex.map((c) => c.path)).toEqual(["arch/a.md"]);
     expect(res.links).toEqual({ updated: [], failed: [] });
     expect([...fx.indexed]).toEqual(["arch/a.md"]);
@@ -288,7 +270,6 @@ describe("movePath: error matrix", () => {
 
   test("a source that is neither a file nor a folder is invalid_path", async () => {
     const fx = makeVaultFixture();
-    // A symlink swapped in after the up-front validation.
     const out = outsideDir();
     put(fx.root, "a.md");
     const deps: VaultServiceDeps = {
@@ -346,7 +327,6 @@ describe("movePath: completing a half-finished move", () => {
     expect(res).toMatchObject({ overwritten: false, indexed: true, type: "file" });
     expect(existsSync(join(fx.root, "a.md"))).toBe(false);
     expect(read(fx.root, "c.md")).toBe("# moved");
-    // F_before was taken while both names existed, so `[[a]]` resolved to `a.md`.
     expect(read(fx.root, "n.md")).toBe("[[c]] and [[c]]");
     expect(res.links?.updated).toEqual([{ path: "n.md", links: 1, indexed: true }]);
   });
@@ -431,7 +411,6 @@ describe("movePath: after publication", () => {
     const dropped = await movePath(fx.deps, fx.slug, "a.md", { destination: "b.md" });
     expect(dropped.indexed).toBe(false);
     expect(fx.logCalls.warn.some((w) => w.msg.includes("indexer.drop failed"))).toBe(true);
-    // The rewritten note is reindexed first; then the moved note's reindex fails.
     const deps = stepping(fx, (site) => {
       if (site === "rewrite.openTmp") throw errno("EACCES");
     });
@@ -480,7 +459,6 @@ describe("movePath: enumeration after publication never fails the move", () => {
           },
         ],
       });
-      // The move itself happened; what could be listed was reindexed.
       expect(existsSync(join(fx.root, "f"))).toBe(false);
       expect(fx.calls.reindex.map((c) => c.path)).toEqual(["g/a.md"]);
       expect(read(fx.root, "n.md")).toBe("[[f/a]]");
@@ -505,7 +483,6 @@ describe("movePath: enumeration after publication never fails the move", () => {
       expect(res.links?.failed.map((f) => [f.path, f.code])).toEqual([["d/b.md", "internal"]]);
       expect(read(fx.root, "n.md")).toBe("[[a]]");
       expect(read(fx.root, "d/b.md")).toBe("A");
-      // Without link updates nothing needs the whole-vault listing.
       const quiet = await movePath(deps, fx.slug, "d/b.md", {
         destination: "c.md",
         updateLinks: false,
@@ -520,7 +497,6 @@ describe("movePath: enumeration after publication never fails the move", () => {
     const fx = makeVaultFixture();
     put(fx.root, "f/x/sub/b.md", "B");
     put(fx.root, "f/a.md", "A");
-    // Readable but not searchable: `x` lists its entries, but `x/sub` cannot be lstat'ed.
     const deps = stepping(fx, (site) => {
       if (site === "move.afterPublish") chmodSync(join(fx.root, "g", "x"), 0o600);
     });
@@ -636,7 +612,6 @@ describe("movePath: indexed", () => {
     expect(read(fx.root, "arch/a.md")).toBe("![i](../notes/img/x.png)");
     expect(res.links?.updated).toEqual([{ path: "arch/a.md", links: 1, indexed: false }]);
     expect(res.indexed).toBe(false);
-    // The rewriter's reindex was the moved path's reindex: not repeated.
     expect(fx.calls.reindex.map((c) => c.path)).toEqual(["arch/a.md"]);
   });
 
@@ -687,8 +662,6 @@ describe("movePath: indexed", () => {
     fx.indexed.add("a.md");
     let put2: Promise<unknown> | undefined;
     const deps = stepping(fx, (site) => {
-      // An ob writer: it queues on the old path's lock, which the move holds
-      // through its drop, then writes and reindexes under that lock.
       if (site === "move.afterPublish") {
         put2 = writeFile(fx.deps, fx.slug, "a.md", { kind: "markdown", content: "new A" });
       }
@@ -741,7 +714,6 @@ describe("movePath: links", () => {
         { path: "locked/b.md", code: "internal", message: "the note could not be rewritten" },
       ],
     });
-    // A failed write removes only its own temp file.
     expect(readdirSync(join(fx.root, "locked"))).toEqual(["b.md"]);
   });
 
@@ -963,10 +935,8 @@ describe("movePath: owned-only parents and retries", () => {
     await expect(
       movePath(deps, fx.slug, "a.md", { destination: "new/deep/x/c.md" }),
     ).rejects.toBeInstanceOf(AlreadyExistsError);
-    // `new/deep/x` held the outside file: kept, and so is everything above it.
     expect(read(fx.root, "new/deep/x/c.md")).toBe("OUTSIDE");
     expect(read(fx.root, "new/other.md")).toBe("OTHER");
-    // Without an outside file every created level goes.
     const fx2 = makeVaultFixture();
     put(fx2.root, "a.md", "A");
     const deps2 = stepping(fx2, (site) => {
@@ -1008,7 +978,6 @@ describe("movePath: owned-only parents and retries", () => {
     put(fx.root, "a.md", "A");
     let n = 0;
     const deps = stepping(fx, (site, paths) => {
-      // The second level's mkdir finds its parent (the first level) gone.
       if (site === "parents.mkdir" && (paths[0] as string).endsWith("/b") && n++ === 0) {
         rmdirSync(join(fx.root, "a"));
       }
@@ -1096,7 +1065,6 @@ describe("movePath: containment sites before publication", () => {
     await expect(
       movePath(deps, fx.slug, "a.md", { destination: "l1/l2/c.md" }),
     ).rejects.toBeInstanceOf(InvalidPathError);
-    // Cleanup refused to `rmdir` through the link: the outside dir is untouched.
     expect(readdirSync(out)).toEqual(["keep.md"]);
     expect(read(fx.root, "a.md")).toBe("A");
   });
@@ -1141,7 +1109,6 @@ describe("movePath: concurrency", () => {
     put(fx.root, "a.md", "A");
     put(fx.root, "b.md", "B");
     put(fx.root, "c.md", "C");
-    // Which one takes the move mutex first is up to the scheduler; record it.
     const published: string[] = [];
     const deps = stepping(fx, (site, paths) => {
       if (site === "move.rename")
@@ -1191,8 +1158,6 @@ describe("movePath: concurrency", () => {
     order.push("move-done");
     await gate;
     await patch;
-    // The patch waited for the move's lock (held through the publish), then
-    // found the file gone — it never edited the file in mid-move.
     expect(order[0]).toBe("move-publishing");
     expect(order).toContain("patch:DocNotFoundError");
     expect(read(fx.root, "b.md")).toBe("alpha");
@@ -1213,7 +1178,6 @@ describe("movePath: concurrency", () => {
     ]);
     expect(read(fx.root, "n.md")).toBe("[[c]]");
     expect(read(fx.root, "c.md")).toBe("A");
-    // The second move's publish comes only after the first move's rewrite phase.
     expect(order.indexOf("link:b.md")).toBeLessThan(order.indexOf("rewrite"));
     expect(order.lastIndexOf("rewrite")).toBeGreaterThan(order.indexOf("link:c.md"));
     expect(order.indexOf("rewrite")).toBeLessThan(order.indexOf("link:c.md"));

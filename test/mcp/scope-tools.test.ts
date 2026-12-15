@@ -1,14 +1,3 @@
-/**
- * Scoped tool-surface tests.
- *
- * Drives `scopeToolDefinition` against the REAL tool registry built by
- * `buildToolRegistry` (via `makeMcpFixture`), so the schemas under test are
- * the ones `z.toJSONSchema` actually emits and the calls under test hit the
- * real service core. Hand-rolled `ToolDefinition`s appear only where a real
- * tool cannot express the shape (a schema with no `properties`, or a
- * vault-taking schema with no `required` array).
- */
-
 import { afterEach, expect, test } from "bun:test";
 import {
   SCOPED_INSTRUCTIONS,
@@ -32,14 +21,12 @@ async function fixture(label: string): Promise<McpFixture> {
   return fx;
 }
 
-/** Registry lookup that fails loudly instead of returning `undefined`. */
 function toolNamed(fx: McpFixture, name: string): ToolDefinition {
   const t = fx.registry.get(name);
   if (t === undefined) throw new Error(`tool ${name} not registered`);
   return t;
 }
 
-/** Invoke a definition and parse the JSON text content, like `fx.callTool`. */
 async function callParsed(
   def: ToolDefinition,
   args: unknown,
@@ -54,7 +41,6 @@ async function callParsed(
     : { parsed: JSON.parse(text) };
 }
 
-/** A stub tool that records what it was delegated, for shapes no real tool has. */
 function recordingTool(inputSchema: Record<string, unknown>): {
   readonly def: ToolDefinition;
   readonly calls: unknown[];
@@ -97,7 +83,6 @@ test("scoped tools/list schemas differ from the unscoped ones only in `required`
     } else {
       expect(scopedRequired).toEqual(expected);
     }
-    // Whatever the tool required, the scoped view never requires `vault`.
     expect((scopedRequired as string[] | undefined) ?? []).not.toContain("vault");
   }
 });
@@ -110,7 +95,6 @@ test("scoping does not mutate the shared unscoped inputSchema", async () => {
   expect(source.inputSchema).toEqual(before);
   expect((source.inputSchema.required as string[]).includes("vault")).toBe(true);
   expect(scoped.inputSchema).not.toBe(source.inputSchema);
-  // Mutating the scoped copy must not reach back into the shared original.
   scoped.inputSchema.required = ["poisoned"];
   expect(source.inputSchema).toEqual(before);
 });
@@ -129,7 +113,6 @@ test("omitted `vault` defaults to the scope slug and succeeds", async () => {
   const res = await callParsed(scoped, {});
   expect(res.isError).toBeUndefined();
   expect((res.parsed as { items: unknown[] }).items).toEqual([]);
-  // Other arguments survive the injection.
   const withArgs = await callParsed(scoped, { limit: 5 });
   expect(withArgs.isError).toBeUndefined();
 });
@@ -221,7 +204,6 @@ test("descriptionSuffix is appended when non-empty and ignored otherwise", async
     `${source.description} ${VAULT_WIDE_COUNTS_NOTE}`,
   );
 
-  // The suffix also applies to a tool that takes no vault (`list_vaults`).
   const noVault = toolNamed(fx, "list_vaults");
   expect(scopeToolDefinition(noVault, fx.slug, "Extra.").description).toBe(
     `${noVault.description} Extra.`,
@@ -230,19 +212,14 @@ test("descriptionSuffix is appended when non-empty and ignored otherwise", async
 
 test("SCOPED_INSTRUCTIONS states the scope contract without claiming isolation", () => {
   const text = SCOPED_INSTRUCTIONS.toLowerCase();
-  // (a) paths are relative to a scoped root.
   expect(text).toContain("relative");
   expect(text).toContain("scoped");
-  // (b) the vault argument is optional and defaults to this session's vault.
   expect(text).toContain("`vault` argument is optional");
   expect(text).toContain("defaults to this session's vault");
-  // (c) nothing outside the root is reachable THROUGH THIS SESSION.
   expect(text).toContain("outside the scoped root is reachable through this session");
-  // It must not claim privacy or isolation, and must say why not.
   expect(text).not.toContain("private");
   expect(text).toContain("no authentication");
   expect(text).toContain("unscoped mount");
-  // The prefix itself is never revealed — the string carries no path at all.
   expect(SCOPED_INSTRUCTIONS).not.toContain("/");
 });
 

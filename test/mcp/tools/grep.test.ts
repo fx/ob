@@ -1,9 +1,3 @@
-/**
- * `grep` tool — driven through the real registry and the real scan worker:
- * results, validation, unknown vault, cancellation through the call's abort
- * signal, and the advertised surface (description, read-only hint).
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,8 +12,6 @@ afterEach(async () => {
     const f = cleanup.pop();
     if (f !== undefined) await f();
   }
-  // A slot is released only once its worker exited: wait for both, so no
-  // cancelled evaluation keeps running into later tests.
   const never = new AbortController().signal;
   const held = await Promise.all([grepSlots.acquire(never), grepSlots.acquire(never)]);
   for (const release of held) release();
@@ -64,7 +56,6 @@ async function initialize(fx: McpFixture, path: string): Promise<string> {
   return res.headers.get("mcp-session-id") ?? "";
 }
 
-/** `tools/call grep` over the real HTTP transport; returns the parsed payload. */
 async function callOverHttp(
   fx: McpFixture,
   path: string,
@@ -136,9 +127,6 @@ describe("grep", () => {
   });
 
   test("the budget runs from the tools/call arrival, scope guard included", async () => {
-    // The first clock read is the server's ingress for the call; every later
-    // one (inside grep) is past the deadline. Had grep taken its own arrival,
-    // it would see no time elapsed and search normally.
     let reads = 0;
     const clock = (): number => (reads++ === 0 ? 0 : GREP_TIME_BUDGET_MS + 1);
     const fx = await makeMcpFixture({ label: "tool-grep-arrival", clock });
@@ -203,7 +191,6 @@ describe("grep", () => {
     expect(d).toContain("truncated");
     expect(d).toContain("`search`");
     expect(d).toContain("by meaning");
-    // The extensions it names are exactly the text rule `patch_file` uses.
     const named = [...d.matchAll(/`\.([a-z]+)`/g)].map((m) => m[1] as string);
     expect(named.length).toBeGreaterThan(0);
     for (const ext of named) expect(isTextPath(`x.${ext}`)).toBe(true);

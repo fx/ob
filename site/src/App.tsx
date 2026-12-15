@@ -170,8 +170,6 @@ export function App() {
           </p>
 
           <div className="mt-10 grid gap-10">
-            {/* min-w-0: a grid item's default min-width is its content, so the
-                code blocks would otherwise widen the page instead of scrolling. */}
             <div className="min-w-0">
               <h3 className="text-sm uppercase tracking-widest text-muted-foreground">
                 URL shapes

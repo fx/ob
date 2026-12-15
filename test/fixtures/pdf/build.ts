@@ -1,18 +1,3 @@
-/**
- * Regenerates the hand-crafted PDF fixtures used by the extraction tests.
- *
- * These are deliberately minimal PDFs (a few hundred bytes) whose xref
- * offsets are computed from the actual serialized byte positions so pdf.js
- * (via `unpdf`) accepts them. Run with `bun test/fixtures/pdf/build.ts` after
- * changing fixture content. Not a `.test.ts` file, so `bun test` skips it.
- *
- * - `text.pdf`         two pages whose text layers are "alpha" and "beta"
- * - `scanned.pdf`      one page with an empty content stream (no text objects)
- * - `broken.pdf`       a valid header followed by garbage / truncation
- * - `mixed.pdf`        three pages: "alpha", empty (image-only), "gamma"
- * - `mixed-leading.pdf` two pages: empty (image-only), then "beta"
- */
-
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -60,9 +45,6 @@ const brokenPdf = new TextEncoder().encode("%PDF-1.4\n%garbage\x01\x02\x03 not a
 
 const emptyStream = "<< /Length 0 >>\nstream\n\nendstream";
 
-// Three pages — text, image-only (no text objects), text — so the join must
-// drop the middle page and keep "gamma"'s own physical page number (3) in its
-// marker: "alpha\n\n<!-- page 3 -->\n\ngamma".
 const mixedPdf = buildPdf([
   "<< /Type /Catalog /Pages 2 0 R >>",
   "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
@@ -75,9 +57,6 @@ const mixedPdf = buildPdf([
   "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 ]);
 
-// Leading image-only page followed by a text page — the first emitted page is
-// page 2, so it MUST still carry its "<!-- page 2 -->" marker with no leading
-// blank run: "<!-- page 2 -->\n\nbeta".
 const mixedLeadingPdf = buildPdf([
   "<< /Type /Catalog /Pages 2 0 R >>",
   "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",

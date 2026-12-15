@@ -1,11 +1,3 @@
-/**
- * MCP tool: `write_file`. Mirrors `PUT /v1/vaults/:slug/files/*path`.
- *
- * Spec: `encoding` defaults to `"utf-8"`; pass `"base64"` to write a binary.
- * `frontmatter` is only valid when `path` is Markdown — the service core
- * enforces this via `UnsupportedMediaTypeError`, no adapter logic needed.
- */
-
 import { z } from "zod";
 import { isMarkdownPath } from "../../vault/contentType.ts";
 import { type VaultServiceDeps, type WriteBody, writeFile } from "../../vault/files.ts";
@@ -29,11 +21,6 @@ export function writeFileTool(deps: VaultServiceDeps): ToolDefinition {
     Input,
     async (args) => {
       const enc = args.encoding ?? "utf-8";
-      // Markdown writes go through the structured `markdown` body so the
-      // service core can serialise the front-matter; everything else is a
-      // raw byte write. Choosing the `markdown` shape on a non-Markdown
-      // path would be rejected by the service core with
-      // `unsupported_media_type` — same behavior REST gets.
       const body: WriteBody = isMarkdownPath(args.path)
         ? {
             kind: "markdown",

@@ -37,7 +37,6 @@ describe("ListTagsQuery", () => {
     expect(ListTagsQuery.safeParse({ prefix: "a".repeat(MAX_TAG_PREFIX_BYTES + 1) }).success).toBe(
       false,
     );
-    // 400 three-byte characters: 400 UTF-16 units but 1200 bytes.
     expect(ListTagsQuery.safeParse({ prefix: "€".repeat(400) }).success).toBe(false);
   });
   test("rejects unknown keys via strict()", () => {

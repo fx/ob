@@ -1,9 +1,3 @@
-/**
- * Server / registry plumbing tests. Drives `tools/list` and the unknown-tool
- * `tools/call` path through the HTTP transport (in-process via the Hono
- * fixture), and exercises the registry's duplicate-name guard directly.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -97,7 +91,6 @@ test("tools/call hands the tool the request's abort signal, which a client cance
   await running;
   ctl.abort();
   await expect(call).rejects.toBeDefined();
-  // The server-side signal aborted: the tool saw the cancellation.
   await sawAbort;
 });
 
@@ -109,7 +102,6 @@ test("tools/call stamps its arrival on the given clock before the tool and its w
     return { ok: true };
   });
   const r = createToolRegistry();
-  // A wrapper that takes time before delegating, like the scope guard.
   r.register({
     ...inner,
     call: async (raw, extra) => {
@@ -161,8 +153,6 @@ test("tool(): inputSchema is the plain input-side JSON Schema of the Zod schema"
       .strict(),
     async () => ({ ok: true }),
   );
-  // No `$schema` / `$defs` noise; a `.default()` field is optional for the
-  // caller (input side), not required as it would be on the output side.
   expect(t.inputSchema).toEqual({
     type: "object",
     properties: {
@@ -209,18 +199,12 @@ test("tools/list over HTTP returns every registered tool", async () => {
       "write_file",
     ].sort(),
   );
-  // No per-type duplicate of a path tool survives (MCP › Tool design rules).
   for (const gone of ["list_files", "list_folders", "delete_file", "delete_folder"]) {
     expect(names).not.toContain(gone);
   }
-  // Every tool advertises `inputSchema` as a JSON Schema object with type=object.
   for (const t of body.result.tools) {
     expect((t.inputSchema as { type: string }).type).toBe("object");
   }
-  // Exactly the read tools advertise `readOnlyHint`, always as `true`, so
-  // clients (e.g. Claude Code in plan mode) can call them without a permission
-  // prompt. Selecting on "defined" rather than "=== true" also catches a write
-  // tool that advertises `readOnlyHint: false`.
   const hinted = body.result.tools.filter((t) => t.annotations?.readOnlyHint !== undefined);
   expect(hinted.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
   expect(hinted.map((t) => t.name).sort()).toEqual([

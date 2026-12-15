@@ -1,14 +1,3 @@
-/**
- * In-memory `WatchdogFs` plus a deterministic poll driver.
- *
- * The watchdog's whole job is reacting to filesystem conditions the real
- * world produces rarely and non-deterministically — ENOENT, EACCES, a
- * malformed `config.json`, a truncation landing between two polls. Driving
- * those through an injected surface is the only way to test them reliably;
- * `test/obsidian/watchdog.real.test.ts` pins the same behaviours against a
- * real `Bun.tmpdirSync()` tree so this fake cannot drift from `fs` semantics.
- */
-
 import type { WatchdogFs, WatchdogStat } from "../../src/obsidian/watchdog.ts";
 
 interface FakeFile {
@@ -24,17 +13,11 @@ export interface RangeCall {
 }
 
 export interface FakeWatchdogFs extends WatchdogFs {
-  /** Register a directory's immediate entry names. */
   addDir(path: string, names: readonly string[]): void;
-  /** Write a file, replacing any existing content but keeping its inode. */
   write(path: string, text: string, mtimeMs?: number): void;
-  /** Append to a file. Advances its mtime — to `mtimeMs` when given, else by 1. */
   append(path: string, text: string, mtimeMs?: number): void;
-  /** Replace a file with a brand-new inode (rotation). */
   replaceFile(path: string, text: string, opts?: { mtimeMs?: number; inode?: string }): void;
-  /** Delete a file so subsequent stats raise ENOENT. */
   remove(path: string): void;
-  /** Make every operation on `path` throw `err` until `unfail`. */
   fail(path: string, err: Error): void;
   unfail(path: string): void;
   readonly rangeCalls: readonly RangeCall[];
@@ -85,9 +68,6 @@ export function createFakeWatchdogFs(): FakeWatchdogFs {
     append(path, text, mtimeMs): void {
       const f = mustGet(path);
       f.text += text;
-      // A real append always moves mtime. Defaulting to "unchanged" would
-      // make an `append()` without an explicit timestamp read as silence,
-      // which is precisely the condition the watchdog is built to detect.
       f.mtimeMs = mtimeMs ?? f.mtimeMs + 1;
     },
     replaceFile(path, text, opts = {}): void {
@@ -134,20 +114,12 @@ export interface PollDriver {
   now(): number;
   advance(ms: number): void;
   sleep(ms: number): Promise<void>;
-  /** Resolve once the poll loop is parked in `sleep`. */
   settle(): Promise<void>;
-  /** Release the parked sleep and resolve once the next poll has parked. */
   nextPoll(): Promise<void>;
-  /** Release the parked sleep without waiting for the loop to park again. */
   release(): void;
   readonly sleeps: readonly number[];
 }
 
-/**
- * Deterministic replacement for the poll loop's clock and sleep. No test
- * waits on real wall-clock time for a threshold; `advance()` is the only
- * thing that moves the clock.
- */
 export function createPollDriver(): PollDriver {
   let now = 0;
   let parked: (() => void) | null = null;

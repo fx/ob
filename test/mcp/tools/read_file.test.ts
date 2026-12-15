@@ -1,8 +1,3 @@
-/**
- * `read_file` tool — utf-8 (Markdown + plain text), base64 (binary),
- * 404 path, validation.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -139,7 +134,5 @@ test("read_file on a corrupt PDF yields extraction_failed with a retry hint", as
   const parsed = r.parsed as { code: string; message: string };
   expect(parsed.code).toBe("extraction_failed");
   expect(parsed.message).toContain('format:"binary"');
-  // The MCP message must also carry the underlying parse cause so it stays at
-  // parity with the REST body ("failed to parse PDF: <cause>").
   expect(parsed.message).toContain("failed to parse PDF");
 });

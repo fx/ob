@@ -1,10 +1,3 @@
-/**
- * Folder route (create) through the real Hono app (`app.fetch` via
- * `app.request`), real `safeJoin`, and a tmpdir vault, with the fake
- * supervisor + fake indexer pattern from 0003/0004. Listing and deleting
- * folders are path operations, tested in `./paths.test.ts`.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { promises as fs, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,7 +86,6 @@ const roots: string[] = [];
 afterEach(async () => {
   while (roots.length > 0) {
     const r = roots.pop();
-    // `r` is `<dataDir>/vaults/v`; remove the whole tmp dataDir.
     if (r !== undefined) await fs.rm(join(r, "..", ".."), { recursive: true, force: true });
   }
 });
@@ -154,14 +146,11 @@ describe("PUT /v1/vaults/:slug/folders/*path", () => {
 
   test("path traversal is blocked (400) and nothing is created outside the vault", async () => {
     const fx = track(makeFixture("folders-traversal"));
-    // Encoded slashes keep the `..` inside a single path segment so the URL
-    // parser does not normalize the traversal away before routing.
     const res = await fx.app.request("/v1/vaults/v/folders/..%2F..%2Fetc%2Fpasswd", {
       method: "PUT",
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe("invalid_path");
-    // Nothing landed outside the vault root.
     expect(await exists(join(fx.vaultRoot, "..", "..", "etc", "passwd"))).toBe(false);
   });
 });

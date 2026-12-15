@@ -1,8 +1,3 @@
-/**
- * Route: `POST /v1/vaults/:slug/search`. Body validated against `SearchBody`
- * — every behavior lives in `src/vault/search.ts`.
- */
-
 import type { Hono } from "hono";
 import { InvalidBodyError } from "../../errors.ts";
 import { SearchBody } from "../../schemas/index.ts";

@@ -1,10 +1,3 @@
-/**
- * Tests for the Supervisor facade in `src/obsidian/index.ts`.
- *
- * These tests stitch the bootstrap → mkdir → setup → child loop pipeline
- * together using `createFakeSpawner`. No real `ob` binary is invoked.
- */
-
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,9 +66,8 @@ describe("startSupervisor — first start, fresh dir", () => {
     const xdg = makeTmp("ob-xdg-");
     const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status -> not configured
-    sp.enqueue({ exitCode: 0 }); // sync-setup
-    // sync runs forever; default-handle exit 0 means it'd exit and restart; provide a long-running fake.
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -90,15 +82,12 @@ describe("startSupervisor — first start, fresh dir", () => {
       homeDir: makeTmp("ob-home-"),
     });
 
-    // The synchronous list() call already returns the vault even before
-    // setup/spawn complete.
     const initialList = sup.list();
     expect(initialList).toHaveLength(1);
     expect(initialList[0]?.slug).toBe("v");
 
     await waitForCalls(sp, 3);
 
-    // Vault dir was created with mode 0700.
     const vaultPath = join(cfg.dataDir, "vaults", "v");
     expect(existsSync(vaultPath)).toBe(true);
     expect(statSync(vaultPath).mode & 0o777).toBe(0o700);
@@ -106,7 +95,6 @@ describe("startSupervisor — first start, fresh dir", () => {
     expect(sp.calls[1]?.args).toEqual(["sync-setup", "--vault", "v", "--path", vaultPath]);
     expect(sp.calls[2]?.args).toEqual(["sync", "--continuous", "--path", vaultPath]);
 
-    // Stop and clean up.
     resolveSync(0);
     await sup.stop();
   });
@@ -115,7 +103,7 @@ describe("startSupervisor — first start, fresh dir", () => {
     const xdg = makeTmp("ob-xdg-");
     const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // already configured
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -141,9 +129,6 @@ describe("startSupervisor — bootstrap", () => {
   test("AuthMissingError propagates when no token", async () => {
     const xdg = makeTmp("ob-xdg-");
     const cfg = buildConfig({ obsidianAuthToken: "abc" });
-    // Forge env with no auth token by passing through a custom fs that
-    // claims no file exists; easiest: pass token "" via a clone, but
-    // loadConfig won't allow that. Bootstrap directly via the supervisor.
     const sp = createFakeSpawner();
     let err: unknown;
     try {
@@ -163,7 +148,7 @@ describe("startSupervisor — bootstrap", () => {
   test("skipAuthBootstrap allows bypassing the bootstrap step", async () => {
     const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // sync-status
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -242,7 +227,6 @@ describe("startSupervisor — failure paths", () => {
       sleep: noSleep,
       skipAuthBootstrap: true,
       mkdir: async () => {
-        // eslint-disable-next-line no-throw-literal -- non-Error branch
         throw "raw mkdir failure";
       },
     });
@@ -254,8 +238,8 @@ describe("startSupervisor — failure paths", () => {
   test("setup permanent failure marks vault failed", async () => {
     const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status
-    for (let i = 0; i < 5; i++) sp.enqueue({ exitCode: 1 }); // 5 setup attempts fail
+    sp.enqueue({ exitCode: 1 });
+    for (let i = 0; i < 5; i++) sp.enqueue({ exitCode: 1 });
 
     const sup = await startSupervisor(cfg, {
       logger: silentLog,
@@ -264,7 +248,6 @@ describe("startSupervisor — failure paths", () => {
       skipAuthBootstrap: true,
       setupBackoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 5 },
     });
-    // Wait until the setup queue marks the vault failed.
     await waitFor(() => sup.get("v")?.state === "failed", "vault failed");
     expect(sp.calls).toHaveLength(6);
     await sup.stop();
@@ -272,9 +255,6 @@ describe("startSupervisor — failure paths", () => {
 
   test("setup raising synchronous spawn failures eventually marks vault failed (after maxAttempts)", async () => {
     const cfg = buildConfig();
-    // Spawner throws synchronously on every call. With the new
-    // retry-throws-as-transient policy, the loop tries `maxAttempts`
-    // times before raising `SetupPermanentError`.
     const sp = {
       calls: [] as { cmd: string; args: readonly string[] }[],
       run: (): never => {
@@ -289,15 +269,12 @@ describe("startSupervisor — failure paths", () => {
       setupBackoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 2 },
     });
     await waitFor(() => sup.get("v")?.state === "failed", "vault failed");
-    // Permanent error message wins after the retry ceiling.
     expect(sup.get("v")?.lastError).toContain("permanently");
     await sup.stop();
   });
 
   test("setup retries through transient sync-setup launch failures and eventually succeeds", async () => {
     const cfg = buildConfig();
-    // sync-status returns non-zero (not configured), then sync-setup throws
-    // synchronously twice (transient launch failures) before succeeding.
     let setupThrows = 2;
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
@@ -316,7 +293,6 @@ describe("startSupervisor — failure paths", () => {
         calls.push({ cmd, args });
         const op = args[0];
         if (op === "sync-status") {
-          // not-configured.
           return {
             pid: 1,
             stdout: empty(),
@@ -330,7 +306,6 @@ describe("startSupervisor — failure paths", () => {
             setupThrows--;
             throw new Error(`transient ENOENT #${setupThrows + 1}`);
           }
-          // Succeed.
           return {
             pid: 1,
             stdout: empty(),
@@ -339,7 +314,6 @@ describe("startSupervisor — failure paths", () => {
             kill: (): void => undefined,
           };
         }
-        // The long-running `ob sync` child. Resolve on kill.
         return {
           pid: 99,
           stdout: empty(),
@@ -362,15 +336,12 @@ describe("startSupervisor — failure paths", () => {
       () => sup.get("v")?.state === "running",
       "vault running after transient setup throws",
     );
-    // 1 sync-status + 2 throws + 1 successful setup + 1 sync child = 5 calls.
     expect(calls.length).toBeGreaterThanOrEqual(4);
     await sup.stop();
   });
 
   test("supervisor.stop() cancels in-flight init pipeline and prevents further setup invocations", async () => {
     const cfg = buildConfig();
-    // Block sync-status until released. The supervisor calls stop() during
-    // the block; once released, no further setup invocations should fire.
     let releaseStatus!: (n: number) => void;
     const statusGate = new Promise<number>((r) => {
       releaseStatus = r;
@@ -392,7 +363,7 @@ describe("startSupervisor — failure paths", () => {
               c.close();
             },
           }),
-          exited: statusGate, // first call hangs here
+          exited: statusGate,
           kill: (): void => releaseStatus(0),
         };
       },
@@ -406,10 +377,8 @@ describe("startSupervisor — failure paths", () => {
     await waitForCalls({ calls } as unknown as ReturnType<typeof createFakeSpawner>, 1);
     expect(calls.length).toBe(1);
     const stopP = sup.stop();
-    // Release the in-flight call.
     releaseStatus(0);
     await stopP;
-    // After stop resolves, NO further setup-style calls should have been made.
     expect(calls.length).toBe(1);
   });
 });
@@ -458,8 +427,7 @@ describe("Supervisor public surface", () => {
   test("stop sends SIGTERM and waits within stopGraceMs; SIGKILLs survivors", async () => {
     const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // sync-status configured
-    // Long-running child that ignores SIGTERM, only exits on SIGKILL.
+    sp.enqueue({ exitCode: 0 });
     let resolveExit!: (n: number) => void;
     const exitWhen = new Promise<number>((r) => {
       resolveExit = r;
@@ -478,7 +446,6 @@ describe("Supervisor public surface", () => {
       skipAuthBootstrap: true,
       stopGraceMs: 5,
     });
-    // Wait for child loop to actually spawn the sync.
     await waitForCalls(sp, 2);
     await sup.stop();
   });
@@ -502,9 +469,9 @@ describe("startSupervisor — defaults", () => {
   test("uses default sleep (real setTimeout) when none injected; backoff in setup loop is observable", async () => {
     const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status
-    sp.enqueue({ exitCode: 1 }); // setup attempt 1 fails -> backoff via real setTimeout
-    sp.enqueue({ exitCode: 0 }); // setup attempt 2 succeeds
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -513,7 +480,6 @@ describe("startSupervisor — defaults", () => {
     const sup = await startSupervisor(cfg, {
       logger: silentLog,
       spawner: sp,
-      // NOTE: omit `sleep` to exercise defaultSleep.
       skipAuthBootstrap: true,
       setupBackoff: { initialMs: 1, factor: 1, capMs: 1, maxAttempts: 3 },
     });
@@ -535,7 +501,6 @@ describe("startSupervisor — defaults", () => {
       logger: silentLog,
       spawner: sp,
       sleep: noSleep,
-      // NOTE: omit `mkdir` to exercise defaultMkdir.
       skipAuthBootstrap: true,
     });
     await waitForCalls(sp, 2);
@@ -546,8 +511,8 @@ describe("startSupervisor — defaults", () => {
   test("plumbs e2eePassword through to setup args", async () => {
     const cfg = buildConfig({ vaults: [{ name: "v", slug: "v", e2eePassword: "pw" }] });
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status
-    sp.enqueue({ exitCode: 0 }); // sync-setup
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -567,19 +532,12 @@ describe("startSupervisor — defaults", () => {
   });
 
   test("uses real spawner default and Date.now / process.env HOME defaults", async () => {
-    // Build a config with a missing token — by default, ensureAuthToken
-    // will try to read /home/ob/.config/obsidian-headless/auth_token via
-    // the default fs (real fs). To avoid touching the real fs we provide
-    // an authFs that always reports ENOENT, leaving the env value (which
-    // we set) to be written. Net effect: every dependency that has a
-    // default falls back, exercising the default codepaths.
     const cfg = buildConfig();
     const sp = createFakeSpawner({ defaultHandle: { exitCode: 0 } });
     let writes = 0;
     const sup = await startSupervisor(cfg, {
       logger: silentLog,
       spawner: sp,
-      // omit sleep, mkdir, now — all defaults are exercised.
       authFs: {
         mkdir: async () => undefined,
         readFile: async () => {
@@ -598,10 +556,10 @@ describe("startSupervisor — defaults", () => {
 
 describe("startSupervisor — sync-config wiring", () => {
   test("all OB_SYNC_* unset → sync-config is not invoked (default no-op)", async () => {
-    const cfg = buildConfig(); // syncConfigEnv defaults to {}
+    const cfg = buildConfig();
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status -> not configured
-    sp.enqueue({ exitCode: 0 }); // sync-setup
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -614,7 +572,6 @@ describe("startSupervisor — sync-config wiring", () => {
       skipAuthBootstrap: true,
     });
     await waitForCalls(sp, 3);
-    // No sync-config call ever happened.
     expect(sp.calls.map((c) => c.args[0])).toEqual(["sync-status", "sync-setup", "sync"]);
     resolveSync(0);
     await sup.stop();
@@ -625,9 +582,9 @@ describe("startSupervisor — sync-config wiring", () => {
       syncConfigEnv: { fileTypes: "image,audio,pdf,video,unsupported" },
     });
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status -> not configured
-    sp.enqueue({ exitCode: 0 }); // sync-setup
-    sp.enqueue({ exitCode: 0 }); // sync-config
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     const syncExit = new Promise<number>((r) => {
       resolveSync = r;
@@ -663,8 +620,7 @@ describe("startSupervisor — sync-config wiring", () => {
       syncConfigEnv: { mode: "bidirectional" },
     });
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // sync-status -> already configured (skips setup)
-    // Five sync-config attempts all fail.
+    sp.enqueue({ exitCode: 0 });
     for (let i = 0; i < 5; i++) sp.enqueue({ exitCode: 1 });
 
     const sup = await startSupervisor(cfg, {
@@ -675,7 +631,6 @@ describe("startSupervisor — sync-config wiring", () => {
       setupBackoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 5 },
     });
     await waitFor(() => sup.get("v")?.state === "failed", "vault failed on sync-config");
-    // 1 sync-status + 5 sync-config attempts = 6 calls. NO sync child.
     expect(sp.calls).toHaveLength(6);
     expect(sp.calls.map((c) => c.args[0])).toEqual([
       "sync-status",
@@ -686,18 +641,11 @@ describe("startSupervisor — sync-config wiring", () => {
       "sync-config",
     ]);
     expect(sup.get("v")?.lastError).toContain("sync-config");
-    // Sanity: the error message comes from SyncConfigPermanentError; the
-    // exported class is what `index.ts` uses to recognise the error type.
     expect(SyncConfigPermanentError.name).toBe("SyncConfigPermanentError");
     await sup.stop();
   });
 
   test("non-Error throw from a sync-config sub-step stringifies into lastError", async () => {
-    // This drives the `e instanceof Error ? e.message : String(e)` branch in
-    // the supervisor's catch handler. We achieve this by using a custom
-    // spawner that throws a non-Error value on sync-config; the orchestrator
-    // converts the throw into a -1 "exit" and reaches the permanent-failure
-    // branch after maxAttempts.
     const cfg = buildConfig({ syncConfigEnv: { mode: "bidirectional" } });
     const empty = (): ReadableStream<Uint8Array> =>
       new ReadableStream<Uint8Array>({
@@ -718,8 +666,6 @@ describe("startSupervisor — sync-config wiring", () => {
             kill: (): void => undefined,
           };
         }
-        // sync-config — always non-Error throw.
-        // eslint-disable-next-line no-throw-literal -- non-Error branch
         throw "raw sync-config failure";
       },
     };
@@ -733,9 +679,6 @@ describe("startSupervisor — sync-config wiring", () => {
     await waitFor(() => sup.get("v")?.state === "failed", "vault failed on sync-config throw");
     const lastError = sup.get("v")?.lastError;
     expect(lastError).toContain("permanently");
-    // Regression guard: the non-Error throw value MUST survive the
-    // backoff/permanent-error chain so operators can diagnose the launch
-    // failure instead of seeing only a generic "permanently" message.
     expect(lastError).toContain("raw sync-config failure");
     expect(calls).toBeGreaterThanOrEqual(2);
     await sup.stop();
@@ -749,14 +692,13 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
     logTail: true,
   };
 
-  /** A supervisor whose vault is already set up, with its `ob sync` child pinned open. */
   async function startWithWatchdog(
     over: Parameters<typeof startSupervisor>[1],
     cfgOver: Partial<Config> = {},
   ): Promise<{ sup: Awaited<ReturnType<typeof startSupervisor>>; release: () => void }> {
     const cfg = buildConfig({ syncWatchdog: WATCHDOG_ON, ...cfgOver });
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // sync-status: already configured
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     sp.enqueue({
       exitWhen: new Promise<number>((r) => {
@@ -768,9 +710,6 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   }
 
   test("derives the sync directory from XDG_CONFIG_HOME even when auth bootstrap is skipped", async () => {
-    // The defect this closes: resolving the base inside the bootstrap branch
-    // gave every skip-bootstrap caller a different sync directory than
-    // production would use.
     const xdg = makeTmp("ob-xdg-");
     const driver = createPollDriver();
     const seen: string[] = [];
@@ -822,10 +761,6 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   });
 
   test("the credential bootstrap is handed the same resolved base as the watchdog", async () => {
-    // With an empty HOME the canonical expression resolves to the container
-    // default. Passing the raw inputs through would fail the credential path
-    // with AuthMissingError while the watchdog searched /home/ob/.config —
-    // exactly the disagreement this hoist exists to make impossible.
     const driver = createPollDriver();
     const seen: string[] = [];
     const fs = createFakeWatchdogFs();
@@ -885,7 +820,6 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   });
 
   test("resolves and tails a real sync log through the default filesystem surface", async () => {
-    // No `watchdogFs` override: this is the production wiring end to end.
     const xdg = makeTmp("ob-xdg-");
     const driver = createPollDriver();
     const cfgDataDir = makeTmp("ob-data-");
@@ -1011,7 +945,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
 describe("startSupervisor — opt-in restart ceilings from Config.syncHealth", () => {
   test("OB_SYNC_MAX_CRASHES reaches the child: 2 crashes fail the vault", async () => {
     const sp = createFakeSpawner({ defaultHandle: { exitCode: 1 } });
-    sp.enqueue({ exitCode: 0 }); // sync-status: already configured
+    sp.enqueue({ exitCode: 0 });
     const sup = await startSupervisor(
       buildConfig({ syncHealth: { ...TEST_SYNC_HEALTH, maxCrashes: 2 } }),
       {
@@ -1027,7 +961,6 @@ describe("startSupervisor — opt-in restart ceilings from Config.syncHealth", (
     const snap = sup.get("v");
     expect(snap?.lastError).toContain("crash-loop: 2 crashes");
     expect(snap?.consecutiveFailures).toBe(2);
-    // sync-status plus exactly two `ob sync` attempts.
     expect(sp.calls.filter((c) => c.args[0] === "sync")).toHaveLength(2);
     await sup.stop();
   });
@@ -1045,7 +978,7 @@ describe("startSupervisor — opt-in restart ceilings from Config.syncHealth", (
     writeFileSync(join(syncEntry, "sync.log"), "");
 
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // sync-status: already configured
+    sp.enqueue({ exitCode: 0 });
     let resolveSync!: (n: number) => void;
     sp.enqueue({
       exitWhen: new Promise<number>((r) => {
@@ -1146,10 +1079,6 @@ describe("unhealthyVaults", () => {
 
 describe("startSupervisor — list() is the configured vault set", () => {
   test("reports every configured vault, in configuration order, before any spawn", async () => {
-    // `/readyz` derives BOTH of its arrays from `supervisor.list()` rather
-    // than re-reading `cfg.vaults`, so the rest-api contract's "exactly one
-    // entry per configured vault, in configuration order" rests on this
-    // guarantee. Pin it where it lives.
     const cfg = buildConfig({
       vaults: [
         { name: "Gamma", slug: "gamma" },
@@ -1169,7 +1098,6 @@ describe("startSupervisor — list() is the configured vault set", () => {
     });
     expect(sup.list().map((v) => v.slug)).toEqual(["gamma", "alpha", "beta"]);
     await waitFor(() => sup.get("beta")?.state === "failed", "all vaults settled");
-    // Order is stable after the vaults have changed state, too.
     expect(sup.list().map((v) => v.slug)).toEqual(["gamma", "alpha", "beta"]);
     await sup.stop();
   });

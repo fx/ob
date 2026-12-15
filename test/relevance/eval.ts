@@ -1,17 +1,3 @@
-/**
- * Relevance eval harness — change 0007.
- *
- * Runs a fixed set of (query, expected-top-1-path) pairs against a tiny
- * fixture vault and reports recall@1, recall@5, and MRR. Failures are
- * ADVISORY in CI for v1: the eval logs metrics and writes them to a JSON
- * file that the smoke test asserts, but a regression in any single query
- * MUST NOT fail the build. Iteration on the seed set itself would otherwise
- * churn merge gates.
- *
- * To grow the seed set, edit `queries.json` next to this file. The harness
- * doesn't need to change.
- */
-
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +12,6 @@ export interface EvalQuery {
   readonly query: string;
   readonly expectedPath: string;
   readonly note?: string;
-  /** Override the search mode for this query. Defaults to `"hybrid"`. */
   readonly mode?: "hybrid" | "vector" | "fts";
 }
 
@@ -44,12 +29,6 @@ export interface EvalMetrics {
   readonly perQuery: readonly EvalResult[];
 }
 
-/**
- * Tiny fixture vault that mirrors the four motivating cases from the change
- * doc. Files are intentionally short so the harness runs in <1s under
- * `bun test`. The hash embedder produces stable rankings — exact rank
- * positions are NOT asserted; only the metrics shape is.
- */
 const FIXTURE_FILES: readonly { readonly path: string; readonly content: string }[] = [
   {
     path: "self/tasks.md",
@@ -97,14 +76,6 @@ const FIXTURE_FILES: readonly { readonly path: string; readonly content: string 
       "Body text under a deeply nested heading.",
     ].join("\n"),
   },
-  // The following files seed the change-0008 assertions:
-  // - `entities/Alice.md` contains the proper noun "Acmetown" used to
-  //   exercise the `vector` vs `fts` mode contrast (the fake hash embedder
-  //   has no notion of word similarity, so a rare proper noun is the
-  //   easiest way to prove FTS finds something vector cannot).
-  // - `notes/coffee-1.md` … `notes/coffee-5.md` are five chunks of the same
-  //   topic in DIFFERENT files so the maxPerPath assertion can verify the
-  //   top-10 contains ≥ N distinct paths.
   {
     path: "entities/Alice.md",
     content: [
@@ -165,10 +136,6 @@ async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<vo
   }
 }
 
-/**
- * Run the eval harness end-to-end. Caller is responsible for stopping the
- * returned indexer (handled internally — the harness is self-contained).
- */
 export async function runEval(
   queries: readonly EvalQuery[],
   opts: { embedder?: Embedder } = {},
@@ -231,14 +198,6 @@ export async function runEval(
   }
 }
 
-/**
- * Load the seed queries from `queries.json` (or another file).
- *
- * `path` is overridable so tests can exercise malformed-input branches with
- * a tmpdir fixture without churning the real seed set. Default behavior is
- * unchanged: callers without an argument still read `queries.json` next to
- * this file.
- */
 export function loadSeedQueries(path?: string): EvalQuery[] {
   const file = path ?? join(import.meta.dir, "queries.json");
   const raw = readFileSync(file, "utf8");
@@ -257,9 +216,6 @@ export function loadSeedQueries(path?: string): EvalQuery[] {
     let out: EvalQuery = { query: obj.query, expectedPath: obj.expectedPath };
     if (typeof obj.note === "string") out = { ...out, note: obj.note };
     if (obj.mode !== undefined) {
-      // Fail fast on an unrecognised `mode` rather than silently
-      // dropping it: a typo'd seed entry must surface as a loud error,
-      // not as a "ran in the wrong mode" mystery in the metrics output.
       if (obj.mode !== "hybrid" && obj.mode !== "vector" && obj.mode !== "fts") {
         throw new Error(
           `queries.json[${i}]: invalid mode (must be one of "hybrid" | "vector" | "fts")`,
@@ -271,7 +227,6 @@ export function loadSeedQueries(path?: string): EvalQuery[] {
   });
 }
 
-/** Format `EvalMetrics` for console output. */
 export function formatMetrics(m: EvalMetrics): string {
   const lines = [
     `recall@1: ${m.recallAt1.toFixed(3)}`,

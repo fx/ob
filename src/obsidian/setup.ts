@@ -1,12 +1,3 @@
-/**
- * `ob sync-setup` orchestration.
- *
- * Probes `ob sync-status` once and, if the vault isn't configured, runs
- * `ob sync-setup` through the shared `runWithBackoff` envelope. Both the
- * sleep primitive and the spawner are injected so retry tests run instantly
- * without touching the wall clock.
- */
-
 import type { Logger } from "../log.ts";
 import { type Backoff, DEFAULT_BACKOFF, drain, runWithBackoff } from "./backoff.ts";
 import type { Spawner } from "./spawn.ts";
@@ -14,13 +5,8 @@ import { checkSetupStatus } from "./status.ts";
 
 export { DEFAULT_BACKOFF, backoffDelay, drain } from "./backoff.ts";
 export type { Backoff } from "./backoff.ts";
-/** @deprecated Use `Backoff` from "./backoff.ts". */
 export type SetupBackoff = Backoff;
 
-/**
- * Transient setup failure: `ob sync-setup` returned non-zero but we have
- * retries left. The caller may translate this into a backoff sleep.
- */
 export class SetupTransientError extends Error {
   readonly attempt: number;
   readonly exitCode: number;
@@ -32,10 +18,6 @@ export class SetupTransientError extends Error {
   }
 }
 
-/**
- * Permanent setup failure: backoff exhausted (≥ 5 attempts). The vault
- * transitions to `failed` state without being restarted.
- */
 export class SetupPermanentError extends Error {
   readonly attempts: number;
   readonly lastError?: string;
@@ -63,14 +45,9 @@ export interface SetupDeps {
   readonly sleep: (ms: number) => Promise<void>;
   readonly backoff?: Backoff;
   readonly obBin?: string;
-  /**
-   * Cooperative cancellation predicate. Polled at every yield point so the
-   * supervisor can short-circuit a long retry chain on shutdown.
-   */
   readonly shouldStop?: () => boolean;
 }
 
-/** Run `ob sync-setup` once. Returns the child's exit code. */
 async function runSetupOnce(spawner: Spawner, obBin: string, vault: SetupVault): Promise<number> {
   const args = ["sync-setup", "--vault", vault.name, "--path", vault.path];
   if (vault.e2eePassword !== undefined) {
@@ -81,11 +58,6 @@ async function runSetupOnce(spawner: Spawner, obBin: string, vault: SetupVault):
   return code;
 }
 
-/**
- * Probe `ob sync-status`. A thrown exception (e.g. spawner ENOENT before an
- * exit code is even produced) is treated as "not configured" — the retry
- * path will reattempt either way.
- */
 async function probeStatus(
   spawner: Spawner,
   obBin: string,
@@ -105,13 +77,6 @@ async function probeStatus(
   }
 }
 
-/**
- * Ensure a vault is set up. Probes `ob sync-status`; if the vault isn't
- * configured, runs `ob sync-setup` through the shared retry envelope. Both
- * `checkSetupStatus` and `runSetupOnce` may throw before producing an exit
- * code — those are absorbed as transient failures bound to the same
- * retry/backoff ceiling.
- */
 export async function ensureVaultSetup(vault: SetupVault, deps: SetupDeps): Promise<void> {
   const obBin = deps.obBin ?? "ob";
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;

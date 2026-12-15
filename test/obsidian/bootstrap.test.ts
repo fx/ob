@@ -1,11 +1,3 @@
-/**
- * Tests for `src/obsidian/bootstrap.ts`.
- *
- * Every file-system operation here runs against `Bun.tmpdirSync()`-style
- * directories — never the real `~/.config`. That's a hard rule from the
- * change doc.
- */
-
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,7 +71,6 @@ describe("ensureAuthToken", () => {
     mkdirSync(join(xdg, "obsidian-headless"), { recursive: true, mode: 0o700 });
     writeFileSync(tokenPath, "abc", { mode: 0o600 });
     const before = statSync(tokenPath).mtimeMs;
-    // Bun's mtime resolution is fine but we round-trip through the API to make sure no write happened.
     const result = await ensureAuthToken({
       authToken: "abc",
       xdgConfigHome: xdg,
@@ -95,7 +86,7 @@ describe("ensureAuthToken", () => {
     const tokenPath = join(xdg, "obsidian-headless", "auth_token");
     mkdirSync(join(xdg, "obsidian-headless"), { recursive: true, mode: 0o755 });
     writeFileSync(tokenPath, "abc", { mode: 0o644 });
-    chmodSync(tokenPath, 0o644); // belt-and-suspenders: writeFile mode is best-effort.
+    chmodSync(tokenPath, 0o644);
     const result = await ensureAuthToken({
       authToken: "abc",
       xdgConfigHome: xdg,
@@ -202,7 +193,6 @@ describe("ensureAuthToken", () => {
     const fakeFs: BootstrapFs = {
       mkdir: async () => undefined,
       readFile: async () => {
-        // eslint-disable-next-line no-throw-literal -- exercising non-Error branch
         throw "raw fs failure";
       },
       writeFile: async () => undefined,

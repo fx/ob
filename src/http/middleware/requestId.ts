@@ -1,14 +1,3 @@
-/**
- * Request-ID middleware.
- *
- * Assigns a UUID to every incoming request, sets `x-request-id` on the
- * response, and stores the value on the Hono context under `requestId` so
- * downstream middleware (logging) and route handlers can include it in logs
- * and error envelopes. If the client already sent an `x-request-id` header,
- * we honour it — useful for distributed tracing where an upstream proxy has
- * already minted a trace id.
- */
-
 import type { Context, MiddlewareHandler } from "hono";
 
 export interface RequestIdOptions {
@@ -30,7 +19,6 @@ export function requestIdMiddleware(opts: RequestIdOptions = {}): MiddlewareHand
   };
 }
 
-/** Helper for handlers that need the assigned request id. */
 export function getRequestId(c: Context): string {
   const id = c.get("requestId");
   return typeof id === "string" ? id : "";

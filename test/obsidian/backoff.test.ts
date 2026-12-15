@@ -1,8 +1,3 @@
-/**
- * Tests for `src/obsidian/backoff.ts` — the shared retry primitive used by
- * `ensureVaultSetup` and `applyVaultSyncConfig`.
- */
-
 import { describe, expect, test } from "bun:test";
 import { createLogger } from "../../src/log.ts";
 import {
@@ -41,7 +36,6 @@ describe("drain", () => {
       },
     });
     await drain(stream);
-    // Re-acquire the reader: would throw if the previous reader hadn't been released.
     const reader = stream.getReader();
     reader.releaseLock();
   });
@@ -85,9 +79,6 @@ describe("runWithBackoff", () => {
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(3);
-    // The backoff sleep is sliced into ≤250ms chunks so a stop signal arriving
-    // mid-window aborts promptly. Total wait per backoff window is unchanged
-    // (1_000ms then 2_000ms), but reaches the sleep callback as 4×250 + 8×250.
     expect(sleeps.reduce((a, b) => a + b, 0)).toBe(3_000);
     expect(sleeps.every((ms) => ms <= 250)).toBe(true);
   });
@@ -99,7 +90,7 @@ describe("runWithBackoff", () => {
       vaultSlug: "v",
       attempt: async () => {
         calls++;
-        return 7; // bespoke non-zero exit code
+        return 7;
       },
       backoff: fastBackoff,
       sleep: noSleep,
@@ -192,14 +183,11 @@ describe("runWithBackoff", () => {
       vaultSlug: "v",
       attempt: async () => {
         calls++;
-        return 1; // always fail so we enter backoff
+        return 1;
       },
-      // Long backoff window — without slicing, a stop signal would be ignored
-      // until the full delay elapses.
       backoff: { initialMs: 10_000, factor: 1, capMs: 10_000, maxAttempts: 5 },
       sleep: async (_ms) => {
         sliceCalls++;
-        // Trip the stop signal partway through the backoff window.
         if (sliceCalls === 3) stop = true;
       },
       logger: silentLog,
@@ -207,7 +195,6 @@ describe("runWithBackoff", () => {
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(1);
-    // Aborted promptly: only a handful of slice waits, not the full 40 (10s/250ms).
     expect(sliceCalls).toBeLessThan(10);
   });
 
@@ -234,13 +221,11 @@ describe("runWithBackoff", () => {
       logger: log,
       shouldStop: () => false,
     });
-    // Substitution: every line is op-prefixed, every line carries vault.
     expect(lines.length).toBeGreaterThan(0);
     for (const l of lines) {
       expect(l.msg).toContain("sync-config");
       expect(l.fields.vault).toBe("vault-x");
     }
-    // Specific lines we expect.
     expect(lines.some((l) => l.msg === "running sync-config")).toBe(true);
     expect(lines.some((l) => l.msg === "sync-config failed" && l.fields.exitCode === 5)).toBe(true);
     expect(lines.some((l) => l.msg === "sync-config backing off")).toBe(true);

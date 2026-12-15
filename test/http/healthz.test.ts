@@ -1,13 +1,3 @@
-/**
- * `/healthz` reflects persistent sync failure — and nothing else does.
- *
- * Liveness fails when a vault's sync is down, but request handling must keep
- * working: a vault whose sync is down still serves REST and MCP reads and
- * writes, on the assumption that sync recovers (or the pod restarts) and
- * carries the changes up. These tests drive the full app — real indexer,
- * real vault directory — through `app.request`, which is `app.fetch`.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { makeHttpFixture, waitFor } from "./helpers.ts";
 
@@ -59,7 +49,6 @@ describe("a vault whose sync is down", () => {
       ],
     });
 
-    // REST: write, read back, and the vault's own status.
     const put = await fx.app.request("/v1/vaults/v/files/a.md", {
       method: "PUT",
       headers: { "content-type": "text/markdown" },
@@ -72,7 +61,6 @@ describe("a vault whose sync is down", () => {
     const vault = await fx.app.request("/v1/vaults/v");
     expect(vault.status).toBe(200);
 
-    // MCP over the same app: initialize, then read the file back.
     const init = await mcpPost(fx.app, {
       jsonrpc: "2.0",
       id: 1,

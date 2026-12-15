@@ -1,19 +1,3 @@
-/**
- * Route-level tests for the scoped MCP mount (`docs/changes/0014-mcp-folder-scoping.md`).
- *
- * Everything here drives the REAL Hono app (`app.fetch` via `app.request`)
- * and the REAL MCP SDK transport, exactly as `test/mcp/transport.test.ts`
- * does — no handler is called directly and no `fs` is mocked. Every
- * containment scenario asserts BOTH the returned envelope AND the on-disk
- * effect, against real tmpdirs.
- *
- * The only doubles are the supervisor (a process-level service with no
- * filesystem semantics) and a pass-through recorder around the real indexer,
- * which delegates every call and records the arguments the scope wrapper
- * produced. The indexer underneath is the real one, so search hits come from
- * a real LanceDB store over real files.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -56,10 +40,6 @@ afterEach(async () => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// Fixture
-// ---------------------------------------------------------------------------
-
 function silent(): Logger {
   return {
     trace: () => undefined,
@@ -89,11 +69,8 @@ interface IndexerCalls {
 interface ScopeFixture {
   readonly app: Hono;
   readonly calls: IndexerCalls;
-  /** Absolute root of a configured vault. */
   root(slug: string): string;
-  /** Index a file through the RAW indexer so setup never pollutes `calls`. */
   index(slug: string, path: string): Promise<void>;
-  /** Forget every recorded call — run after fixture setup. */
   reset(): void;
   readonly stop: () => Promise<void>;
 }
@@ -121,8 +98,6 @@ async function makeScopeFixture(
 
   const real = await startIndexer(cfg, { logger: silent(), embedder: buildHashEmbedder(8) });
   const calls: IndexerCalls = { reindex: [], drop: [], search: [], tags: [] };
-  // Pass-through recorder: the adapter sees a full `Indexer`, and every call
-  // reaches the real one, so hits and counts are real.
   const indexer: Indexer = {
     status: (s) => real.status(s),
     list: () => real.list(),
@@ -175,10 +150,6 @@ async function makeScopeFixture(
   };
 }
 
-// ---------------------------------------------------------------------------
-// JSON-RPC helpers (real transport, real app)
-// ---------------------------------------------------------------------------
-
 const ACCEPT = "application/json, text/event-stream";
 
 let nextRpcId = 1;
@@ -229,7 +200,6 @@ async function initialize(app: Hono, path: string): Promise<InitResult> {
   };
 }
 
-/** Initialize + the spec-mandated `notifications/initialized`, returning the id. */
 async function openSession(app: Hono, path: string): Promise<string> {
   const init = await initialize(app, path);
   expect(init.res.status).toBe(200);
@@ -310,17 +280,7 @@ function write(root: string, rel: string, content: string): void {
   writeFileSync(abs, content);
 }
 
-// ---------------------------------------------------------------------------
-// Raw-target accessor (adapter level)
-// ---------------------------------------------------------------------------
-
 describe("raw request-target accessor", () => {
-  /**
-   * The scope MUST be parsed from the raw, un-normalized request target. This
-   * pins WHICH accessor delivers that on this runtime — the choice
-   * `src/mcp/index.ts` documents — by observing all three candidates through
-   * a Hono sub-app mounted exactly the way the MCP routes are.
-   */
   function probeApp(seen: Record<string, string>[]): Hono {
     const sub = new Hono();
     sub.post("/:slug/:prefix{.+}", (c) => {
@@ -347,26 +307,16 @@ describe("raw request-target accessor", () => {
 
   test("c.req.url preserves %2F and %252e%252e; c.req.path does not", async () => {
     const encodedSeparator = await probe("/mcp/v/agents/%2Fetc");
-    // The chosen accessor keeps the escape intact, so `parseScope`'s single
-    // decode sees a segment containing "/" and rejects it.
     expect(encodedSeparator.reqUrl).toContain("/mcp/v/agents/%2Fetc");
-    // `c.req.param` has already folded the escape into path structure — the
-    // separator is undetectable by the time it is read.
     expect(encodedSeparator.paramPrefix).toBe("agents//etc");
 
     const doubleEncoded = await probe("/mcp/v/agents/%252e%252e");
     expect(doubleEncoded.reqUrl).toContain("/mcp/v/agents/%252e%252e");
     expect(doubleEncoded.reqUrl?.endsWith("/mcp/v/agents/%252e%252e")).toBe(true);
-    // `c.req.param` decoded it once already, so a second decode downstream
-    // would turn a literal folder name into a traversal.
     expect(doubleEncoded.paramPrefix).toBe("agents/%2e%2e");
 
     const encodedTraversal = await probe("/mcp/v/agents/%2e%2e%2fetc");
     expect(encodedTraversal.reqUrl).toContain("/mcp/v/agents/%2e%2e%2fetc");
-    // Hono derives `c.req.path` as `decodeURI` over the raw path, which is a
-    // PARTIAL decode: the dots are gone, the separator is not. It is
-    // therefore already-decoded text, and `parseScope` decodes exactly once
-    // more — one decode too many for a value that is not the raw target.
     expect(encodedTraversal.reqPath).toBe("/mcp/v/agents/..%2fetc");
     expect((await probe("/mcp/v/agents/%5Cetc")).reqPath).toBe("/mcp/v/agents/\\etc");
   });
@@ -378,23 +328,12 @@ describe("raw request-target accessor", () => {
   });
 
   test("a bare %2e%2e segment is collapsed by the runtime before any accessor", () => {
-    // Documented runtime behavior, not a property of this code: Bun's WHATWG
-    // URL parser resolves single- and double-dot segments — including their
-    // percent-encoded spellings — while constructing the `Request`. So a bare
-    // `%2e%2e` segment never reaches ANY accessor, and the traversal it would
-    // have expressed is resolved outward into a different (or unroutable)
-    // URL rather than into an escape. `%2e%2e%2f`, which the change document
-    // uses, is not a dot segment to the parser and does survive intact.
     expect(new Request("http://h/mcp/v/agents/%2e%2e/x").url).toBe("http://h/mcp/v/x");
     expect(new Request("http://h/mcp/v/agents/%2e%2e%2fetc").url).toBe(
       "http://h/mcp/v/agents/%2e%2e%2fetc",
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Scope rejection — no session, no allocation
-// ---------------------------------------------------------------------------
 
 describe("scope rejection", () => {
   const badScopes: readonly [string, string][] = [
@@ -415,9 +354,7 @@ describe("scope rejection", () => {
       expect(init.error?.code).toBe(-32000);
       expect(init.error?.message).toBe("Bad Request: invalid MCP scope");
       expect(init.res.headers.get("mcp-session-id")).toBeNull();
-      // Nothing was created for the rejected scope.
       expect(existsSync(join(fx.root("v"), "agents"))).toBe(false);
-      // A subsequent initialize on a valid scope still succeeds.
       const ok = await initialize(fx.app, "/mcp/v/agents/a");
       expect(ok.res.status).toBe(200);
       expect(ok.sid).not.toBe("");
@@ -427,7 +364,6 @@ describe("scope rejection", () => {
   test("a double-encoded segment is a literal folder name, not traversal", async () => {
     const fx = await makeScopeFixture("sc-dbl");
     cleanup.push(fx.stop);
-    // Exactly ONE decode: `%252e%252e` becomes the literal name `%2e%2e`.
     const sid = await openSession(fx.app, "/mcp/v/%252e%252e");
     const r = await callTool(fx.app, "/mcp/v/%252e%252e", sid, "write_file", {
       path: "memory.md",
@@ -435,7 +371,6 @@ describe("scope rejection", () => {
     });
     expect(r.isError).toBe(false);
     expect(existsSync(join(fx.root("v"), "%2e%2e", "memory.md"))).toBe(true);
-    // A second decode would have written to the vault's parent.
     expect(existsSync(join(fx.root("v"), "..", "memory.md"))).toBe(false);
   });
 
@@ -477,17 +412,12 @@ describe("scope rejection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Containment
-// ---------------------------------------------------------------------------
-
 describe("scoped containment", () => {
   test("a scoped write lands under the prefix and reindexes the full path", async () => {
     const fx = await makeScopeFixture("sc-write");
     cleanup.push(fx.stop);
     fx.reset();
     const sid = await openSession(fx.app, "/mcp/v/agents/a");
-    // No `vault` argument at all — the URL already fixed it.
     const r = await callTool(fx.app, "/mcp/v/agents/a", sid, "write_file", {
       path: "memory.md",
       content: "hello",
@@ -513,7 +443,6 @@ describe("scoped containment", () => {
     expect(err.message).not.toContain("agents/a");
     expect(err.message).not.toContain(fx.root("v"));
     expect(JSON.stringify(r.parsed)).not.toContain("TOP SECRET");
-    // The sibling file is untouched.
     expect(readFileSync(join(fx.root("v"), "agents/b/secret.md"), "utf8")).toBe("TOP SECRET");
   });
 
@@ -528,7 +457,6 @@ describe("scoped containment", () => {
     const page = r.parsed as { items: FileItem[]; nextCursor: string | null };
     expect(page.items.map((i) => i.path)).toEqual(["note.md"]);
 
-    // And the other direction, from a session on the sibling.
     const sidB = await openSession(fx.app, "/mcp/v/agents/b");
     const rb = await callTool(fx.app, "/mcp/v/agents/b", sidB, "read_file", { path: "note.md" });
     expect(rb.isError).toBe(false);
@@ -565,8 +493,6 @@ describe("scoped containment", () => {
       expect(h.path).toBe("note.md");
       expect(h.text).not.toContain("other");
     }
-    // The forced filter carries the trailing slash — that is the difference
-    // between `agents/a/` and a `starts_with` match on `agents/ab/`.
     expect(fx.calls.search[0]?.opts?.filter?.pathPrefix).toBe("agents/a/");
   });
 
@@ -612,7 +538,6 @@ describe("scoped containment", () => {
     });
     expect(escaping.isError).toBe(true);
     expect(asError(escaping.parsed).code).toBe("invalid_path");
-    // The rejected filter never reached the indexer.
     expect(fx.calls.search).toHaveLength(1);
   });
 
@@ -621,7 +546,6 @@ describe("scoped containment", () => {
     cleanup.push(fx.stop);
     write(fx.root("v"), "agents/a/one.md", "# One\n\n#todo #mine\n");
     write(fx.root("v"), "agents/a/journal/two.md", "# Two\n\n#todo\n");
-    // The `agents/ab` sibling shares the scope's bytes but is outside it.
     write(fx.root("v"), "agents/ab/other.md", "# Other\n\n#todo #theirs\n");
     write(fx.root("v"), "notes/n.md", "# N\n\n#todo #theirs\n");
     for (const p of [
@@ -660,7 +584,6 @@ describe("scoped containment", () => {
     });
     expect(escaping.isError).toBe(true);
     expect(asError(escaping.parsed).code).toBe("invalid_path");
-    // The rejected prefix never reached the indexer.
     expect(fx.calls.tags).toHaveLength(3);
   });
 
@@ -668,7 +591,6 @@ describe("scoped containment", () => {
     const fx = await makeScopeFixture("sc-empty");
     cleanup.push(fx.stop);
     const sid = await openSession(fx.app, "/mcp/v/agents/new");
-    // Binding alone must not materialize the folder.
     expect(existsSync(join(fx.root("v"), "agents", "new"))).toBe(false);
 
     const listed = await callTool(fx.app, "/mcp/v/agents/new", sid, "list", {});
@@ -690,7 +612,6 @@ describe("scoped containment", () => {
     const scopeRoot = join(fx.root("v"), "agents", "a");
     mkdirSync(scopeRoot, { recursive: true });
     const sid = await openSession(fx.app, "/mcp/v/agents/a");
-    // Works while the root is a real directory.
     const before = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", {});
     expect(before.isError).toBe(false);
 
@@ -700,10 +621,8 @@ describe("scoped containment", () => {
     const read = await callTool(fx.app, "/mcp/v/agents/a", sid, "read_file", { path: "passwd" });
     expect(read.isError).toBe(true);
     expect(asError(read.parsed).code).toBe("invalid_path");
-    // Nothing outside the vault was read.
     expect(JSON.stringify(read.parsed)).not.toContain("root:");
 
-    // `resources/list` walks the root itself, so it is guarded too.
     const listed = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", {});
     expect(listed.isError).toBe(true);
     expect(asError(listed.parsed).code).toBe("invalid_path");
@@ -718,10 +637,6 @@ describe("scoped containment", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Path tools (`list`, `delete`) in a scoped session
-// ---------------------------------------------------------------------------
-
 describe("scoped list and delete", () => {
   test("list sees only the scope, with scope-relative paths and cursors", async () => {
     const fx = await makeScopeFixture("sc-list");
@@ -732,7 +647,6 @@ describe("scoped list and delete", () => {
     write(fx.root("v"), "top.md", "outside");
     const sid = await openSession(fx.app, "/mcp/v/agents/a");
 
-    // `prefix: ""` is the whole scope — no scoped prefix translation exists.
     const all = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", { prefix: "" });
     expect(all.isError).toBe(false);
     const allPage = all.parsed as { items: { type: string; path: string }[] };
@@ -742,11 +656,9 @@ describe("scoped list and delete", () => {
       "file:sub/two.md",
     ]);
 
-    // The prefix is matched literally against scope-relative paths.
     const sub = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", { prefix: "sub/" });
     expect((sub.parsed as { items: FileItem[] }).items.map((i) => i.path)).toEqual(["sub/two.md"]);
 
-    // Cursors are scope-relative too: decoding one never reveals the prefix.
     const p1 = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", { limit: 1 });
     const page1 = p1.parsed as { items: FileItem[]; nextCursor: string };
     expect(page1.items.map((i) => i.path)).toEqual(["one.md"]);
@@ -788,7 +700,6 @@ describe("scoped list and delete", () => {
     expect(del.parsed).toEqual({ deleted: true });
     expect(existsSync(join(fx.root("v"), "agents/a/sub"))).toBe(false);
     expect(readFileSync(join(fx.root("v"), "sub/two.md"), "utf8")).toContain("outside");
-    // The real indexer was asked to drop the vault path, never the outside one.
     expect(fx.calls.drop).toEqual([{ slug: "v", path: "agents/a/sub/two.md" }]);
   });
 });
@@ -807,7 +718,6 @@ describe("scoped grep", () => {
     write(fx.root("v"), "agents/a/sub/two.md", "NEEDLE inside\n");
     write(fx.root("v"), "agents/ab/three.md", "NEEDLE sibling\n");
     write(fx.root("v"), "top.md", "NEEDLE top\n");
-    // A symlink inside the scope that points out of it is never followed.
     symlinkSync(join(fx.root("v"), "agents", "ab"), join(fx.root("v"), "agents", "a", "link"));
     const sid = await openSession(fx.app, "/mcp/v/agents/a");
 
@@ -817,8 +727,6 @@ describe("scoped grep", () => {
     expect((all.parsed as GrepPage).filesScanned).toBe(2);
     expect(JSON.stringify(all.parsed)).not.toContain("agents");
 
-    // `prefix: ""` is the whole scope; the prefix is matched literally
-    // against scope-relative paths, with no translation.
     const empty = await callTool(fx.app, "/mcp/v/agents/a", sid, "grep", {
       pattern: "NEEDLE",
       prefix: "",
@@ -849,10 +757,6 @@ describe("scoped grep", () => {
     expect(paths(r)).toEqual(["agents/a/one.md", "top.md"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Vault visibility + implicit vault argument
-// ---------------------------------------------------------------------------
 
 describe("scoped vault visibility", () => {
   test("only the scoped vault is visible", async () => {
@@ -925,8 +829,6 @@ describe("scoped vault visibility", () => {
     );
     const plain = await rpc<{ tools: ToolInfo[] }>(fx.app, "/mcp", plainSid, "tools/list");
     expect(scoped.tools.map((t) => t.name)).toEqual(plain.tools.map((t) => t.name));
-    // A scoped session advertises `readOnlyHint` exactly like an unscoped one:
-    // only the read tools carry it, and always as `true`.
     const hinted = scoped.tools.filter((t) => t.annotations?.readOnlyHint !== undefined);
     expect(hinted.every((t) => t.annotations?.readOnlyHint === true)).toBe(true);
     expect(hinted.map((t) => t.name).sort()).toEqual([
@@ -938,7 +840,6 @@ describe("scoped vault visibility", () => {
       "search",
       "vault_status",
     ]);
-    // The exact registered set, scoped exactly as unscoped (asserted above).
     expect(scoped.tools.map((t) => t.name).sort()).toEqual(
       [
         "append_file",
@@ -962,11 +863,8 @@ describe("scoped vault visibility", () => {
       const base = plain.tools[i] as ToolInfo;
       const { required: scopedReq, ...scopedRest } = tool.inputSchema;
       const { required: plainReq, ...plainRest } = base.inputSchema;
-      // Everything except `required` is identical — the Zod schemas are never
-      // forked, only the advertised `required` array is transformed.
       expect(scopedRest).toEqual(plainRest);
       expect(scopedReq ?? []).not.toContain("vault");
-      // The scoped `required` is the unscoped one minus exactly "vault".
       expect((scopedReq ?? []).slice().sort()).toEqual(
         (plainReq ?? []).filter((k) => k !== "vault").sort(),
       );
@@ -975,7 +873,6 @@ describe("scoped vault visibility", () => {
     const scopedStatus = scoped.tools.find((t) => t.name === "vault_status") as ToolInfo;
     const plainStatus = plain.tools.find((t) => t.name === "vault_status") as ToolInfo;
     expect(scopedStatus.description).toBe(`${plainStatus.description} ${VAULT_WIDE_COUNTS_NOTE}`);
-    // Only `vault_status` carries the note.
     const others = scoped.tools.filter((t) => t.name !== "vault_status");
     for (const t of others) expect(t.description).not.toContain(VAULT_WIDE_COUNTS_NOTE);
   });
@@ -990,10 +887,6 @@ describe("scoped vault visibility", () => {
     expect(plain.result?.instructions).toBeUndefined();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Session binding
-// ---------------------------------------------------------------------------
 
 describe("session scope binding", () => {
   test("a session id cannot hop to a sibling scope", async () => {
@@ -1016,7 +909,6 @@ describe("session scope binding", () => {
     expect(res.status).toBe(404);
     const body = (await res.json()) as RpcError;
     expect(body.error.code).toBe(-32001);
-    // The call was not executed.
     expect(existsSync(join(fx.root("v"), "agents", "b"))).toBe(false);
     expect(existsSync(join(fx.root("v"), "agents", "a", "pwned.md"))).toBe(false);
   });
@@ -1046,7 +938,6 @@ describe("session scope binding", () => {
     expect(onScoped.status).toBe(404);
     expect(((await onScoped.json()) as RpcError).error.code).toBe(-32001);
 
-    // A vault-root scope is a distinct scope from a prefixed one, too.
     const onRoot = await post(
       fx.app,
       "/mcp/v",
@@ -1113,10 +1004,6 @@ describe("session scope binding", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Resources
-// ---------------------------------------------------------------------------
-
 describe("scoped resource surface", () => {
   test("resources/list paginates only the scoped vault, scope-relative", async () => {
     const fx = await makeScopeFixture("sc-res", ["v", "w"]);
@@ -1135,8 +1022,6 @@ describe("scoped resource surface", () => {
     );
     expect(listed.resources.map((r) => r.uri)).toEqual(["obvault://v/mine.md"]);
     expect(listed.resources[0]?.name).toBe("mine.md");
-    // The second vault must NOT be paged into: the slug provider returns only
-    // the scoped slug.
     expect(listed.nextCursor).toBeUndefined();
 
     const read = await rpc<{ contents: { uri: string; text: string }[] }>(
@@ -1148,7 +1033,6 @@ describe("scoped resource surface", () => {
     );
     expect(read.contents[0]?.text).toBe("mine");
 
-    // Scope-relative only: the vault-relative path is not addressable.
     const outside = await post(
       fx.app,
       path,
@@ -1176,10 +1060,6 @@ describe("scoped resource surface", () => {
     expect(((await otherVault.json()) as { error: { code: number } }).error.code).toBe(-32002);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Vault-root scope + unscoped mount
-// ---------------------------------------------------------------------------
 
 describe("vault-root scope", () => {
   test("/mcp/v behaves like the unscoped mount narrowed to one vault", async () => {
@@ -1211,11 +1091,8 @@ describe("vault-root scope", () => {
     const scopedSearch = await callTool(fx.app, "/mcp/v", rootSid, "search", args);
     const plainSearch = await callTool(fx.app, "/mcp", plainSid, "search", { vault: "v", ...args });
     expect(scopedSearch.parsed).toEqual(plainSearch.parsed);
-    // No forced filter in the vault-root scope — a literal "/" prefix would
-    // match nothing and silently empty every search.
     expect(fx.calls.search[0]?.opts?.filter?.pathPrefix).toBeUndefined();
 
-    // Tag listing likewise forces no prefix, and an empty one stays absent.
     const plainTags = await callTool(fx.app, "/mcp", plainSid, "list_tags", { vault: "v" });
     for (const tagArgs of [{}, { prefix: "" }]) {
       const scopedTags = await callTool(fx.app, "/mcp/v", rootSid, "list_tags", tagArgs);
@@ -1243,18 +1120,7 @@ describe("vault-root scope", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Per-scope memo
-// ---------------------------------------------------------------------------
-
 describe("per-scope surface memo", () => {
-  /**
-   * The memo is not client-observable by design — an evicted surface is just
-   * rebuilt. It IS observable through `deps.vault`, though: resolving a scope
-   * costs two lookups (the `parseScope` predicate plus the descriptor), and
-   * BUILDING a surface costs a third (inside `scopeDeps`). So a third lookup
-   * on a repeat request means "rebuilt", and exactly two means "memo hit".
-   */
   function countingApp(): { app: Hono; lookups: string[]; vaultRoot: string } {
     const vaultRoot = mkdtempSync(join(tmpdir(), "ob-sc-lru-"));
     const lookups: string[] = [];
@@ -1295,17 +1161,14 @@ describe("per-scope surface memo", () => {
       return lookups.length - before;
     };
 
-    expect(await cost("s0")).toBe(3); // resolve (2) + build (1)
-    expect(await cost("s0")).toBe(2); // memo hit
-
-    // Fill the memo to exactly the cap.
-    for (let i = 1; i < SCOPE_SURFACE_CACHE_MAX; i++) expect(await cost(`s${i}`)).toBe(3);
-    // Touch the oldest entry so it becomes the MOST recently used.
+    expect(await cost("s0")).toBe(3);
     expect(await cost("s0")).toBe(2);
 
-    // One past the cap evicts the least recently used — `s1`, not `s0`.
+    for (let i = 1; i < SCOPE_SURFACE_CACHE_MAX; i++) expect(await cost(`s${i}`)).toBe(3);
+    expect(await cost("s0")).toBe(2);
+
     expect(await cost(`s${SCOPE_SURFACE_CACHE_MAX}`)).toBe(3);
-    expect(await cost("s1")).toBe(3); // was evicted, rebuilt
-    expect(await cost("s0")).toBe(2); // still cached: LRU, not FIFO
+    expect(await cost("s1")).toBe(3);
+    expect(await cost("s0")).toBe(2);
   });
 });

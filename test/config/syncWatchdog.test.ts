@@ -1,14 +1,3 @@
-/**
- * Tests for `loadSyncWatchdogConfig` — the validator for the three
- * sync-watchdog env vars.
- *
- * The whole accept/reject matrix is exercised here, because the spec makes
- * this a startup gate: every violation MUST exit 78 naming the offending
- * variable and its value, BEFORE any `ob` child is spawned. A watchdog that
- * starts with an unusable threshold and reports itself armed is the exact
- * silent failure this feature exists to remove.
- */
-
 import { describe, expect, test } from "bun:test";
 import { ConfigError, loadConfig, loadSyncWatchdogConfig } from "../../src/config/index.ts";
 
@@ -133,8 +122,6 @@ describe("loadSyncWatchdogConfig — OB_SYNC_STALL_POLL_SECONDS", () => {
   });
 
   test("the default poll interval is rejected against a smaller explicit threshold", () => {
-    // Guards the interaction between an explicit threshold and the *default*
-    // poll: 30 s > 10 s must fail rather than silently delay detection.
     expect(() => loadSyncWatchdogConfig({ OB_SYNC_STALL_TIMEOUT_SECONDS: "10" })).toThrow(
       /OB_SYNC_STALL_POLL_SECONDS \(30\)/,
     );

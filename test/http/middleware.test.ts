@@ -63,14 +63,9 @@ describe("requestIdMiddleware", () => {
   });
 
   test("getRequestId returns '' when stored value is non-string", async () => {
-    // A bare context where requestId was never set falls back to "".
-    // We exercise the empty-string branch by attaching the middleware but
-    // not setting the value.
-    const app = new Hono();
+    const app = new Hono<{ Variables: { requestId: number } }>();
     app.get("/p", (c) => {
-      // Manually clear the value so the type-check branch fires.
-      // biome-ignore lint/suspicious/noExplicitAny: deliberate context poke for the empty branch.
-      (c as any).set("requestId", 5);
+      c.set("requestId", 5);
       return c.text(getRequestId(c));
     });
     const res = await app.request("/p");
@@ -125,7 +120,6 @@ describe("logMiddleware", () => {
       throw new Error("boom");
     });
     await app.request("/p");
-    // log records the post-onError status
     expect(cap.calls[0]?.fields?.status).toBe(500);
   });
 

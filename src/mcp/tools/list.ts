@@ -1,7 +1,3 @@
-/**
- * MCP tool: `list` (`ls`). Mirrors `GET /v1/vaults/:slug/paths`.
- */
-
 import { ListPathsInput } from "../../schemas/index.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { listPaths } from "../../vault/paths.ts";

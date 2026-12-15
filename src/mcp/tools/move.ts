@@ -1,7 +1,3 @@
-/**
- * MCP tool: `move` (`mv -T`). Mirrors `POST /v1/vaults/:slug/paths/*path:move`.
- */
-
 import { MoveInput } from "../../schemas/index.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { movePath } from "../../vault/paths.ts";

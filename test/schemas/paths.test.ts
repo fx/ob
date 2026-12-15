@@ -44,7 +44,6 @@ describe("ListPathsQuery", () => {
   });
   test("bounds prefix by UTF-8 bytes, not characters", () => {
     expect(ListPathsQuery.safeParse({ prefix: "a".repeat(MAX_PREFIX_BYTES) }).success).toBe(true);
-    // 513 two-byte characters: under the character cap, over the byte cap.
     expect(ListPathsQuery.safeParse({ prefix: "é".repeat(513) }).success).toBe(false);
     expect(ListPathsQuery.safeParse({ prefix: "a".repeat(MAX_PREFIX_BYTES + 1) }).success).toBe(
       false,

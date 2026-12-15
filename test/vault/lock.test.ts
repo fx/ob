@@ -6,16 +6,12 @@ describe("withPathLock", () => {
     const order: number[] = [];
     const tasks = Array.from({ length: 5 }, (_v, i) =>
       withPathLock("k", async () => {
-        // Each task observes the previous order, sleeps, and appends —
-        // if the lock is correct the order matches submission order; if
-        // not, sleeps would interleave.
         order.push(i);
         await new Promise<void>((r) => setTimeout(r, 5));
         order.push(i + 100);
       }),
     );
     await Promise.all(tasks);
-    // Pairs of (i, i+100) must be adjacent — no interleaving.
     for (let i = 0; i < 5; i++) {
       expect(order[2 * i]).toBe(i);
       expect(order[2 * i + 1]).toBe(i + 100);
@@ -37,13 +33,9 @@ describe("withPathLock", () => {
     expect(observedConcurrent).toBe(true);
   });
 
-  test("releases the queue entry when the chain drains", async () => {
-    // The queue map should NOT keep growing — after both calls finish,
-    // the entry must be deleted so the map doesn't leak.
+  test("two sequential cycles on one key complete", async () => {
     await withPathLock("once", async () => undefined);
     await withPathLock("once", async () => undefined);
-    // No assertion on internals — the test is a smoke check that two
-    // sequential lock+release cycles don't throw or hang.
     expect(true).toBe(true);
   });
 
@@ -53,7 +45,6 @@ describe("withPathLock", () => {
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
-    // Subsequent calls on the same key still run.
     const result = await withPathLock("err", async () => 42);
     expect(result).toBe(42);
   });
@@ -80,7 +71,6 @@ describe("withPathLocks", () => {
   test("acquires every key in one sorted, de-duplicated order", async () => {
     const { withPathLocks } = await import("../../src/vault/lock.ts");
     const order: string[] = [];
-    // Hold `b`; a call for [c, b, a, a] must queue on `a` first, then `b`.
     let release!: () => void;
     const holdB = withPathLock(
       "b",
@@ -92,7 +82,6 @@ describe("withPathLocks", () => {
     const both = withPathLocks(["c", "b", "a", "a"], async () => {
       order.push("in");
     });
-    // `a` is free, so a second caller on `a` alone must wait behind `both`.
     const onA = withPathLock("a", async () => {
       order.push("a");
     });

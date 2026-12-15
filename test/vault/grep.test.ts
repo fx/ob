@@ -1,17 +1,3 @@
-/**
- * Service-core tests for `grep` (REST API › Grep) against REAL on-disk
- * tmpdir vaults — no `fs` mocking.
- *
- * Two ways of running the scan:
- * - the real Bun `Worker` (the default `spawn`), for the scenarios and the
- *   end-to-end catastrophic-regex test;
- * - `inProcess`, which runs the same `scan` on the main thread behind the
- *   `GrepWorkerHandle` interface, so tests can hold back message delivery,
- *   hang a line's match (standing in for a regex that never returns), and
- *   act as a concurrent writer through the scan's hooks. The deadline is a
- *   manual timer, so no test waits on the wall clock for a cut-off.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
@@ -69,7 +55,6 @@ function vault(files: Record<string, string | Uint8Array> = {}): {
 
 const at = (ms: GrepMatch[]): string[] => ms.map((m) => `${m.path}:${m.line}:${m.column}`);
 
-/** A deadline the test fires by hand. */
 function manualTimer(): { set: NonNullable<GrepRuntime["setTimer"]>; fire(): void } {
   let fire: (() => void) | null = null;
   return {
@@ -83,7 +68,6 @@ function manualTimer(): { set: NonNullable<GrepRuntime["setTimer"]>; fire(): voi
   };
 }
 
-/** A promise the test resolves by hand. */
 function gate(): { wait: Promise<void>; open(): void } {
   let open = (): void => {};
   const wait = new Promise<void>((r) => {
@@ -92,26 +76,17 @@ function gate(): { wait: Promise<void>; open(): void } {
   return { wait, open };
 }
 
-/** A promise that never settles: a line whose evaluation never returns. */
 const forever = (): Promise<void> => new Promise<void>(() => {});
 
 interface FakeWorker extends GrepWorkerHandle {
-  /** Messages the scan posted and not yet delivered (hold mode). */
   readonly held: WorkerMessage[];
-  /** Messages delivered to the main thread, in order. */
   readonly delivered: WorkerMessage[];
-  /** Deliver the next `n` held messages. */
   deliver(n?: number): void;
-  /** Settles when the scan itself finished (or failed). */
   readonly scanned: Promise<void>;
   terminated: boolean;
   fail(error: Error): void;
 }
 
-/**
- * In-process stand-in for the worker. `hold: true` queues every posted
- * message until `deliver`; otherwise each is delivered as it is posted.
- */
 function inProcess(
   hooks: ScanHooks = {},
   opts: { hold?: boolean } = {},
@@ -172,7 +147,6 @@ function inProcess(
 const checkpoints = (ms: WorkerMessage[]): Checkpoint[] =>
   ms.filter((m): m is Checkpoint => m.type === "checkpoint");
 
-/** What the main thread must answer on a `"time"` cut-off after `delivered`. */
 function expectedCutoff(delivered: WorkerMessage[]): GrepResult {
   const cps = checkpoints(delivered);
   const last = cps[cps.length - 1];
@@ -184,10 +158,6 @@ function expectedCutoff(delivered: WorkerMessage[]): GrepResult {
     filesSkipped: last?.filesSkipped ?? 0,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Line primitives
-// ---------------------------------------------------------------------------
 
 describe("line primitives", () => {
   test("splitLines splits on \\n, drops one trailing \\r, and no phantom last line", () => {
@@ -202,7 +172,7 @@ describe("line primitives", () => {
 
   test("clipLine keeps the first 1000 code points", () => {
     expect(clipLine("short")).toBe("short");
-    const astral = "😀".repeat(1000); // 2000 UTF-16 units, 1000 code points
+    const astral = "😀".repeat(1000);
     expect(clipLine(astral)).toBe(astral);
     expect(clipLine(`${"x".repeat(1000)}TAIL`)).toBe("x".repeat(1000));
     expect(Array.from(clipLine("😀".repeat(1001)))).toHaveLength(1000);
@@ -217,7 +187,6 @@ describe("line primitives", () => {
     const mid = windowLine(long, 1500);
     expect(mid.text).toHaveLength(1000);
     expect(mid.text[1500 - (mid.textStart - 1)]).toBe("N");
-    // A zero-length match just past the last character sits at the window's end.
     const end = windowLine(long, 3001);
     expect(end.textStart).toBe(3001 - 1000 + 1);
     expect(end.text).toBe(long.slice(2001));
@@ -231,10 +200,6 @@ describe("line primitives", () => {
   });
 });
 
-/**
- * The scenario and limit suites run twice: through the real worker, and
- * in-process — the only way Bun's coverage sees the worker's code.
- */
 const MODES: [string, (() => GrepWorkerHandle) | undefined][] = [
   ["worker", undefined],
   ["in-process", (): GrepWorkerHandle => inProcess().spawn()],
@@ -246,10 +211,6 @@ function inMode(spawn: (() => GrepWorkerHandle) | undefined): typeof grep {
 }
 
 const grepCore = grep;
-
-// ---------------------------------------------------------------------------
-// Spec scenarios and line semantics
-// ---------------------------------------------------------------------------
 
 describe.each(MODES)("grep — scenarios (%s)", (_mode, spawn) => {
   const grep = inMode(spawn);
@@ -371,7 +332,6 @@ describe.each(MODES)("grep — scenarios (%s)", (_mode, spawn) => {
       },
       { path: "b.md", line: 1, column: 1, text: "x1", textStart: 1, before: [], after: [] },
     ]);
-    // `before` / `after` are present iff context > 0.
     const bare = await grep(deps, "v", { pattern: "x", context: 0 });
     expect(bare.matches.every((m) => m.before === undefined && m.after === undefined)).toBe(true);
   });
@@ -447,10 +407,6 @@ describe.each(MODES)("grep — scenarios (%s)", (_mode, spawn) => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Limits and counters
-// ---------------------------------------------------------------------------
-
 describe.each(MODES)("grep — limits and counters (%s)", (_mode, spawn) => {
   const grep = inMode(spawn);
 
@@ -498,14 +454,13 @@ describe.each(MODES)("grep — limits and counters (%s)", (_mode, spawn) => {
 
   test("bytes: the file that would pass the budget is neither searched nor counted", async () => {
     const { deps } = vault({
-      "a.md": "N 456789\n", // 9 bytes
+      "a.md": "N 456789\n",
       "b.md": "N 456789\n",
       "c.md": "N 456789\n",
     });
     const r = await grep(deps, "v", { pattern: "N" }, { byteBudget: 20 });
     expect(at(r.matches)).toEqual(["a.md:1:1", "b.md:1:1"]);
     expect(r).toMatchObject({ truncated: true, reason: "bytes", filesScanned: 2, filesSkipped: 0 });
-    // Exactly the budget is allowed.
     const exact = await grep(deps, "v", { pattern: "N" }, { byteBudget: 27 });
     expect(exact).toMatchObject({ truncated: false, filesScanned: 3 });
   });
@@ -549,12 +504,7 @@ describe.each(MODES)("grep — limits and counters (%s)", (_mode, spawn) => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The byte budget bounds bytes read
-// ---------------------------------------------------------------------------
-
 describe("grep — the byte budget bounds bytes read", () => {
-  /** Run in-process, recording every bounded read's byte count by path. */
   async function reads(
     files: Record<string, string>,
     rt: GrepRuntime,
@@ -569,7 +519,7 @@ describe("grep — the byte budget bounds bytes read", () => {
 
   test("a file just over the remaining budget is never read", async () => {
     const { r, fetched } = await reads(
-      { "a.md": "N 456789\n", "b.md": "N 456789\n" }, // 9 bytes each
+      { "a.md": "N 456789\n", "b.md": "N 456789\n" },
       { byteBudget: 17 },
     );
     expect(fetched).toEqual(["a.md:9"]);
@@ -579,7 +529,7 @@ describe("grep — the byte budget bounds bytes read", () => {
 
   test("bytes read from a file then skipped for a NUL byte count", async () => {
     const { r, fetched } = await reads(
-      { "a.md": "N\0 4567890", "b.md": "N 456789\n" }, // 10 and 9 bytes
+      { "a.md": "N\0 4567890", "b.md": "N 456789\n" },
       { byteBudget: 15 },
     );
     expect(fetched).toEqual(["a.md:10"]);
@@ -605,11 +555,9 @@ describe("grep — the byte budget bounds bytes read", () => {
       );
       return { r, fetched };
     };
-    // a.md is read to the sentinel (17 bytes) and skipped; 13 bytes remain for b.md.
     const room = await run(30);
     expect(room.fetched).toEqual(["a.md:17", "b.md:9"]);
     expect(room.r).toMatchObject({ reason: null, filesScanned: 1, filesSkipped: 1 });
-    // With 8 left, b.md is never read.
     const tight = await run(25);
     expect(tight.fetched).toEqual(["a.md:17"]);
     expect(tight.r).toMatchObject({ reason: "bytes", filesScanned: 0, filesSkipped: 1 });
@@ -620,10 +568,8 @@ describe("grep — the byte budget bounds bytes read", () => {
       { "a.md": "N 456789\n", "big.txt": "N".repeat(30) },
       { byteBudget: 20, maxFileBytes: 16 },
     );
-    // 11 left < min(30, 16 + 1): a cut-off before big.txt is opened for reading.
     expect(fetched).toEqual(["a.md:9"]);
     expect(r).toMatchObject({ reason: "bytes", filesScanned: 1, filesSkipped: 0 });
-    // With room for it, the oversize file is skipped at its fstat, nothing read.
     const roomy = await reads(
       { "a.md": "N 456789\n", "big.txt": "N".repeat(30) },
       { byteBudget: 40, maxFileBytes: 16 },
@@ -643,11 +589,9 @@ describe("grep — the byte budget bounds bytes read", () => {
     const fetched: string[] = [];
     const fake = inProcess({ ...grow(root), onRead: (path, n) => fetched.push(`${path}:${n}`) });
     const r = await grep(deps, "v", { pattern: "N" }, { spawn: fake.spawn, byteBudget: 20 });
-    // 11 bytes were left: the read stopped there, so the budget is never passed.
     expect(fetched).toEqual(["a.md:9", "b.md:11"]);
     expect(at(r.matches)).toEqual(["a.md:1:1"]);
     expect(r).toMatchObject({ reason: "bytes", filesScanned: 1, filesSkipped: 0 });
-    // Growth that still fits is searched.
     const { deps: d2, root: r2 } = vault(files);
     const roomy = await grep(
       d2,
@@ -659,8 +603,6 @@ describe("grep — the byte budget bounds bytes read", () => {
   });
 
   test("a file whose size is exactly what is left, grown before the read, is not searched", async () => {
-    // Repro: 1 byte left, the file is `N` at its fstat and `NX` by the read.
-    // Searching the 1-byte prefix would report a false `N$` match.
     const { deps, root } = vault({ "a.md": "N" });
     const fetched: string[] = [];
     const fake = inProcess({
@@ -709,7 +651,6 @@ describe("grep — the byte budget bounds bytes read", () => {
         if (path === "b.md") appendFileSync(join(root, "b.md"), "N\n");
       },
     });
-    // 11 bytes left for b.md, which grows from 9 to exactly 11.
     const r = await grep(deps, "v", { pattern: "N" }, { spawn: fake.spawn, byteBudget: 20 });
     expect(at(r.matches)).toEqual(["a.md:1:1", "b.md:1:1", "b.md:2:1"]);
     expect(r).toMatchObject({ reason: null, filesScanned: 2 });
@@ -721,10 +662,6 @@ describe("grep — the byte budget bounds bytes read", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Checkpoints
-// ---------------------------------------------------------------------------
-
 describe("grep — checkpoints", () => {
   test("a delayed delivery: matches accumulate, counters are the last delivered checkpoint's", async () => {
     const { deps } = vault({ "a.md": "x\nno\nx\n", "b.md": "x\n" });
@@ -733,11 +670,8 @@ describe("grep — checkpoints", () => {
     const pending = grep(deps, "v", { pattern: "x" }, { spawn: fake.spawn, setTimer: timer.set });
     await Bun.sleep(0);
     const w = fake.workers[0] as FakeWorker;
-    // The worker finished every file; the main thread has received nothing.
     await w.scanned;
     expect(checkpoints(w.held).map((c) => c.filesScanned)).toEqual([0, 1, 2, 2]);
-    // Deliver only the first, mid-file checkpoint: its match is from a file
-    // no counter counts yet.
     w.deliver(1);
     timer.fire();
     const r = await pending;
@@ -749,7 +683,6 @@ describe("grep — checkpoints", () => {
       filesSkipped: 0,
     });
     expect(r).toEqual(expectedCutoff(w.delivered));
-    // Whatever arrives after the cut-off is ignored.
     w.deliver();
     expect(r.matches).toHaveLength(1);
   });
@@ -783,8 +716,6 @@ describe("grep — checkpoints", () => {
   test("a later line that never returns: an incomplete context-2 match is left out", async () => {
     const { deps } = vault({ "a.md": "x\nx\nHANG\nz\n" });
     const r = await hangAtLine3(deps, 2);
-    // Line 1's after-lines (2 and 3) were read before line 3 was matched;
-    // line 2's second after-line (4) never was.
     expect(r.result.matches).toEqual([
       {
         path: "a.md",
@@ -826,10 +757,6 @@ async function hangAtLine3(
   return { result, delivered: (fake.workers[0] as FakeWorker).delivered };
 }
 
-// ---------------------------------------------------------------------------
-// Read containment and size cap (concurrent writer via hooks)
-// ---------------------------------------------------------------------------
-
 describe("grep — containment and growth", () => {
   test("a parent swapped for a symlink to outside between walk and open is skipped", async () => {
     const { deps, root } = vault({ "notes/a.md": "inside\n", "z.md": "OUTSIDE? no\n" });
@@ -852,7 +779,6 @@ describe("grep — containment and growth", () => {
       filesScanned: 1,
       filesSkipped: 1,
     });
-    // Nothing was read through the swapped parent.
     expect(reads).toEqual(["z.md"]);
   });
 
@@ -888,8 +814,6 @@ describe("grep — containment and growth", () => {
 
   test("an unexpected scan failure rejects the call", async () => {
     const { deps } = vault({ "a.md": "N\n" });
-    // Thrown inside the guarded read, so it reaches the scan as an
-    // unexpected read error rather than a skip.
     const fake = inProcess({
       afterStat: async () => {
         throw new Error("disk on fire");
@@ -911,12 +835,7 @@ describe("grep — containment and growth", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Concurrency cap, queue, and cancellation
-// ---------------------------------------------------------------------------
-
 describe("grep — concurrency and cancellation", () => {
-  /** Two greps holding both slots until `release.open()`. */
   function twoRunning(deps: VaultServiceDeps, slots: Semaphore) {
     const release = gate();
     const started: string[] = [];
@@ -947,7 +866,6 @@ describe("grep — concurrency and cancellation", () => {
     const r = await pending;
     expect(at(r.matches)).toEqual(["a.md:1:1"]);
     expect(third.workers).toHaveLength(1);
-    // Every slot comes back once the workers have exited.
     await Bun.sleep(0);
     expect(slots.available).toBe(2);
   });
@@ -1124,7 +1042,7 @@ describe("grep — concurrency and cancellation", () => {
     await p3;
     expect(s.waiting).toBe(2);
     r1();
-    r1(); // a second call is a no-op
+    r1();
     const r2 = await p2;
     expect(s.waiting).toBe(1);
     r2();
@@ -1136,12 +1054,7 @@ describe("grep — concurrency and cancellation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Arrival deadline
-// ---------------------------------------------------------------------------
-
 describe("grep — the budget runs from arrival", () => {
-  /** A deadline timer that records the delay it was asked for. */
   function recordingTimer(): { set: NonNullable<GrepRuntime["setTimer"]>; delays: number[] } {
     const delays: number[] = [];
     return {
@@ -1217,13 +1130,7 @@ describe("grep — the budget runs from arrival", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The real worker
-// ---------------------------------------------------------------------------
-
 describe("grep — real worker", () => {
-  // A slot is released only once its worker exited: wait for both, so the
-  // cut-off evaluation does not keep running into later tests.
   afterEach(async () => {
     const never = new AbortController().signal;
     const held = await Promise.all([grepSlots.acquire(never), grepSlots.acquire(never)]);
@@ -1231,8 +1138,6 @@ describe("grep — real worker", () => {
   });
 
   test("a catastrophic regex is cut off at the budget while the event loop keeps serving", async () => {
-    // Several 10 000-character lines of `a` followed by `!`: each evaluation
-    // of `(a+)+$` backtracks for far longer than the budget.
     const line = `${"a".repeat(10_000)}!\n`;
     const { deps } = vault({ "a.md": "found first\n", "cat.txt": line.repeat(50) });
     let ticks = 0;
@@ -1244,7 +1149,6 @@ describe("grep — real worker", () => {
       { pattern: "(a+)+$|found", regex: true },
       { timeBudgetMs: 1_000 },
     );
-    // Another grep is answered while the catastrophic one runs.
     const other = await grep(deps, "v", { pattern: "found", prefix: "a.md" });
     const otherAt = performance.now() - started;
     const r = await pending;

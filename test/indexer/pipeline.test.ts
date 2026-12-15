@@ -23,7 +23,6 @@ function fakeEmbedder(dim = 4): Embedder {
     async embed(texts: string[]): Promise<Float32Array[]> {
       return texts.map((t, i) => {
         const v = new Float32Array(dim);
-        // Tiny deterministic mapping so the round-trip test can rank.
         v[0] = t.includes("coffee") ? 1 : 0;
         v[1] = t.includes("tea") ? 1 : 0;
         v[2] = i;
@@ -34,11 +33,6 @@ function fakeEmbedder(dim = 4): Embedder {
   };
 }
 
-/**
- * Default stat-mtime fake — the pipeline records the file's actual
- * mtime, so tests that drive `readFile` from memory inject this to keep
- * the fs out of the loop entirely.
- */
 const fakeStat = async (): Promise<number> => 1000;
 
 describe("buildPipeline", () => {
@@ -49,8 +43,6 @@ describe("buildPipeline", () => {
     const pipe = buildPipeline({ slug: "v", store, embedder: emb, logger: silent() });
     const root = join(dir, "vault");
     const abs = join(root, "a.md");
-    // The file doesn't exist: nothing indexable is there, so its rows (none)
-    // are dropped and the upsert reports it not indexed — not an error.
     expect(await pipe.upsert(abs, "a.md")).toEqual({ indexed: false });
     expect(pipe.counters.errors).toBe(0);
     store.close();
@@ -252,11 +244,7 @@ describe("buildPipeline", () => {
       store,
       embedder: fakeEmbedder(4),
       logger: silent(),
-      // Force the chunker-error branch by feeding a non-string content
-      // (chunkMarkdown calls .replace internally and throws). Both readFile
-      // and sha256 are overridden so we don't hit defaultSha first.
-      // biome-ignore lint/suspicious/noExplicitAny: deliberately violate the readFile contract to drive the chunker-error branch.
-      readFile: async () => 42 as any,
+      readFile: async () => "---\nkey: [unclosed\n---\nbody\n",
       sha256: () => "fake-sha",
     });
     await expect(pipe.upsert("/abs/x.md", "x.md")).rejects.toBeDefined();
@@ -269,7 +257,7 @@ describe("buildPipeline", () => {
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const partialEmb: Embedder = {
       dim: 4,
-      embed: async () => [], // returns no vectors at all
+      embed: async () => [],
     };
     const pipe = buildPipeline({
       slug: "v",
@@ -296,7 +284,6 @@ describe("buildPipeline", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
       readFile: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error throw branch
         throw "io failure as string";
       },
     });
@@ -311,7 +298,6 @@ describe("buildPipeline", () => {
     const failing: Embedder = {
       dim: 4,
       embed: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "bad embed";
       },
     };
@@ -332,7 +318,6 @@ describe("buildPipeline", () => {
     const failing: VaultStore = {
       dim: 4,
       upsert: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "store fail";
       },
       drop: async () => undefined,
@@ -367,7 +352,6 @@ describe("buildPipeline", () => {
       dim: 4,
       upsert: async () => undefined,
       drop: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "drop fail";
       },
       search: async () => [],
@@ -390,8 +374,6 @@ describe("buildPipeline", () => {
   });
 
   test("fingerprint() failure does NOT block the upsert (best-effort)", async () => {
-    // Covers the catch on the freshness re-check: a flaky fingerprint
-    // call is non-fatal; the upsert proceeds.
     let writes = 0;
     const flaky: VaultStore = {
       dim: 4,
@@ -426,8 +408,6 @@ describe("buildPipeline", () => {
   });
 
   test("chunkCount failure during refresh does NOT increment errors (best-effort)", async () => {
-    // Covers refreshChunkCount's catch — a chunkCount() rejection
-    // shouldn't fail the upsert; counters stay where they were.
     let countAttempts = 0;
     const failingCount: VaultStore = {
       dim: 4,
@@ -462,9 +442,6 @@ describe("buildPipeline", () => {
   });
 
   test("default readFile + statMtimeMs are used when none injected (real fs)", async () => {
-    // Covers the defaultReadFile and defaultStatMtime helpers when no
-    // override is supplied. We write a real file and let the pipeline
-    // read + stat it without any injection.
     const dir = tmpDir("pipe-default-fs");
     const root = join(dir, "vault");
     require("node:fs").mkdirSync(root, { recursive: true });
@@ -540,8 +517,6 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       readFile: async (p) => `# H\n\nbody for ${p}`,
       statMtimeMs: fakeStat,
     });
-    // Submit 5 single-chunk files concurrently — they all hit submit()
-    // before the 100 ms window closes, so the batcher coalesces them.
     await Promise.all([
       pipe.upsert("/abs/a.md", "a.md"),
       pipe.upsert("/abs/b.md", "b.md"),
@@ -556,13 +531,6 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
   });
 
   test("re-kick path runs when nested timer fires during flush", async () => {
-    // The re-kick branch in `flush().finally` only fires when:
-    //   1. A submission landed during the flush.
-    //   2. Its short-window timer ALSO fired (and entered re-entry-
-    //      blocked flush, leaving timer=null) before the original flush's
-    //      finally ran.
-    // Use a very small batchWindowMs so the inner timer fires during the
-    // outer embed.
     const dir = tmpDir("batcher-rekick-2");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     let resolveFirst!: (vs: Float32Array[]) => void;
@@ -590,18 +558,12 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
         readFile: async (p) => `# H\n\nbody for ${p}`,
         statMtimeMs: fakeStat,
       },
-      // batchWindowMs=1 so inside-flush timer fires fast.
       { batchWindowMs: 1 },
     );
     const a = pipe.upsert("/abs/a.md", "a.md");
-    // Wait enough for first flush to start.
     await new Promise((r) => setTimeout(r, 20));
     const b = pipe.upsert("/abs/b.md", "b.md");
-    // Give B's tiny timer a few ticks to fire (still inside first flush).
     await new Promise((r) => setTimeout(r, 30));
-    // Now resolve first embed. Finally block sees queue.length>0 (B
-    // never moved out because re-entry guard returned early) and
-    // timer=null (B's timer fired and set it to null) → re-kicks.
     resolveFirst([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([a, b]);
     expect(firstStarted).toBe(true);
@@ -610,9 +572,6 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
   });
 
   test("submission during a flush re-arms the timer (covers re-kick path)", async () => {
-    // Drive a submit while the previous flush is in flight: the
-    // `flushing` re-entrancy guard kicks the next round through the
-    // re-arm branch in the `finally` block.
     const dir = tmpDir("batcher-rekick");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     let resolveFirstEmbed!: (vs: Float32Array[]) => void;
@@ -639,14 +598,9 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       readFile: async (p) => `# H\n\nbody for ${p}`,
       statMtimeMs: fakeStat,
     });
-    // Submission 1 starts the first flush.
     const upsertA = pipe.upsert("/abs/a.md", "a.md");
-    // Wait long enough for the batcher's window timer to fire.
     await new Promise((r) => setTimeout(r, 150));
-    // Submission 2 lands while the first embed is still suspended.
     const upsertB = pipe.upsert("/abs/b.md", "b.md");
-    // Resolve the first embed; the `finally` block must re-arm the
-    // timer so submission 2's vectors eventually get computed.
     resolveFirstEmbed([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([upsertA, upsertB]);
     expect(firstCalled).toBe(true);
@@ -665,9 +619,6 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
         return texts.map(() => Float32Array.from([1, 0, 0, 0]));
       },
     };
-    // Build a doc whose chunker output exceeds the 32-cap when submitted
-    // alongside one more file. We use a long body whose paragraph splits
-    // produce many chunks.
     const big = `# H\n\n${Array(40).fill("para text").join("\n\n".padEnd(2, "\n"))}`;
     const pipe = buildPipeline({
       slug: "v",
@@ -700,7 +651,6 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       links: [],
       tags: [],
     });
-    // A window far longer than the test timeout: only the cap can flush.
     const batcher = new EmbedBatcher(counting, 60_000, 2);
     const first = batcher.submit([chunk("a")]);
     const second = batcher.submit([chunk("b")]);
@@ -708,7 +658,6 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     expect(va.length).toBe(1);
     expect(vb.length).toBe(1);
     expect(batches).toEqual([["a", "b"]]);
-    // The cleared timer must not fire a second (empty) flush later.
     await batcher.drain();
     expect(batches.length).toBe(1);
   });
@@ -725,7 +674,6 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
       readFile: async () => "# H\n\nbody",
-      // Distinguish stat (file mtime) from now (wall clock).
       statMtimeMs: async () => FROZEN_MTIME,
       now: () => 9_999_999_999_999,
     });
@@ -758,9 +706,6 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
 
 describe("per-path serialisation (LDKd)", () => {
   test("a predecessor failure does NOT block a subsequent same-path write", async () => {
-    // Covers the rejected-handler branch in PathLocks's `prev.then(fn, fn)`:
-    // when the previous holder of the lock rejected, the next caller
-    // still runs (its own handler is invoked).
     const dir = tmpDir("pipe-prev-fail");
     const realStore = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     let attempts = 0;
@@ -797,14 +742,10 @@ describe("per-path serialisation (LDKd)", () => {
     const a = pipe.upsert("/abs/x.md", "x.md");
     const b = pipe.upsert("/abs/x.md", "x.md");
     await Promise.all([a, b]);
-    // First upsert (A) hit the throw → withStoreRetry → 3 attempts.
-    // After A's lock releases, B runs and observes the success path.
     expect(attempts).toBeGreaterThanOrEqual(2);
   });
 
-  test("two concurrent upserts for the same path serialise; freshness drops the stale one", async () => {
-    // Regression for LDKd: a stale scan write whose embedding resolved
-    // after a fresher watcher write must not overwrite the newer chunks.
+  test("two concurrent upserts for the same path serialise and one commits", async () => {
     const dir = tmpDir("pipe-race");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     let readCount = 0;
@@ -815,34 +756,22 @@ describe("per-path serialisation (LDKd)", () => {
       embedder: {
         dim: 4,
         async embed(texts) {
-          // Inject an artificial delay so both upserts have time to
-          // queue before the first one lands in the store.
           await new Promise((r) => setTimeout(r, 20));
           return texts.map((t) => Float32Array.from([t.length, 0, 0, 0]));
         },
       },
       logger: silent(),
       readFile: async () => contents[readCount++] ?? "",
-      // Different mtimes so freshness check has signal.
       statMtimeMs: async () => (readCount === 1 ? 1000 : 2000),
       sha256: (c) => c,
     });
-    // Fire two writes back-to-back. The lock serialises them; whichever
-    // enters second gets the freshness signal that an earlier write
-    // already recorded a newer fingerprint.
     await Promise.all([pipe.upsert("/abs/a.md", "a.md"), pipe.upsert("/abs/a.md", "a.md")]);
     const fp = await store.fingerprint("a.md");
-    // Whichever write committed second wins; the freshness check only
-    // drops a write whose mtime is OLDER than what the store has — both
-    // are valid here (the lock serialises them so the second runs after
-    // the first commits). Assert at least one wrote.
     expect(fp).not.toBeUndefined();
     store.close();
   });
 
   test("freshness re-check drops a write whose stored fingerprint is newer", async () => {
-    // Pre-populate with a "newer" row in the fake store; the pipeline's
-    // freshness check must observe `mtime > ours` and skip the write.
     let writes = 0;
     const wrappingStore: VaultStore = {
       dim: 4,
@@ -867,8 +796,8 @@ describe("per-path serialisation (LDKd)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
       readFile: async () => "# H\n\nbody",
-      statMtimeMs: async () => 1000, // older than stored 5000
-      sha256: () => "older", // different sha
+      statMtimeMs: async () => 1000,
+      sha256: () => "older",
     });
     await pipe.upsert("/abs/a.md", "a.md");
     expect(writes).toBe(0);
@@ -894,8 +823,6 @@ describe("hydrateCounters (LDKZ)", () => {
     expect(pipe1.counters.chunks).toBeGreaterThan(0);
     store1.close();
 
-    // Simulate a restart: re-open the store, build a fresh pipeline,
-    // hydrate. Documents and chunks must reflect the on-disk state.
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const pipe2 = buildPipeline({
       slug: "v",
@@ -1020,7 +947,6 @@ describe("markStopped (LDKr)", () => {
       statMtimeMs: fakeStat,
     });
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
-    // Stop while read is suspended.
     pipe.markStopped();
     resolveRead("# H\n\nbody");
     await inFlight;
@@ -1028,9 +954,6 @@ describe("markStopped (LDKr)", () => {
   });
 
   test("markStopped while a submission is pending drains the batcher", async () => {
-    // Submit chunks (which queue in the batcher with a pending timer),
-    // then markStopped — drain() fires, flushes the queue. Submission
-    // resolves with the embedder's vectors.
     let embedCalls = 0;
     const counting: Embedder = {
       dim: 4,
@@ -1050,11 +973,9 @@ describe("markStopped (LDKr)", () => {
         readFile: async () => "# H\n\nbody",
         statMtimeMs: fakeStat,
       },
-      // Long window so timer never fires on its own.
       { batchWindowMs: 10_000 },
     );
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
-    // Wait a tick for the submission to queue.
     await new Promise((r) => setTimeout(r, 20));
     pipe.markStopped();
     await inFlight;

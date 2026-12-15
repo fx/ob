@@ -1,7 +1,3 @@
-/**
- * MCP tool: `copy` (`cp -T`, `cp -r -T`). Mirrors `POST /v1/vaults/:slug/paths/*path:copy`.
- */
-
 import { CopyInput } from "../../schemas/index.ts";
 import { copyPath } from "../../vault/copy.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";

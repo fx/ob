@@ -1,9 +1,3 @@
-/**
- * Service-core tests for `copyPath` (REST API › Path operations, `:copy`)
- * against REAL on-disk tmpdir vaults — no `fs` mocking. Races, outside
- * writers, and failing steps are injected through the `beforeStep` hook.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -57,7 +51,6 @@ function errno(code: string): Error {
   return Object.assign(new Error(`${code}: injected`), { code });
 }
 
-/** Every entry, hidden ones included. */
 function tree(root: string): string[] {
   return (readdirSync(root, { recursive: true }) as string[]).sort();
 }
@@ -86,7 +79,6 @@ describe("copyPath: scenarios", () => {
     expect(existsSync(join(fx.root, "templates-copy/.hidden"))).toBe(false);
     expect(read(fx.root, "templates/weekly.md")).toBe("# Weekly");
     expect(fx.indexed.has("templates-copy/weekly.md")).toBe(true);
-    // No staging folder is left next to the destination.
     expect(readdirSync(fx.root).sort()).toEqual(["templates", "templates-copy"]);
   });
 
@@ -233,7 +225,6 @@ describe("copyPath: indexed", () => {
     fx.failNextReindex(new Error("embedder down"));
     const res = await copyPath(fx.deps, fx.slug, "a.md", { destination: "b.md", overwrite: true });
     expect(res.indexed).toBe(false);
-    // The overwritten destination's old rows were dropped even so.
     expect(fx.indexed.has("b.md")).toBe(false);
     put(fx.root, "d/x.md");
     fx.failNextReindex(new Error("embedder down"));
@@ -283,7 +274,6 @@ describe("copyPath: publishing", () => {
       copyPath(deps, fx.slug, "a.md", { destination: "new/b.md" }),
     ).rejects.toBeInstanceOf(AlreadyExistsError);
     expect(read(fx.root, "new/b.md")).toBe("OUTSIDE");
-    // Its parent holds the outside file, so it is kept; only the temp file went.
     expect(readdirSync(join(fx.root, "new"))).toEqual(["b.md"]);
   });
 
@@ -324,7 +314,6 @@ describe("copyPath: publishing", () => {
     await expect(copyPath(deps, fx.slug, "a.md", { destination: "p/b.md" })).rejects.toBeInstanceOf(
       InvalidPathError,
     );
-    // The outside writer's file is never removed by the cleanup.
     expect(read(fx.root, "p")).toBe("outside writer's file");
   });
 
@@ -381,8 +370,6 @@ describe("copyPath: retries and owned-only cleanup", () => {
     put(fx.root, "a.md", "A");
     let n = 0;
     const deps = stepping(fx, (site, paths) => {
-      // Another call's cleanup can only take an empty folder; play it with
-      // the temp file gone too.
       if (site === "copy.link" && n++ === 0) {
         rmSync(join(paths[1] as string, ".."), { recursive: true });
       }
@@ -536,7 +523,6 @@ describe("copyPath: an unreadable source fails before publishing", () => {
     const fx = makeVaultFixture();
     put(fx.root, "p/d/x.md", "X");
     const deps = stepping(fx, (site) => {
-      // After the checks, before the walk: `p/d` can no longer be lstat'ed.
       if (site === "copy.mkdirStaging") chmodSync(join(fx.root, "p"), 0o600);
     });
     try {
@@ -552,8 +538,6 @@ describe("copyPath: an unreadable source fails before publishing", () => {
 
   test("a subtree becoming unreadable fails the copy; no partial destination appears", async () => {
     const fx = makeVaultFixture();
-    // `d/sub` stays listable but not searchable, so only the walk's contained
-    // lstat of `d/sub/inner` fails (EACCES); `d/z.md` would still copy fine.
     put(fx.root, "d/sub/inner/b.md", "B");
     put(fx.root, "d/z.md", "Z");
     const deps = stepping(fx, (site) => {
@@ -669,7 +653,6 @@ describe("destination races across operations", () => {
     expect(won).toBe(1);
     expect(lost.length).toBe(1);
     expect(lost[0]).toBeInstanceOf(AlreadyExistsError);
-    // The loser's source is intact (copies never touch theirs; a losing move keeps its own).
     const loserIndex = results.findIndex((r) => r.status === "rejected");
     const loserSource = Object.keys(sources)[loserIndex] as string;
     expect(read(fx.root, loserSource)).toBe(sources[loserSource] as string);

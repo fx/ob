@@ -7,9 +7,6 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
-    // Reachable over a Tailscale tailnet without disabling Vite's
-    // DNS-rebinding protection: a leading dot matches that domain and its
-    // subdomains, so any workspace works and nothing else does.
     allowedHosts: [".ts.net"],
   },
 });

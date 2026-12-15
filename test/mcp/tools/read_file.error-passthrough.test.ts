@@ -1,19 +1,3 @@
-/**
- * `read_file` tool — unexpected-error passthrough for the PDF branch.
- *
- * The tool's PDF branch only remaps `PdfExtractionError` into the
- * `extraction_failed` + retry-hint message; ANY other throw (a bug, an
- * unexpected error) must propagate unchanged so it is not mislabelled as an
- * extraction failure. To exercise that defensive branch we mock the shared
- * `extractPdfMarkdown` to throw a `TypeError`.
- *
- * `mock.module` patches an already-imported live binding, but Bun's
- * `mock.restore()` does NOT undo a module mock — so this test lives in its own
- * file and restores the real module in `afterAll` by re-mocking with the
- * captured real exports, keeping every other test file on the genuine
- * implementation.
- */
-
 import { afterAll, afterEach, expect, mock, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +18,6 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  // Restore the genuine module for any later test file in the same process.
   mock.module(PDF_TEXT_PATH, () => ({
     extractPdfMarkdown: REAL_EXTRACT,
     PdfExtractionError: REAL_ERROR,
@@ -56,8 +39,6 @@ test("read_file does NOT map a non-extraction error to extraction_failed", async
   const r = await fx.callTool("read_file", { vault: "v", path: "weird.pdf" });
   expect(r.isError).toBe(true);
   const parsed = r.parsed as { code: string };
-  // The TypeError propagates out of the tool handler and is mapped generically
-  // ("internal"), NOT swallowed and rebranded as an extraction failure.
   expect(parsed.code).not.toBe("extraction_failed");
   expect(parsed.code).toBe("internal");
 });

@@ -1,32 +1,3 @@
-/**
- * Link rewriting after a move (REST API › Link rewriting).
- *
- * Pure apart from its file I/O. Three layers:
- *
- * 1. **Parsing** (`findLinks`). The note is parsed with the remark setup the
- *    chunker already uses (`remark` + `remark-gfm` + `remark-frontmatter`)
- *    ONLY to obtain the source offsets of `code` and `inlineCode` nodes. The
- *    raw text outside those ranges is scanned with a wikilink regex and a
- *    CommonMark inline-link destination scanner. Working on raw offsets,
- *    never on a re-serialized AST, is what keeps every untouched byte
- *    identical. Frontmatter is scanned like body text.
- * 2. **Resolution** (`resolveLink`) over a `FileIndex` built once per file
- *    set: a case-folded map from full path to the files with that folded
- *    path, and one from every `/`-suffix to its candidates, each list in path
- *    order — so every step is O(1) lookups plus the spec's one case
- *    tie-break (exact case against each candidate's target form, then path
- *    order; step 3 inserts its folder and segment preferences in between).
- * 3. **Rewriting** (`planRewrite`, `rewriteLinks`). For each link: `t0`,
- *    `expected`, `t1`, and the steps before and after decide whether it is
- *    rewritten; the replacement keeps the link's style per the spec's table,
- *    is checked to resolve back to its target (falling back to the relative
- *    form, then the vault-absolute form), and replacements are spliced
- *    back-to-front by offset. Each referring note is read and written under
- *    its own lock — the rewrite is computed from the bytes read while
- *    holding it — through `guardedRead` and `guarded` (exclusive hidden temp
- *    file + rename), then reindexed under the same lock.
- */
-
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { remark } from "remark";
@@ -39,33 +10,22 @@ import { type GuardContext, atStep, guarded, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
 
-// ---------------------------------------------------------------------------
-// Parsing
-// ---------------------------------------------------------------------------
-
-/** One recognized link: what it resolves by, and the raw span its linkpath occupies. */
 export interface FoundLink {
   readonly kind: "wiki" | "md";
-  /** The linkpath resolution uses: trimmed (wikilink), or escape-processed, fragment-free, percent-decoded (Markdown). */
   readonly linkpath: string;
-  /** Raw offsets of the linkpath text in the note — the only bytes a rewrite replaces. */
   readonly start: number;
   readonly end: number;
-  /** Markdown only: the destination is written in angle brackets. */
   readonly angle: boolean;
-  /** Raw offsets of the whole link construct (`[[…]]`, or `[…](…)`), for re-parsing a rewrite. */
   readonly constructStart: number;
   readonly constructEnd: number;
 }
 
 const parser = remark().use(remarkFrontmatter, ["yaml"]).use(remarkGfm);
 
-/** Source ranges `[start, end)` of fenced/indented code blocks and inline code spans. */
 function codeRanges(text: string): [number, number][] {
   const ranges: [number, number][] = [];
   visit(parser.parse(text), (node) => {
     if (node.type !== "code" && node.type !== "inlineCode") return;
-    // Every node remark produces from a parse carries offsets.
     const pos = node.position as NonNullable<typeof node.position>;
     ranges.push([pos.start.offset as number, pos.end.offset as number]);
   });
@@ -77,7 +37,6 @@ const inRanges = (i: number, ranges: readonly [number, number][]): boolean =>
 
 const WIKILINK = /(!?)\[\[([^[\]\n]*)\]\]/g;
 
-/** `\` before ASCII punctuation is an escape (CommonMark). */
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 
 function unescapeMd(s: string): string {
@@ -103,7 +62,6 @@ function percentDecode(s: string): string {
   }
 }
 
-/** Index of the `[` that the `]` at `close` closes, honouring nesting and escapes; -1 if none in the paragraph. */
 function openingBracket(text: string, close: number): number {
   let depth = 0;
   for (let i = close - 1; i >= 0; i--) {
@@ -119,7 +77,6 @@ function openingBracket(text: string, close: number): number {
   return -1;
 }
 
-/** Skip spaces and tabs and at most one line ending. */
 function skipSpace(text: string, i: number): number {
   let j = i;
   let newlines = 0;
@@ -138,11 +95,9 @@ interface Destination {
   readonly raw: string;
   readonly start: number;
   readonly angle: boolean;
-  /** Index just past the destination. */
   readonly next: number;
 }
 
-/** Parse a link destination at `i` (CommonMark): `<…>` or a raw destination with balanced parens. */
 function scanDestination(text: string, i: number): Destination | null {
   if (text[i] === "<") {
     for (let j = i + 1; j < text.length; j++) {
@@ -175,7 +130,6 @@ function scanDestination(text: string, i: number): Destination | null {
   return { raw: text.slice(i, j), start: i, angle: false, next: j };
 }
 
-/** After a destination: an optional title, then `)`. Returns the index of that `)`, or -1. */
 function closingParen(text: string, i: number): number {
   let j = skipSpace(text, i);
   const open = text[j];
@@ -188,12 +142,10 @@ function closingParen(text: string, i: number): number {
   return text[j] === ")" ? j : -1;
 }
 
-/** A Markdown destination is internal iff it has no scheme and does not start with `#` or `//`. */
 function isInternal(dest: string): boolean {
   return !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(dest) && !dest.startsWith("#") && !dest.startsWith("//");
 }
 
-/** Every recognized link outside code, in source order. */
 export function findLinks(text: string): FoundLink[] {
   const code = codeRanges(text);
   const links: FoundLink[] = [];
@@ -204,14 +156,12 @@ export function findLinks(text: string): FoundLink[] {
     wikiRanges.push([at, at + m[0].length]);
     const inner = m[2] as string;
     const innerStart = at + (m[1] as string).length + 2;
-    // `[[T|alias]]`, and `[[T\|alias]]` as written inside a table.
     let target = inner;
     const bar = inner.indexOf("|");
     if (bar >= 0) target = inner.slice(0, inner[bar - 1] === "\\" ? bar - 1 : bar);
     const hash = target.indexOf("#");
     const raw = hash >= 0 ? target.slice(0, hash) : target;
     const linkpath = raw.trim();
-    // `[[#Heading]]` links into the same note: not a file link.
     if (linkpath === "") continue;
     const lead = raw.length - raw.trimStart().length;
     links.push({
@@ -248,11 +198,6 @@ export function findLinks(text: string): FoundLink[] {
   return links.sort((a, b) => a.start - b.start);
 }
 
-// ---------------------------------------------------------------------------
-// Resolution
-// ---------------------------------------------------------------------------
-
-/** A file set indexed for resolution; build once per set with `buildFileIndex`. */
 export interface FileIndex {
   readonly byPath: ReadonlyMap<string, readonly string[]>;
   readonly bySuffix: ReadonlyMap<string, readonly string[]>;
@@ -270,7 +215,6 @@ function push(map: Map<string, string[]>, key: string, value: string): void {
   else list.push(value);
 }
 
-/** Index `files` (vault-relative paths): every list ends up in path order. */
 export function buildFileIndex(files: readonly string[]): FileIndex {
   const byPath = new Map<string, string[]>();
   const bySuffix = new Map<string, string[]>();
@@ -282,12 +226,10 @@ export function buildFileIndex(files: readonly string[]): FileIndex {
   return { byPath, bySuffix };
 }
 
-/** Exact case against the target form wins; otherwise the first in path order. */
 function caseTieBreak(candidates: readonly string[], form: string): string {
   return candidates.find((c) => c === form) ?? (candidates[0] as string);
 }
 
-/** `match(P)`: the file whose path is `P`, else `P.md`, case-insensitively, by the case tie-break. */
 function match(index: FileIndex, p: string): string | null {
   const exact = index.byPath.get(fold(p));
   if (exact !== undefined) return caseTieBreak(exact, p);
@@ -295,7 +237,6 @@ function match(index: FileIndex, p: string): string | null {
   return md === undefined ? null : caseTieBreak(md, `${p}.md`);
 }
 
-/** Join `rel` to `folder` and normalize; `null` when it climbs above the vault root. */
 function joinNormalized(folder: string, rel: string): string | null {
   const out = folder === "" ? [] : folder.split("/");
   for (const seg of rel.split("/")) {
@@ -308,7 +249,6 @@ function joinNormalized(folder: string, rel: string): string | null {
   return out.join("/");
 }
 
-/** What a link resolves to, and at which step (1 relative, 2 vault-absolute, 3 by name). */
 export interface Resolution {
   readonly path: string;
   readonly step: 1 | 2 | 3;
@@ -318,7 +258,6 @@ type LinkShape = Pick<FoundLink, "kind" | "linkpath">;
 
 const isRelativeSyntax = (lp: string): boolean => lp.startsWith("./") || lp.startsWith("../");
 
-/** `resolve(link, S, F)`: the spec's four steps. */
 export function resolveLink(link: LinkShape, source: string, index: FileIndex): Resolution | null {
   const lp = link.linkpath;
   if (isRelativeSyntax(lp) || (link.kind === "md" && !lp.startsWith("/"))) {
@@ -347,11 +286,6 @@ export function resolveLink(link: LinkShape, source: string, index: FileIndex): 
   return { path: (cands[0] as (typeof cands)[number]).p, step: 3 };
 }
 
-// ---------------------------------------------------------------------------
-// Rewriting
-// ---------------------------------------------------------------------------
-
-/** The relative path from `folder` to `target`, `./`-prefixed when asked and it does not climb. */
 function relativeForm(folder: string, target: string, dot: boolean): string {
   const from = folder === "" ? [] : folder.split("/");
   const to = target.split("/");
@@ -361,30 +295,14 @@ function relativeForm(folder: string, target: string, dot: boolean): string {
   return rel.startsWith("../") || !dot ? rel : `./${rel}`;
 }
 
-/** Percent-encode a Markdown linkpath so decoding gives the path back. */
 function encodeMd(p: string, angle: boolean): string {
   let out = p.replace(/[%#\\<>]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   if (!angle) out = out.replace(/[ ()]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return out;
 }
 
-/** The last segment of `p` carries an extension (`.pdf`, `.md`, `.note`, …). */
 const hasExtension = (p: string): boolean => /\.[^./]+$/.test(p.slice(p.lastIndexOf("/") + 1));
 
-/**
- * The new linkpath text for `link` (found in `text`), now pointing at
- * `target` from `s1`; `null` if no form does.
- *
- * Every candidate form is checked the way it will be READ: written into a
- * copy of the link's own construct (`[[…]]` or `[…](…)`, alias, fragment
- * and all), parsed with `findLinks`, and accepted only when exactly one
- * re-parsed link of the same kind spans the whole replacement, no other
- * re-parsed link overlaps it, and that link's parsed linkpath resolves to
- * `target`. Links nested in a Markdown label (a linked image, a wikilink in
- * the text) do not count against it. A target name that the syntax cannot
- * carry — `#`, `|`, or `]]` in a wikilink, a `[[…]]` inside a Markdown
- * destination — therefore never yields a rewrite read as a different link.
- */
 function newLinkpath(
   link: FoundLink,
   text: string,
@@ -393,7 +311,6 @@ function newLinkpath(
   s1: string,
   after: FileIndex,
 ): string | null {
-  // `.md` is left off only when the original linkpath had no extension at all.
   const omitMd = /\.md$/i.test(target) && !hasExtension(link.linkpath);
   const offset = link.start - link.constructStart;
   const emit = (p: string): string | null => {
@@ -403,9 +320,6 @@ function newLinkpath(
       text.slice(link.constructStart, link.start) + raw + text.slice(link.end, link.constructEnd);
     const end = offset + raw.length;
     const parsed = findLinks(snippet);
-    // Links nested in a label (a linked image, a wikilink in the text) are
-    // fine; what must hold is that exactly one link of this kind spans the
-    // replacement and no other link reaches into it.
     const spanning = parsed.filter(
       (l) => l.kind === link.kind && l.start === offset && l.end === end,
     );
@@ -421,7 +335,6 @@ function newLinkpath(
     (link.kind === "wiki" && !relative && !link.linkpath.includes("/")) ||
     (link.kind === "md" && step0 === 3)
   ) {
-    // By bare name, if the name alone still finds the target.
     const name = basename(target);
     primary = emit(name) !== null ? name : target;
   } else if (link.kind === "wiki" && !relative) {
@@ -440,20 +353,12 @@ function newLinkpath(
   return null;
 }
 
-/** The inputs one rewrite pass needs, all vault-relative. */
 export interface RewriteInput {
-  /** Old path → new path of every moved file. */
   readonly moves: ReadonlyMap<string, string>;
   readonly before: FileIndex;
   readonly after: FileIndex;
 }
 
-/**
- * Plan the rewrite of one note: its rewritten text and how many links
- * changed, `null` when no link needs rewriting, or `"unresolvable"` when some
- * link has no form at all that resolves to its target (the note is then left
- * unchanged).
- */
 export function planRewrite(
   text: string,
   s0: string,
@@ -479,16 +384,11 @@ export function planRewrite(
   return { text: out, links: edits.length };
 }
 
-// ---------------------------------------------------------------------------
-// Applying
-// ---------------------------------------------------------------------------
-
 export interface LinksReport {
   readonly updated: { path: string; links: number; indexed: boolean }[];
   readonly failed: { path: string; code: string; message: string }[];
 }
 
-/** One note's reindex outcome: `ok` = the reindex did not fail. */
 export interface ReindexOutcome {
   readonly ok: boolean;
   readonly indexed: boolean;
@@ -497,10 +397,8 @@ export interface ReindexOutcome {
 const MARKDOWN = /\.(?:md|markdown)$/i;
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-/** Thrown when a note's links cannot all be pointed back at their targets. */
 class UnresolvableLinkError extends OBError {
   override readonly code = "invalid_path" as const;
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string) {
     super(message);
   }
@@ -509,19 +407,11 @@ class UnresolvableLinkError extends OBError {
 export interface RewriteLinksArgs extends RewriteInput {
   readonly deps: VaultServiceDeps;
   readonly slug: string;
-  /** Containment root for reads and writes: the (scope) root paths resolve against. */
   readonly g: GuardContext;
-  /** The whole-vault view: the real root and the scope prefix. */
   readonly scope: LinkScope;
-  /** Every Markdown file of the post-move file set is a candidate referring note. */
   readonly afterFiles: readonly string[];
 }
 
-/**
- * Rewrite the links of every referring note inside the scope. Returns the
- * report (scope-relative paths, in path order) and each rewritten note's
- * reindex outcome, keyed by its scope-relative path.
- */
 export async function rewriteLinks(
   args: RewriteLinksArgs,
 ): Promise<{ report: LinksReport; reindexed: Map<string, ReindexOutcome> }> {
@@ -552,7 +442,6 @@ export async function rewriteLinks(
   return { report: { updated: updated.sort(byPath), failed: failed.sort(byPath) }, reindexed };
 }
 
-/** Read, plan, write, and reindex one note under its lock; `null` when nothing changed. */
 async function rewriteNote(
   args: RewriteLinksArgs,
   s0: string,
@@ -568,7 +457,6 @@ async function rewriteNote(
     try {
       text = strictUtf8.decode(bytes);
     } catch {
-      // Not UTF-8: re-encoding could not keep every byte. Not a referring note.
       return null;
     }
     const plan = planRewrite(text, s0, s1, args);
@@ -583,7 +471,6 @@ async function rewriteNote(
   });
 }
 
-/** Replace the note atomically: exclusive hidden temp file, then rename over it. */
 async function writeNote(
   g: GuardContext,
   abs: string,
@@ -592,9 +479,6 @@ async function writeNote(
 ): Promise<void> {
   const uuid = (deps.randomUUID ?? crypto.randomUUID.bind(crypto))();
   const tmp = join(dirname(abs), `.${basename(abs)}.${uuid}.tmp`);
-  // Ownership: a failed exclusive open (EEXIST: the name is someone else's)
-  // throws from here, outside the cleanup below, which therefore only ever
-  // removes a temp file this call created.
   const handle = await guarded(g, "rewrite.openTmp", [abs, tmp], () => fs.open(tmp, "wx"));
   try {
     try {
@@ -604,7 +488,6 @@ async function writeNote(
     }
     await guarded(g, "rewrite.rename", [tmp, abs], () => fs.rename(tmp, abs));
   } catch (e) {
-    // Only this call's own temp file is ever removed, never the note.
     await guarded(g, "rewrite.unlinkTmp", [abs, tmp], () => fs.unlink(tmp)).catch(() => undefined);
     throw e;
   }

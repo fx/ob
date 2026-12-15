@@ -1,10 +1,3 @@
-/**
- * `move` (`mv -T`) and `copy` (`cp -T` / `cp -r -T`) tools: the registered
- * definitions (descriptions carry what the MCP spec requires, neither is
- * read-only), a call through each, and a scoped session over the real HTTP
- * transport returning scope-relative paths only.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

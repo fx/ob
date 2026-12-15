@@ -1,11 +1,3 @@
-/**
- * Process entrypoint.
- *
- * Wires config → logger → auth-token bootstrap → supervisor → indexer → HTTP
- * listener, registers SIGTERM/SIGINT handlers that stop the listener,
- * supervisor, and indexer within 10 seconds.
- */
-
 import { type Config, ConfigError, loadConfig } from "./config/index.ts";
 import { buildHttpApp } from "./http/index.ts";
 import { type Indexer, StoreDimensionMismatchError, startIndexer } from "./indexer/index.ts";
@@ -23,11 +15,6 @@ interface RunningServer {
   readonly shutdown: () => Promise<void>;
 }
 
-/**
- * Subset of `Bun.serve` we depend on. Typed as a function so tests can inject
- * a stub that throws (port-in-use, bad host, etc.) without binding a real
- * socket.
- */
 export type ServeImpl = (options: {
   port: number;
   hostname: string;
@@ -39,13 +26,9 @@ export interface StartOptions {
   readonly supervisor: Supervisor;
   readonly indexer: Indexer;
   readonly logger?: Logger;
-  /** Override `Bun.serve` — tests use this to simulate listen failures. */
   readonly serveImpl?: ServeImpl;
 }
 
-/**
- * Start the HTTP listener and return a handle with a `shutdown` function.
- */
 export function startServer(opts: StartOptions): RunningServer {
   const log = opts.logger ?? createLogger({ level: opts.config.logLevel });
   const app = buildHttpApp({
@@ -72,10 +55,6 @@ export function startServer(opts: StartOptions): RunningServer {
   const shutdown = (): Promise<void> => {
     if (shutdownPromise !== undefined) return shutdownPromise;
     log.info("server shutting down");
-    // Listener, supervisor and indexer stops are independent — run them in
-    // parallel and surface any combined failure. If we awaited the listener
-    // first and it rejected, the supervisor would never get a chance to
-    // drain its `ob` children, and the indexer would leak its watchers.
     const attempt = withTimeout(
       (async (): Promise<void> => {
         const results = await Promise.allSettled([
@@ -89,8 +68,6 @@ export function startServer(opts: StartOptions): RunningServer {
         }
         if (errors.length === 1) throw errors[0];
         if (errors.length > 1) {
-          // Bun supports AggregateError natively; surface every error so
-          // operators can see both root causes in the log.
           throw new AggregateError(errors as Error[], "shutdown failures");
         }
       })(),
@@ -101,8 +78,6 @@ export function startServer(opts: StartOptions): RunningServer {
         log.info("server stopped");
       },
       (e: unknown) => {
-        // Clear the cached promise so callers can retry — a SIGTERM after a
-        // failed first attempt should still get to drive shutdown again.
         shutdownPromise = undefined;
         const msg = e instanceof Error ? e.message : String(e);
         log.error("server shutdown failed", { error: msg });
@@ -116,10 +91,6 @@ export function startServer(opts: StartOptions): RunningServer {
   return { server, supervisor: opts.supervisor, indexer: opts.indexer, shutdown };
 }
 
-/**
- * Race a promise against a timeout. Resolves with the original promise if it
- * settles in time, otherwise rejects.
- */
 export async function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -132,12 +103,6 @@ export async function withTimeout<T>(p: Promise<T>, ms: number, message: string)
   }
 }
 
-/**
- * Install SIGTERM/SIGINT listeners that invoke `shutdown` once and then exit.
- *
- * Returns a disposer that removes the listeners — used by tests so the global
- * `process` doesn't leak handlers across runs.
- */
 export function installSignalHandlers(
   shutdown: () => Promise<void>,
   exit: (code: number) => void = (c) => process.exit(c),
@@ -150,7 +115,6 @@ export function installSignalHandlers(
       () => exit(0),
       () => exit(1),
     );
-    // Reference the signal so tests asserting `signal` arg pass through.
     void signal;
   };
   const onTerm = (): void => handler("SIGTERM");
@@ -163,27 +127,10 @@ export function installSignalHandlers(
   };
 }
 
-/**
- * `main` is invoked when this file is the program entrypoint. It is also
- * exported so tests can drive the full path with stub `env` / `exit` / `log`.
- *
- * Exit codes:
- * - `78` (`EX_CONFIG`) — invalid configuration (`ConfigError` from
- *                        `loadConfig`), `AuthMissingError` from the
- *                        supervisor bootstrap, or
- *                        `StoreDimensionMismatchError` from the indexer.
- * - `1`                — any other failure during startup (e.g. EADDRINUSE).
- */
 export type StartSupervisorImpl = typeof startSupervisor;
 export type StartIndexerImpl = typeof startIndexer;
 
 export interface MainOptions {
-  /**
-   * Timeout for the startup-error cleanup paths (supervisor.stop /
-   * indexer.stop after a config / dim / listen error). Default
-   * `SHUTDOWN_TIMEOUT_MS` (10s); tests override this to keep the
-   * "bounded cleanup" assertions fast.
-   */
   readonly cleanupTimeoutMs?: number;
 }
 
@@ -249,10 +196,6 @@ export async function main(
         tableDim: e.tableDim,
         providerDim: e.providerDim,
       });
-      // 78 = EX_CONFIG; the operator's only fix is to recreate the table
-      // or reset the embedding model — both configuration concerns.
-      // Bound the cleanup with the same shutdown timeout — a hung
-      // supervisor.stop() must not strand the exit().
       await withTimeout(
         supervisor.stop().catch(() => undefined),
         cleanupTimeoutMs,
@@ -284,8 +227,6 @@ export async function main(
     logger.error("failed to start http listener", {
       error: e instanceof Error ? e.message : String(e),
     });
-    // Make sure we don't leak running children or watchers when the
-    // listener fails. Bound with the same shutdown budget.
     await withTimeout(
       Promise.allSettled([supervisor.stop(), indexer.stop()]),
       cleanupTimeoutMs,
@@ -298,12 +239,6 @@ export async function main(
   return running;
 }
 
-/**
- * Default exit handler — calls `process.exit`. Extracted so the unit suite
- * can exercise it directly; the wrapping `import.meta.main` block below is
- * covered end-to-end by `test/server.entrypoint.test.ts` via `Bun.spawn`,
- * since Bun's in-process coverage cannot observe subprocess hits.
- */
 export const cliExit = (code: number): never => process.exit(code);
 
 const isCliEntry: boolean = import.meta.main;

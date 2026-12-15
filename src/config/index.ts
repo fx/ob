@@ -1,11 +1,3 @@
-/**
- * Environment-driven configuration loader.
- *
- * All runtime config flows through this module. The loader is pure: it takes a
- * `Record<string, string | undefined>` (typically `process.env`) and returns a
- * fully-validated `Config`, or throws `ConfigError` (exit code 78 — EX_CONFIG).
- */
-
 export type EmbeddingProvider = "transformers" | "openai";
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 export type SyncMode = "bidirectional" | "pull-only" | "mirror-remote";
@@ -27,17 +19,6 @@ export interface VaultConfig {
   readonly e2eePassword?: string;
 }
 
-/**
- * Resolved `OB_SYNC_*` env vars used by `applyVaultSyncConfig` to build the
- * `ob sync-config` argv. Each field is `string | undefined`:
- *
- * - `undefined` — the env var was unset; the corresponding flag MUST be
- *   omitted entirely (preserves on-disk value).
- * - `""` (empty string) — the env var was set to an empty string; the flag
- *   MUST be passed verbatim with an empty value (matches upstream "empty to
- *   clear" semantic).
- * - any non-empty string — the value to pass to the flag verbatim.
- */
 export interface SyncConfigEnv {
   readonly fileTypes?: string;
   readonly excludedFolders?: string;
@@ -47,46 +28,19 @@ export interface SyncConfigEnv {
   readonly configs?: string;
 }
 
-/**
- * Resolved sync-watchdog knobs (`OB_SYNC_STALL_TIMEOUT_SECONDS`,
- * `OB_SYNC_STALL_POLL_SECONDS`, `OB_SYNC_LOG_TAIL`), in milliseconds.
- *
- * `stallTimeoutMs === 0` means stall detection is off; log resolution and
- * tailing continue. `stallTimeoutMs === 0 && logTail === false` is the only
- * combination that switches the watchdog off entirely.
- */
 export interface SyncWatchdogConfig {
   readonly stallTimeoutMs: number;
   readonly pollIntervalMs: number;
   readonly logTail: boolean;
 }
 
-/**
- * Resolved sync-health knobs (`OB_SYNC_MAX_CRASHES`,
- * `OB_SYNC_MAX_STALL_KILLS`, `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD`).
- *
- * `0` means "no ceiling" for the two `max*` fields — the vault's `ob sync`
- * child is restarted forever with capped backoff (the setup pipeline's own
- * retry limits are separate) — and "sync health is not part of liveness"
- * for `healthzFailureThreshold`.
- */
 export interface SyncHealthConfig {
-  /** Crash-loop ceiling: attempts ending inside the 5-minute crash window. */
   readonly maxCrashes: number;
-  /** Stall-loop ceiling: stall kills inside the 60-minute stall window. */
   readonly maxStallKills: number;
-  /** `/healthz` returns 503 once any vault reaches this many consecutive failed attempts. */
   readonly healthzFailureThreshold: number;
 }
 
 export interface Config {
-  /**
-   * Value of `OBSIDIAN_AUTH_TOKEN`. OPTIONAL at the env layer because the
-   * architecture spec allows a pre-existing `auth_token` file (e.g. a
-   * mounted volume) to act as the credential source. The supervisor's
-   * `ensureAuthToken` is the authoritative gate that errors out only when
-   * BOTH the env value and the on-disk file are absent.
-   */
   readonly obsidianAuthToken: string | undefined;
   readonly vaults: readonly VaultConfig[];
   readonly dataDir: string;
@@ -97,24 +51,11 @@ export interface Config {
   readonly openaiApiKey?: string;
   readonly openaiBaseUrl?: string;
   readonly logLevel: LogLevel;
-  /**
-   * Resolved `OB_SYNC_*` env vars (validated). All fields default to
-   * `undefined` when the corresponding env var is unset; the supervisor
-   * skips `ob sync-config` entirely when every field is `undefined`.
-   */
   readonly syncConfigEnv: SyncConfigEnv;
-  /** Resolved sync-log watchdog knobs (validated). */
   readonly syncWatchdog: SyncWatchdogConfig;
-  /** Resolved restart ceilings and the `/healthz` sync threshold (validated). */
   readonly syncHealth: SyncHealthConfig;
 }
 
-/**
- * Thrown by `loadConfig` for any missing-required-or-invalid input.
- *
- * The recommended exit code (`78`, `EX_CONFIG` from sysexits) is exposed on the
- * instance so the entrypoint can `process.exit(err.exitCode)` without hard-coding.
- */
 export class ConfigError extends Error {
   readonly exitCode = 78;
   constructor(message: string) {
@@ -155,7 +96,7 @@ function parseVaults(raw: string): VaultConfig[] {
   }
 
   const vaults: VaultConfig[] = [];
-  const seenSlugs = new Map<string, string>(); // slug -> first name that produced it
+  const seenSlugs = new Map<string, string>();
 
   for (let i = 0; i < parsed.length; i++) {
     const entry = parsed[i];
@@ -210,8 +151,6 @@ function parsePort(raw: string): number {
     throw new ConfigError(`HTTP_PORT must be a non-negative integer, got "${raw}"`);
   }
   const n = Number.parseInt(raw, 10);
-  // 0 is allowed to mean "OS-assigned ephemeral port" — used in tests; in prod
-  // operators should set a real port. 65535 is the upper bound.
   if (n < 0 || n > 65535) {
     throw new ConfigError(`HTTP_PORT must be between 0 and 65535, got ${n}`);
   }
@@ -255,7 +194,6 @@ const VALID_SYNC_CONFIGS: readonly SyncConfigKey[] = [
 ];
 
 function parseSyncMode(raw: string): string {
-  // Empty string is the upstream "empty to clear" sentinel — pass through.
   if (raw === "") return raw;
   if ((VALID_SYNC_MODES as readonly string[]).includes(raw)) return raw;
   throw new ConfigError(
@@ -281,8 +219,6 @@ function parseCsvSubset(varName: string, raw: string, allowed: readonly string[]
       );
     }
   }
-  // Return the normalized form so downstream forwarders (`ob sync-config`)
-  // never receive whitespace from `image, pdf` style inputs.
   return tokens.join(",");
 }
 
@@ -294,14 +230,6 @@ function parseSyncConfigs(raw: string): string {
   return parseCsvSubset("OB_SYNC_CONFIGS", raw, VALID_SYNC_CONFIGS);
 }
 
-/**
- * Resolve and validate the `OB_SYNC_*` env-var family. Returns a
- * `SyncConfigEnv` whose fields are either `undefined` (var unset → skip
- * flag), `""` (var set to empty → "empty to clear"), or a verbatim value.
- *
- * Throws `ConfigError` (exit 78) on any invalid enum value, naming the
- * offending var and the acceptable values.
- */
 export function loadSyncConfigEnv(env: Record<string, string | undefined>): SyncConfigEnv {
   const fileTypes =
     env.OB_SYNC_FILE_TYPES !== undefined ? parseSyncFileTypes(env.OB_SYNC_FILE_TYPES) : undefined;
@@ -325,14 +253,6 @@ export function loadSyncConfigEnv(env: Record<string, string | undefined>): Sync
   };
 }
 
-/**
- * Upper bound (in seconds) on both watchdog durations — 24 hours.
- *
- * An unbounded value converts to a millisecond duration far outside any
- * useful range against a 30-second upstream heartbeat, and a watchdog that
- * reports a threshold it can never reach is the exact silent failure this
- * feature exists to remove. Rejecting outright beats clamping.
- */
 const MAX_SYNC_WATCHDOG_SECONDS = 86_400;
 const DEFAULT_STALL_TIMEOUT_SECONDS = 300;
 const DEFAULT_STALL_POLL_SECONDS = 30;
@@ -352,13 +272,6 @@ function parseWatchdogSeconds(varName: string, raw: string): number {
   return n;
 }
 
-/**
- * Resolve and validate the sync-watchdog env vars into millisecond durations.
- *
- * Pure over its `env` argument, like every other loader here, so the whole
- * accept/reject matrix is unit-testable without touching `process.env`.
- * Throws `ConfigError` (exit 78) naming the offending variable and value.
- */
 export function loadSyncWatchdogConfig(
   env: Record<string, string | undefined>,
 ): SyncWatchdogConfig {
@@ -377,8 +290,6 @@ export function loadSyncWatchdogConfig(
   if (pollSeconds < 1) {
     throw new ConfigError(`OB_SYNC_STALL_POLL_SECONDS must be at least 1, got ${pollSeconds}`);
   }
-  // With stall detection disabled the poll interval only paces the tail, so
-  // it is deliberately left unconstrained against the (zero) threshold.
   if (timeoutSeconds > 0 && pollSeconds > timeoutSeconds) {
     throw new ConfigError(
       `OB_SYNC_STALL_POLL_SECONDS (${pollSeconds}) must be less than or equal to OB_SYNC_STALL_TIMEOUT_SECONDS (${timeoutSeconds})`,
@@ -397,19 +308,12 @@ export function loadSyncWatchdogConfig(
   };
 }
 
-/** Defaults: no restart ceilings, `/healthz` fails after 3 consecutive failed attempts. */
 export const DEFAULT_SYNC_HEALTH: SyncHealthConfig = {
   maxCrashes: 0,
   maxStallKills: 0,
   healthzFailureThreshold: 3,
 };
 
-/**
- * Upper bound on every sync-health count. Without one, a 400-digit value
- * parses to `Infinity`, which silently disables a ceiling (or the liveness
- * check) while the configuration claims it is set — the same reason the
- * watchdog durations are bounded.
- */
 const MAX_SYNC_COUNT = 10_000;
 
 function parseCount(varName: string, raw: string): number {
@@ -423,12 +327,6 @@ function parseCount(varName: string, raw: string): number {
   return n;
 }
 
-/**
- * Resolve and validate the sync-health env vars.
- *
- * Pure over its `env` argument, like every other loader here. Throws
- * `ConfigError` (exit 78) naming the offending variable and value.
- */
 export function loadSyncHealthConfig(env: Record<string, string | undefined>): SyncHealthConfig {
   const crashesRaw = env.OB_SYNC_MAX_CRASHES;
   const stallsRaw = env.OB_SYNC_MAX_STALL_KILLS;
@@ -451,10 +349,6 @@ export function loadSyncHealthConfig(env: Record<string, string | undefined>): S
 
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const tokenRaw = env.OBSIDIAN_AUTH_TOKEN;
-  // OBSIDIAN_AUTH_TOKEN is OPTIONAL at the env layer. A pre-existing
-  // `auth_token` file (mounted volume) is an acceptable substitute per
-  // the architecture spec — `ensureAuthToken` enforces that "either env
-  // or file" requirement at startup.
   const token =
     typeof tokenRaw === "string" && tokenRaw.trim() !== "" ? tokenRaw.trim() : undefined;
 
@@ -499,8 +393,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const syncHealth = loadSyncHealthConfig(env);
 
   const cfg: Config = {
-    // Trimmed token, or `undefined` when unset/whitespace-only —
-    // `ensureAuthToken` falls back to the on-disk file in that case.
     obsidianAuthToken: token,
     vaults,
     dataDir,

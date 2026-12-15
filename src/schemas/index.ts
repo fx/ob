@@ -1,9 +1,3 @@
-/**
- * Barrel re-export for the shared Zod schemas. REST handlers and (in 0005)
- * MCP tool registrations import from here so a field exists in exactly one
- * place.
- */
-
 export * from "./files.ts";
 export * from "./folders.ts";
 export * from "./grep.ts";

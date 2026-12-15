@@ -1,10 +1,3 @@
-/**
- * REST ↔ MCP parity for `delete` / `DELETE /v1/vaults/:slug/paths/*path`:
- * an equivalent outcome (REST `204` with no body, MCP `{ deleted: true }`,
- * the same on-disk and index result) and identical error codes for every
- * service-core failure. Input-validation failures are adapter-specific.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

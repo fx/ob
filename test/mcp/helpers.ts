@@ -1,15 +1,3 @@
-/**
- * Test helpers for the MCP adapter.
- *
- * `makeMcpFixture` builds a real Hono app via `buildHttpApp` so the same
- * fixture can drive both the REST and MCP adapters (parity tests rely on
- * this). It also exposes the in-process tool registry directly so tool
- * tests can drive `tool.call(input)` without going through HTTP transport
- * — that path matches the change-doc requirement that tool tests "drive
- * the registered MCP server through its in-process JSON-RPC handler — not
- * through HTTP".
- */
-
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,17 +43,12 @@ export interface McpFixture {
   readonly resources: ResourceHandler;
   readonly serviceDeps: VaultServiceDeps;
   readonly stop: () => Promise<void>;
-  /**
-   * Convenience accessor: invoke a registered tool by name. Always parses
-   * the result content as JSON so callers can pattern-match on `code` etc.
-   */
   callTool(name: string, args: unknown): Promise<{ isError?: boolean; parsed: unknown }>;
 }
 
 export interface McpFixtureOptions {
   readonly label?: string;
   readonly slugs?: readonly string[];
-  /** Monotonic clock for request budgets (grep). */
   readonly clock?: () => number;
 }
 
@@ -75,9 +58,6 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
   const slugs = opts.slugs ?? ["v"];
   const slug = slugs[0] ?? "";
   for (const s of slugs) mkdirSync(join(dataDir, "vaults", s), { recursive: true });
-  // For the empty-slugs fixture there is no real vault root; use the dataDir
-  // as a sentinel so callers that touch it on the no-vault path get a
-  // recognisable failure rather than `undefined.toString()`.
   const vaultRoot = slug === "" ? dataDir : join(dataDir, "vaults", slug);
 
   const cfg: Config = {
@@ -99,9 +79,6 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
     embedder: buildHashEmbedder(8),
   });
 
-  // Non-default watchdog and failure-count values on purpose: the parity
-  // tests deep-compare REST and MCP payloads, and defaults would let a
-  // dropped field pass. 2 stays below the default `/healthz` threshold.
   const supervisor = fakeSupervisor(
     slugs.map((s) =>
       makeVaultStatus({
@@ -127,8 +104,6 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
     ...(opts.clock !== undefined && { clock: opts.clock }),
   });
 
-  // Pre-build the same VaultServiceDeps used inside the route mount so tests
-  // can exercise tools and the registry directly.
   const lookup = (s: string): VaultDescriptor | null => {
     if (!slugs.includes(s)) return null;
     return { slug: s, name: s, root: join(dataDir, "vaults", s) };
@@ -185,13 +160,8 @@ export async function waitFor(
   }
 }
 
-/**
- * Build a stand-alone MCP `Server` bound to a fixture's registry +
- * resources. Used by transport tests that want to drive the SDK directly.
- */
 export function serverFor(fx: McpFixture): ReturnType<typeof buildMcpServer> {
   return buildMcpServer(fx.registry, fx.resources);
 }
 
-/** Re-export commonly used types so tests don't reach into src/. */
 export type { ToolDefinition };

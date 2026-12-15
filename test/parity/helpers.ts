@@ -1,17 +1,5 @@
-/**
- * Helpers for REST↔MCP parity tests. The fixture builds a single Hono app
- * (so REST + MCP route the same supervisor + indexer + service deps) plus a
- * standalone tool registry the parity tests use to drive the MCP adapter
- * in process.
- */
-
 export { makeMcpFixture as makeParityFixture, waitFor } from "../mcp/helpers.ts";
 
-/**
- * Helpers to invoke a registered MCP tool with the same input shape the
- * REST handler would receive. Each one returns the parsed JSON success body
- * or, on failure, the canonical `{ code, message, details? }` payload.
- */
 export interface ParityResult {
   isError: boolean;
   body: unknown;
@@ -24,10 +12,6 @@ export async function callMcp(fx: McpFixture, name: string, args: unknown): Prom
   return { isError: r.isError === true, body: r.parsed };
 }
 
-/**
- * Drive the REST adapter and return the parsed JSON envelope. Mirrors the
- * `callMcp` shape so parity tests can assert structurally identical bodies.
- */
 export async function callRestJson(
   fx: McpFixture,
   method: string,
@@ -55,11 +39,6 @@ export async function callRestJson(
   return { isError: false, status, raw: res, body: await res.json() };
 }
 
-/**
- * Drive a REST request that returns binary (raw) bytes — used by the
- * read-binary parity test. Returns the bytes and the response so callers
- * can also assert headers.
- */
 export async function callRestBytes(
   fx: McpFixture,
   url: string,

@@ -1,29 +1,3 @@
-/**
- * Strict coverage gate, run after `bun test --coverage`.
- *
- * Bun's `coverageThreshold` already fails the test run when line or function
- * coverage drops below 100%, but it operates on the aggregate across `src/`.
- * This script adds a per-file assertion: every file under `src/` MUST have
- * 100% line AND 100% function coverage AND (when Bun emits them) 100% branch
- * coverage.
- *
- * Bun ≤ 1.3 does NOT emit `BRDA` / `BRF` / `BRH` records in its lcov output,
- * so true branch coverage cannot be measured by the runtime today. We use
- * function coverage as the closest available proxy — every function body is
- * one branch boundary, and the codebase is structured so distinct branches
- * land in distinct callable shapes (e.g. error paths returned via early
- * `return undefined`, exit handlers extracted as named consts). When a
- * future Bun release surfaces `BRDA` records, this script will start
- * enforcing them automatically without any code change.
- *
- * Lives under `test/` rather than a new top-level `scripts/` directory
- * because the architecture spec forbids new top-level dirs without a
- * change document amending it. The non-`.test.ts` filename keeps `bun test`
- * from picking it up as a test file.
- *
- * Usage: `bun test/check-coverage.ts [path/to/lcov.info]`
- */
-
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -64,7 +38,6 @@ function parseLcov(text: string): FileStats[] {
         uncovered: [],
       };
     } else if (cur === null) {
-      // Skip preamble lines before any SF: section.
     } else if (line.startsWith("DA:")) {
       const [lnRaw, hitsRaw] = line.slice(3).split(",");
       const ln = Number(lnRaw);

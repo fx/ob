@@ -1,10 +1,3 @@
-/**
- * MCP tool: `grep`. Mirrors `POST /v1/vaults/:slug/grep`. The call's abort
- * signal (MCP cancellation) is passed through, so a cancelled grep leaves the
- * queue or terminates its worker. The call's arrival time is passed through
- * too, so time spent in the scope guard counts against grep's budget.
- */
-
 import { GrepInput } from "../../schemas/index.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { grep } from "../../vault/grep.ts";

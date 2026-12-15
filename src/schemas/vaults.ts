@@ -1,7 +1,3 @@
-/**
- * Zod schemas for vault listing / status responses.
- */
-
 import { z } from "zod";
 
 const VaultState = z.enum(["starting", "running", "failed"]);

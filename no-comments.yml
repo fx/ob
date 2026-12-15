@@ -1,0 +1,54 @@
+id: no-comments-typescript
+language: TypeScript
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+---
+id: no-comments-tsx
+language: Tsx
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+---
+id: no-comments-javascript
+language: JavaScript
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+---
+id: no-comments-css
+language: Css
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+---
+id: no-comments-html
+language: Html
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+---
+id: no-comments-yaml
+language: Yaml
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+---
+id: no-comments-bash
+language: Bash
+severity: error
+message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
+rule:
+  kind: comment
+  not:
+    all:
+      - regex: "^#!"
+      - nthChild: 1
+      - inside:
+          kind: program

@@ -1,13 +1,3 @@
-/**
- * Service-core tests for the type-agnostic path operations (`listPaths`,
- * `deletePath`) against REAL on-disk tmpdir vaults — no `fs` mocking. A
- * concurrent writer is played through the `hooks` test seams at an exact
- * point of each operation. The fake indexer (see `./helpers.ts`) keeps an
- * in-memory index and answers `isIndexable` with the real predicate, so the
- * drop guard is asserted by resulting index state, and its `events` log
- * orders indexer calls against the hooks' own events.
- */
-
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { writeFileSync } from "node:fs";
@@ -54,10 +44,6 @@ function outsideDir(): string {
   return dir;
 }
 
-// ---------------------------------------------------------------------------
-// Ordering primitives
-// ---------------------------------------------------------------------------
-
 describe("comparePaths", () => {
   test("is segment-wise: a folder precedes its descendants, which precede a-b.md", () => {
     const sorted = ["a-b.md", "a/x.md", "a"].sort(comparePaths);
@@ -72,8 +58,6 @@ describe("comparePaths", () => {
   });
 
   test("compares segments by raw code point, not UTF-16 code unit", () => {
-    // U+FFFD < U+1F600 by code point, but its UTF-16 form (0xFFFD) is above
-    // the emoji's leading surrogate (0xD83D).
     expect(comparePaths("�", "\u{1F600}")).toBe(-1);
     expect(comparePaths("\u{1F600}x", "\u{1F600}y")).toBe(-1);
     expect(comparePaths("A", "a")).toBe(-1);
@@ -125,11 +109,6 @@ describe("walkVaultEntries", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listPaths
-// ---------------------------------------------------------------------------
-
-/** The vault from the spec's "Files and folders in one ordered listing" scenario. */
 function orderedVault(): VaultFixture {
   const fx = makeVaultFixture();
   put(fx.root, "a/x.md", "# x");
@@ -281,10 +260,8 @@ describe("listPaths", () => {
     put(fx.root, "c/y.md");
     const page = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("b.md") });
     expect(tags(page.items)).toEqual(["folder:c", "file:c/y.md"]);
-    // A cursor inside a folder resumes inside it.
     const inside = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("a") });
     expect(inside.items[0]?.path).toBe("a/x.md");
-    // An empty cursor is no cursor; a garbage cursor only positions the walk.
     expect((await listPaths(fx.deps, fx.slug, { cursor: "" })).items).toHaveLength(5);
     const garbage = await listPaths(fx.deps, fx.slug, { cursor: "!!!not base64" });
     expect(garbage.items.length).toBeLessThanOrEqual(5);
@@ -325,7 +302,6 @@ describe("listPaths", () => {
     expect(await listPaths(fx.deps, fx.slug)).toEqual({ items: [], nextCursor: null });
     rmSync(fx.root, { recursive: true });
     expect(await listPaths(fx.deps, fx.slug)).toEqual({ items: [], nextCursor: null });
-    // A root that is a file (ENOTDIR) is likewise empty, not a failure.
     writeFileSync(fx.root, "not a dir");
     expect(await listPaths(fx.deps, fx.slug)).toEqual({ items: [], nextCursor: null });
   });
@@ -355,8 +331,6 @@ describe("listPaths", () => {
     put(fx.root, "swapped/y.md");
     put(fx.root, "z.md");
     const deps = withHooks(fx, {
-      // `a.md` is read after the root was listed but before either folder is
-      // examined: remove one, and replace the other by a regular file.
       beforeListRead: async (p) => {
         if (p !== "a.md") return;
         rmSync(join(fx.root, "gone"), { recursive: true });
@@ -379,7 +353,6 @@ describe("listPaths", () => {
       },
     });
     expect(tags((await listPaths(deps, fx.slug)).items)).toEqual(["file:b.md"]);
-    // Not descending (recursive: false at the root) lists the folder on its check alone.
     put(fx.root, "c/y.md");
     expect(tags((await listPaths(deps, fx.slug, { recursive: false })).items)).toEqual([
       "file:a",
@@ -405,8 +378,6 @@ describe("listPaths", () => {
   test("an operational read failure mid-walk fails the listing", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "f.md");
-    // Opening a Unix socket fails ENXIO for every user: neither vanished nor
-    // a containment failure, so it must propagate rather than be skipped.
     const server = createServer();
     try {
       const deps = withHooks(fx, {
@@ -432,7 +403,6 @@ describe("listPaths", () => {
     const outside = outsideDir();
     put(outside, "deep/secret.md", "SECRET");
     const deps = withHooks(fx, {
-      // `p` has been read; its sibling-sorted folder `q` has not been entered.
       beforeListRead: async (p) => {
         if (p !== "p/f.md") return;
         rmSync(join(fx.root, "p", "q"), { recursive: true });
@@ -450,7 +420,6 @@ describe("listPaths", () => {
     const outside = outsideDir();
     put(outside, "q/r/secret.md", "SECRET");
     const deps = withHooks(fx, {
-      // `p` itself was yielded and read; swap it before its subfolder is read.
       beforeListRead: async (p) => {
         if (p !== "p/f.md") return;
         renameSync(join(fx.root, "p"), join(fx.root, "p-moved"));
@@ -458,8 +427,6 @@ describe("listPaths", () => {
       },
     });
     const page = await listPaths(deps, fx.slug);
-    // `p/f.md` itself now sits behind the symlink, so its guarded read skips
-    // it too; neither it nor anything under `q` is read from outside.
     expect(tags(page.items)).toEqual(["folder:p"]);
     expect(JSON.stringify(page)).not.toContain("secret");
   });
@@ -483,10 +450,6 @@ describe("listPaths", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// deletePath — files
-// ---------------------------------------------------------------------------
 
 describe("deletePath on a file", () => {
   test("removes the file first, then drops its rows under the drop guard", async () => {
@@ -556,8 +519,6 @@ describe("deletePath on a file", () => {
     put(fx.root, "x.md");
     fx.indexed.add("x.md");
     const deps = withHooks(fx, {
-      // A cooperating writer replaces the file by a non-empty folder; `unlink`
-      // then fails (EISDIR) and nothing may be dropped.
       beforeRemove: async () => {
         rmSync(join(fx.root, "x.md"));
         put(fx.root, "x.md/child.md");
@@ -608,8 +569,7 @@ describe("deletePath on a file", () => {
       path: "a.md",
     });
     put(fx.root, "b.md");
-    // biome-ignore lint/suspicious/noExplicitAny: deliberate non-Error rejection to exercise coercion.
-    fx.failNextDrop("string-drop" as any);
+    fx.failNextDrop("string-drop");
     await deletePath(fx.deps, fx.slug, "b.md");
     expect(fx.logCalls.warn.find((c) => c.fields?.error === "string-drop")).toBeDefined();
   });
@@ -623,10 +583,6 @@ describe("deletePath on a file", () => {
     expect(fx.calls.drop.map((d) => d.path)).toEqual(["notes/b.md", "a.md"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// deletePath — folders
-// ---------------------------------------------------------------------------
 
 describe("deletePath on a folder", () => {
   test("removes an empty folder without recursive", async () => {
@@ -695,7 +651,6 @@ describe("deletePath on a folder", () => {
     };
     await deletePath(deps, fx.slug, "archive/2024", { recursive: true });
     expect(existsSync(join(fx.root, "archive/2024"))).toBe(false);
-    // Listed only after the removal, with the folder's path plus `/`.
     expect(fx.events.indexOf("afterRemove:archive/2024")).toBeLessThan(
       fx.events.indexOf("indexedPaths:archive/2024/"),
     );
@@ -713,7 +668,6 @@ describe("deletePath on a folder", () => {
     put(fx.root, "folder-x/b.md");
     fx.indexed.add("folder-x/b.md");
     const deps = withHooks(fx, {
-      // The delete has begun (type checked) but not removed anything yet.
       beforeRemove: async () => {
         put(fx.root, "folder/late.md", "# late");
         fx.indexed.add("folder/late.md");
@@ -782,8 +736,6 @@ describe("deletePath on a folder", () => {
     mkdirSync(join(fx.root, "a", "e"), { recursive: true });
     const outside = outsideDir();
     put(outside, "e/keep.md", "OUTSIDE");
-    // Hold the folder's lock so the delete has validated its path and waits;
-    // swap the ancestor meanwhile, then let the delete run.
     let release!: () => void;
     const held = withPathLock(
       pathLockKey(fx.root, "a/e"),
@@ -812,7 +764,6 @@ describe("deletePath on a folder", () => {
     const fx = makeVaultFixture();
     put(fx.root, "d/n.md");
     fx.indexed.add("d/n.md");
-    // The folder disappears under the delete: `rm` with `force: false` fails.
     const deps = withHooks(fx, {
       beforeRemove: async () => rmSync(join(fx.root, "d"), { recursive: true }),
     });
@@ -833,8 +784,7 @@ describe("deletePath on a folder", () => {
       path: "d",
     });
     put(fx.root, "e/n.md");
-    // biome-ignore lint/suspicious/noExplicitAny: deliberate non-Error rejection to exercise coercion.
-    fx.failNextIndexedPaths("string-fail" as any);
+    fx.failNextIndexedPaths("string-fail");
     await deletePath(fx.deps, fx.slug, "e", { recursive: true });
     expect(fx.logCalls.warn.find((c) => c.fields?.error === "string-fail")).toBeDefined();
   });
@@ -851,10 +801,6 @@ describe("deletePath on a folder", () => {
     expect(fx.indexed.has("d/b.md")).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// deletePath — validation
-// ---------------------------------------------------------------------------
 
 describe("deletePath validation", () => {
   test("a missing path is not_found", async () => {
@@ -908,10 +854,6 @@ describe("deletePath validation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Lock keys
-// ---------------------------------------------------------------------------
-
 describe("canonical lock keys", () => {
   test("a delete and a write through aliases of one file contend on one lock", async () => {
     const fx = makeVaultFixture();
@@ -924,12 +866,6 @@ describe("canonical lock keys", () => {
         }),
     );
     const settled: string[] = [];
-    // Start the delete only once the write has JOINED the lock queue, so the
-    // queue order is the call order. The write reads its descriptor's `root`
-    // synchronously before its one pre-lock await (path validation), and
-    // again after it, for the lock key, immediately before joining the queue
-    // in the same synchronous step; a microtask scheduled from that later
-    // read therefore runs only once the write is queued.
     let startDelete!: () => void;
     const deleteStarted = new Promise<void>((r) => {
       startDelete = r;
@@ -964,21 +900,16 @@ describe("canonical lock keys", () => {
       () => void settled.push("delete"),
     );
     await new Promise((r) => setTimeout(r, 20));
-    // Both wait on the one held lock: nothing written, nothing deleted.
     expect(settled).toEqual([]);
     expect(existsSync(join(fx.root, "notes/x.md"))).toBe(false);
     release();
     await Promise.all([held, write, del]);
-    // Queued in call order on the same key: the write lands, then the delete
-    // removes it (had they not serialized, the delete would be not_found).
     expect(settled).toEqual(["write", "delete"]);
     expect(existsSync(join(fx.root, "notes/x.md"))).toBe(false);
   });
 });
 
 describe("lstat helpers", () => {
-  // A component past NAME_MAX fails ENAMETOOLONG for every user, standing in
-  // for the EACCES / EIO family that a chmod fixture cannot produce as root.
   const tooLong = (): string => join(makeVaultFixture().root, "a".repeat(300));
 
   test("lstatOrNull rethrows anything but a vanished path", async () => {
