@@ -127,6 +127,8 @@ Listing and deleting files are [Path operations](#path-operations), shared with 
 - For all other non-Markdown files the JSON variant MUST return `406 Not Acceptable`.
 - `404` if the file does not exist; `400` if the path is invalid (see Path validation).
 
+> **Known limit.** PDF extraction is neither cached nor bounded: every JSON read of a PDF parses the whole file, with no size, page-count, or time limit.
+
 #### Scenario: JSON read of a PDF returns extracted text
 
 - **GIVEN** vault `v` contains `papers/attention.pdf` with a text layer
@@ -149,7 +151,7 @@ Listing and deleting files are [Path operations](#path-operations), shared with 
 - Response MUST be `200 { path, mtimeMs, size, sha256, contentType, created: boolean, indexed: boolean }`. `indexed` is `true` iff the reindex in the same request succeeded and reported the path [indexable](../vault-indexer/index.md#indexable-paths) (and so indexed).
 - The handler MUST `mkdir -p` the parent directory inside the vault, write the file atomically (temp file + rename).
 - The handler MUST then `await indexer.reindex(slug, path)` for the path it wrote, whatever its type, before responding and still holding the path's write lock. For an indexable path the reindex indexes it; for any other path — a binary, a note under `node_modules`, a path a scoped session sees as `note.md` but that is not indexable vault-wide — it drops any rows the path still holds and reports it not indexed, so the response has `indexed: false` and no stale rows survive until the next startup sweep.
-- A rejected reindex MUST NOT fail the request: the write has already happened, so the handler logs the failure and returns the successful write with `indexed: false`, never a 5xx; the watcher reconciles. `PATCH` and `:append` follow the same rule.
+- A rejected reindex MUST NOT fail the request: the write has already happened, so the handler logs the failure and returns the successful write with `indexed: false`, never a 5xx, which would misreport the disk and invite a retry that appends the same content twice; the watcher reconciles. `PATCH` and `:append` follow the same rule.
 - The handler MUST refuse to write outside the vault root (Path validation).
 
 #### `PATCH /v1/vaults/:slug/files/*path`
@@ -550,6 +552,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 - A path MUST NOT contain `..` segments, MUST NOT start with `/`, MUST NOT contain a NUL byte, MUST NOT exceed 1024 bytes.
 - Resolution MUST be performed via `path.resolve(vaultRoot, path)` followed by a `startsWith(vaultRoot + sep)` check. Any failure MUST return `400 { error: { code: "invalid_path", ... } }`.
+- A path MUST also be refused with `400 invalid_path` when the entry it names, or any existing folder between the vault root and it, is a symbolic link, or when a component that must be a folder is a file. Symlinks are refused outright, never resolved and checked for residency. A path that does not exist yet is checked up its whole chain, so a symlinked ancestor above a folder about to be created is caught before anything is created through it.
 - Any extension is permitted on read, write, delete, move, and copy. Reserved/hidden segments (`/.obsidian/`, `/.trash/`, dotfiles at any depth) MUST return `400` with code `invalid_path` to keep callers from corrupting `ob`'s own state.
 
 #### Scenario: Path traversal blocked
@@ -610,6 +613,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 - Every error response MUST be JSON `{ error: { code: string, message: string, details?: unknown } }`.
 - `code` MUST come from a closed set: `vault_not_found`, `not_found`, `invalid_input`, `invalid_path`, `invalid_body`, `invalid_query`, `unsupported_media_type`, `patch_no_match`, `patch_ambiguous`, `folder_not_empty`, `already_exists`, `extraction_failed`, `embedder_failed`, `internal`. `invalid_input` is the canonical code for any Zod schema-validation failure and is shared with the MCP adapter; `invalid_body` and `invalid_query` are HTTP-specific codes for malformed request envelopes (e.g. unparseable JSON body or unknown query string); `folder_not_empty` is the 409 response from `DELETE /v1/vaults/:slug/paths/*path` without `?recursive=true` against a non-empty folder; `already_exists` is the 409 response when a move or copy would replace or merge into an existing path it is not allowed to (see [Path operations](#path-operations)); `extraction_failed` is the 422 response when a PDF requested as text cannot be parsed (corrupt or password-protected).
 - 5xx responses MUST log `error` and `requestId`. The response MUST include `requestId` in `details`.
+- An error response MUST NOT expose the server's filesystem layout or the text of an unexpected failure: `invalid_path` names the vault-relative path, and `500 internal` carries a fixed message, its cause going only to the log.
 
 ### Request logging
 
@@ -652,6 +656,18 @@ function safeJoin(root: string, rel: string): string {
 }
 ```
 
+### Locking
+
+Locks are in-process and keyed by the absolute path a vault path resolves to, so aliases of one file (`notes//x.md`, `./notes/x.md`, a scoped session's scope-relative path) contend on one lock. An operation that needs two paths takes both locks at once in one sorted order, so a move `a → b` and a move `b → a` queue on the same first lock instead of each holding the lock the other waits for. Every move also holds a per-vault move mutex, taken before its path locks and held until its link rewriting has ended, so each move sees the tree the previous one left: chained moves `a → b` then `b → c` never rewrite `[[a]]` to a `b` that is already gone. Nothing else takes the mutex, so it cannot deadlock with the path locks.
+
+Outside those two orders no lock is taken while another is held. A folder delete or move drops the rows under the old folder only after the folder's locks are released, each path under its own lock, and reindexes moved paths the same way. A folder copy holds the destination's lock only to check it and create its parents, builds the copy in its staging folder holding no lock, then takes the destination's lock again to re-check it and publish.
+
+The drop guard's check and drop are one indexer call, atomic with the indexer's own reindex of that path. A separate check then drop would let a note an outside writer recreates, and the watcher reindexes, in between lose its fresh rows.
+
+### Grep
+
+Each grep's scan runs in a worker, so a runaway regular expression never evaluates on the thread that serves requests. A grep's slot is released when its worker has exited, not at the deadline, so a terminated worker still finishing an evaluation (see the grep Known limit) counts against the limit of two; waiting greps take free slots in arrival order. The worker posts every complete match before it evaluates the next line, so a line whose evaluation never returns cannot hold back the matches before it. A grep whose caller cancels or disconnects resolves with what it has instead of failing; the transport discards that answer, so a disconnect never logs as a server error. Bun's coverage does not instrument code running in a worker, so the scan also runs in-process, where the tests drive it, and the worker entry only attaches it.
+
 ## Constraints
 
 - v1 has NO authentication and NO authorization. The image is for deployment on a private network or behind another auth-providing reverse proxy.
@@ -686,3 +702,4 @@ function safeJoin(root: string, rel: string): string {
 | 2026-11-09 | New `POST /v1/vaults/:slug/grep`: literal or regex line search over text files on disk, with hard limits on pattern length, file size, bytes read, and time, a `truncated` flag, and a guarantee that a pathological regex cannot stall the server. | [Change 0022](../../changes/0022-grep.md) |
 | 2026-11-09 | Move and copy index sets follow the vault indexer's new indexable-path rule (so `node_modules` and symlinked notes are never indexed), and `indexed` on every write, patch, append, move, and copy now turns `false` when the index update failed rather than only when the reindex call threw. Grep matches gain `textStart` for windowed lines. | [Change 0020](../../changes/0020-move-and-copy.md), [Change 0022](../../changes/0022-grep.md) |
 | 2026-11-10 | Grep records the regex engine's backtracking limit as a known limit (a line whose evaluation hits it is silently unmatched, and a terminated worker can outlive the deadline by up to that limit), and the catastrophic-regex scenario uses enough such lines to exceed the 5-second budget. | [Change 0022](../../changes/0022-grep.md) |
+| 2026-12-15 | Knowledge from removed code comments: Path validation states the symlink and file-as-folder refusals, Error model forbids exposing the filesystem layout or an unexpected failure's text, File CRUD records why a failed reindex is not an error and that PDF extraction is unbounded, Link rewriting states that a vault it cannot fully list is never rewritten, and Design gains Locking and Grep. No behaviour change. | [Change 0023](../../changes/0023-zero-code-comments.md) |
