@@ -1,13 +1,3 @@
-/**
- * Tests for `loadSyncHealthConfig` — the validator for the two opt-in
- * restart ceilings and the `/healthz` sync-failure threshold.
- *
- * Like the watchdog vars, every violation is a startup gate: it MUST exit 78
- * naming the offending variable and its value, before any `ob` child is
- * spawned. A ceiling that silently parses to `Infinity` while the config
- * claims it is set is the failure the upper bound exists to rule out.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   ConfigError,

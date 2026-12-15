@@ -1,17 +1,3 @@
-/**
- * `VaultChild` ↔ stall watchdog: the kill, the escalation, and the accounting.
- *
- * Every duration here — the stall threshold, the SIGTERM→SIGKILL grace, and
- * the restart backoff — moves through the injected clock and the injected
- * sleep. Nothing waits on real wall-clock time, and the three durations are
- * deliberately distinct so a test can release exactly one of them.
- *
- * A "wedged" child is the fixture the whole feature turns on: a scripted
- * handle whose `exitWhen` promise is resolved only by the test's own `onKill`
- * hook, so it stays alive and never settles `exited` until something signals
- * it — exactly like the production child that hung for four and a half days.
- */
-
 import { describe, expect, test } from "bun:test";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
@@ -48,21 +34,12 @@ interface Sleeper {
   readonly resume: () => void;
 }
 
-/**
- * A sleep seam that parks every caller and hands the test the key. Unlike
- * `createPollDriver` it keeps ALL parked sleepers, so the poll interval, the
- * stall-kill grace, and the restart backoff can be in flight at once and
- * released independently.
- */
 interface StallDriver {
   now(): number;
   advance(ms: number): void;
   sleep(ms: number): Promise<void>;
-  /** How many sleepers are parked on exactly `ms`. */
   count(ms: number): number;
-  /** Resolve and forget every sleeper parked on exactly `ms`. */
   release(ms: number): void;
-  /** Every sleep duration requested so far, in order. */
   readonly requested: readonly number[];
 }
 
@@ -93,7 +70,6 @@ function createStallDriver(): StallDriver {
   };
 }
 
-/** Drain macrotasks until `pred` holds, so no test waits on real time. */
 async function until(pred: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 500; i++) {
     if (pred()) return;
@@ -115,29 +91,19 @@ interface Harness {
   readonly driver: StallDriver;
   readonly signals: readonly NodeJS.Signals[];
   readonly logged: ReadonlyArray<{ level: string; msg: string }>;
-  /** Exit the child currently in flight with `code`, as if it crashed. */
   crashCurrent(code: number): void;
-  /** Wait for the poll loop to park, advance past the threshold, and poll. */
   stallOnce(): Promise<void>;
-  /** Release the poll sleep once without moving the clock. */
   poll(): Promise<void>;
-  /** Wait until the watchdog has resolved a log for the child in flight. */
   awaitArmed(): Promise<void>;
 }
 
 interface HarnessOpts {
-  /** How the scripted child reacts to a signal. Default: SIGTERM exits 0. */
   readonly ignoreSigterm?: boolean;
   readonly children?: number;
   readonly stallLoop?: StallLoop;
   readonly config?: SyncWatchdogConfig;
 }
 
-/**
- * Wire a `VaultChild` to a run of scripted wedged children. Each child exits
- * only when signalled: with `ignoreSigterm`, only `SIGKILL` ends it — the
- * child that holds `/readyz` hostage for the whole grace window.
- */
 function harness(opts: HarnessOpts = {}): Harness {
   const fs = createFakeWatchdogFs();
   seedLog(fs);
@@ -166,8 +132,6 @@ function harness(opts: HarnessOpts = {}): Harness {
       onKill: (sig) => {
         signals.push(sig);
         if (opts.ignoreSigterm !== true || sig === "SIGKILL") {
-          // A child with a SIGTERM handler exits 0. Classification MUST NOT
-          // key off that, or a wedging vault restarts forever.
           resolveExit(sig === "SIGKILL" ? 137 : 0);
         }
       },
@@ -208,8 +172,6 @@ function harness(opts: HarnessOpts = {}): Harness {
     },
     async stallOnce(): Promise<void> {
       await awaitArmed();
-      // Consume the exit slot belonging to the child being killed, so a later
-      // `crashCurrent()` addresses the child actually in flight.
       exits.shift();
       await until(() => driver.count(POLL_MS) > 0, "poll parked");
       driver.advance(THRESHOLD_MS);
@@ -218,10 +180,6 @@ function harness(opts: HarnessOpts = {}): Harness {
   };
 }
 
-/**
- * Keep the child in flight writing to its log every poll for `ms`, so the
- * watchdog observes activity right up to the end of the span.
- */
 async function writeFor(h: Harness, ms: number): Promise<void> {
   await h.awaitArmed();
   for (let t = 0; t < ms; t += POLL_MS) {
@@ -229,12 +187,9 @@ async function writeFor(h: Harness, ms: number): Promise<void> {
     h.driver.advance(POLL_MS);
     await h.poll();
   }
-  // `poll()` returns once the sleep is released; wait for that poll to finish
-  // and park again so its observation is visible to the caller.
   await until(() => h.driver.count(POLL_MS) > 0, "poll settled");
 }
 
-/** Stall-kill the child in flight and let the replacement through its backoff. */
 async function killAndRestart(h: Harness, restarts: number, delay: number): Promise<void> {
   await h.stallOnce();
   await until(() => h.child.snapshot().restarts === restarts, `restart ${restarts}`);
@@ -263,11 +218,9 @@ describe("VaultChild — wedged child is killed and restarted", () => {
     expect(snap.lastError).toContain("sync stalled: no sync.log activity for 300000ms");
     expect(snap.lastError).toContain("last activity 1970-01-01T00:00:01.000Z");
     expect(snap.watchdog.stallKills).toBe(1);
-    // The evidence survives the child that produced it.
     expect(snap.watchdog.logPath).toBe(LOG_PATH);
     expect(snap.lastSyncActivityAt).toBe(1_000);
 
-    // The ordinary restart machinery takes over unchanged.
     await until(() => h.driver.count(BACKOFF_MS) > 0, "backoff parked");
     h.driver.release(BACKOFF_MS);
     await until(() => h.child.snapshot().state === "running", "replacement running");
@@ -281,8 +234,6 @@ describe("VaultChild — wedged child is killed and restarted", () => {
     const h = harness();
     await h.stallOnce();
     await until(() => h.child.snapshot().restarts === 1, "restart counted");
-    // The scripted child exits 0 on SIGTERM. Read as a clean exit it would
-    // have skipped stall accounting entirely.
     expect(h.child.snapshot().lastError).toContain("sync stalled");
     expect(h.logged.some((l) => l.msg === "sync log stalled; killing child")).toBe(true);
 
@@ -298,7 +249,6 @@ describe("VaultChild — SIGTERM ignored", () => {
     await h.stallOnce();
     await until(() => h.signals.length > 0, "SIGTERM sent");
 
-    // The child is still alive. It must NOT be able to hold /readyz at 200.
     expect(h.signals).toEqual(["SIGTERM"]);
     const during = h.child.snapshot();
     expect(during.state).toBe("starting");
@@ -323,7 +273,6 @@ describe("VaultChild — SIGTERM ignored", () => {
     const h = harness();
     await h.stallOnce();
     await until(() => h.child.snapshot().restarts === 1, "restart counted");
-    // Releasing the grace now must find the race already decided.
     h.driver.release(GRACE_MS);
     for (let i = 0; i < 20; i++) await new Promise<void>((r) => setTimeout(r, 0));
     expect(h.signals).toEqual(["SIGTERM"]);
@@ -343,8 +292,6 @@ describe("VaultChild — the replacement child after a stall kill", () => {
     await h.stallOnce();
     await until(() => h.child.snapshot().restarts === 1, "restart counted");
 
-    // The sync directory goes away before the replacement spawns, so the new
-    // child genuinely cannot re-resolve a log.
     h.fs.remove(`${SYNC_DIR}/aaa/config.json`);
     await until(() => h.driver.count(BACKOFF_MS) > 0, "backoff parked");
     h.driver.release(BACKOFF_MS);
@@ -352,12 +299,9 @@ describe("VaultChild — the replacement child after a stall kill", () => {
     await h.poll();
 
     const snap = h.child.snapshot();
-    // Protection is NOT in force for this child, and the non-null logPath
-    // must not be read as if it were.
     expect(snap.watchdog.state).toBe("resolving");
     expect(snap.watchdog.logPath).toBe(LOG_PATH);
     expect(snap.lastSyncActivityAt).toBe(1_000);
-    // The stall evidence survives the child that produced it.
     expect(snap.watchdog.stallKills).toBe(1);
     expect(snap.lastError).toContain("sync stalled");
 
@@ -397,8 +341,6 @@ describe("VaultChild — stall ceiling", () => {
       await h.stallOnce();
       await until(() => h.child.snapshot().restarts === attempt, `restart ${attempt}`);
       if (attempt === 3) break;
-      // The backoff doubles every time, because a child silent since spawn
-      // never recovered and so never resets the consecutive-failure counter.
       const delay = BACKOFF_MS * 2 ** (attempt - 1);
       await until(() => h.driver.count(delay) > 0, `backoff ${delay} parked`);
       h.driver.release(delay);
@@ -410,16 +352,11 @@ describe("VaultChild — stall ceiling", () => {
     expect(snap.lastError).toBe("sync stall-loop: 3 stall kills within 3600000ms");
     expect(snap.watchdog.stallKills).toBe(3);
     expect(snap.consecutiveFailures).toBe(3);
-    // No fourth child: `failed` is terminal until the process restarts.
     expect(h.signals).toEqual(["SIGTERM", "SIGTERM", "SIGTERM"]);
     expect(h.logged.some((l) => l.msg === "ob sync stall-loop ceiling reached")).toBe(true);
   });
 
   test("failing one vault leaves another vault's child supervised normally", async () => {
-    // One child per vault is the whole isolation story, so this is really a
-    // guard against any stall state accidentally living at module scope
-    // rather than per instance — a shared `stallTimes` array would fail the
-    // second vault along with the first.
     const failing = harness({ stallLoop: { windowMs: 60 * 60_000, maxStalls: 3 } });
     const healthy = harness();
     await healthy.awaitArmed();
@@ -431,7 +368,6 @@ describe("VaultChild — stall ceiling", () => {
       const delay = BACKOFF_MS * 2 ** (attempt - 1);
       await until(() => failing.driver.count(delay) > 0, `backoff ${delay} parked`);
       failing.driver.release(delay);
-      // The healthy vault keeps writing throughout.
       healthy.fs.append(LOG_PATH, "Fully synced\n", 1_000 + attempt * POLL_MS);
       healthy.driver.advance(POLL_MS);
       await healthy.poll();
@@ -451,9 +387,6 @@ describe("VaultChild — stall ceiling", () => {
   });
 
   test("a stall kill of a child with no activity since spawn never counts as a recovery", async () => {
-    // Each child stays alive for a full threshold — as long as the 5-minute
-    // recovery bar. Were plain uptime the judge, every backoff would restart
-    // from the initial delay and nothing could ever escalate.
     const h = harness({ stallLoop: { windowMs: 60 * 60_000, maxStalls: 3 } });
 
     await h.stallOnce();
@@ -487,12 +420,9 @@ describe("VaultChild — stall ceiling", () => {
     h.driver.release(BACKOFF_MS);
     await until(() => h.child.snapshot().state === "running", "second child running");
 
-    // The replacement dies of its own accord, with no verdict recorded.
     h.crashCurrent(1);
     await until(() => h.child.snapshot().restarts === 2, "restart 2");
     expect(h.child.snapshot().lastError).toBe("ob sync exited with code 1");
-    // Had the verdict leaked, this crash would have been the second stall and
-    // the ceiling of 2 would have failed the vault.
     expect(h.child.snapshot().state).not.toBe("failed");
     expect(h.child.snapshot().watchdog.stallKills).toBe(1);
 
@@ -528,19 +458,14 @@ describe("VaultChild — no stall ceiling by default", () => {
 describe("VaultChild — recovery is judged by observed activity", () => {
   test("a healthy-then-wedged attempt counts as a recovery (the incident)", async () => {
     const h = harness();
-    // One wedge from spawn first, so there is a streak to reset.
     await killAndRestart(h, 1, BACKOFF_MS);
     expect(h.child.snapshot().consecutiveFailures).toBe(1);
 
-    // Fourteen minutes of writes, then the server drops it and it hangs.
     await writeFor(h, 14 * 60_000);
-    // The attempt in flight has recovered, so it already reads 0.
     expect(h.child.snapshot().consecutiveFailures).toBe(0);
     await h.stallOnce();
     await until(() => h.child.snapshot().restarts === 2, "restart 2");
 
-    // A recovery followed by one failure — not failure #2 — and the backoff
-    // starts over instead of doubling.
     expect(h.child.snapshot().consecutiveFailures).toBe(1);
     await until(() => h.driver.count(BACKOFF_MS) > 0, "backoff reset");
     expect(h.driver.count(BACKOFF_MS * 2)).toBe(0);
@@ -573,14 +498,11 @@ describe("VaultChild — recovery is judged by observed activity", () => {
     expect(h.child.snapshot().consecutiveFailures).toBe(3);
 
     await writeFor(h, 4 * 60_000 + POLL_MS);
-    // Activity at 4.5 min after spawn: not yet recovered.
     expect(h.child.snapshot().consecutiveFailures).toBe(3);
     await writeFor(h, POLL_MS);
-    // Activity at 5 min after spawn: recovered while still running.
     expect(h.child.snapshot().state).toBe("running");
     expect(h.child.snapshot().consecutiveFailures).toBe(0);
 
-    // Its later crash starts a fresh streak with the initial backoff.
     h.crashCurrent(1);
     await until(() => h.child.snapshot().restarts === 4, "restart 4");
     expect(h.child.snapshot().consecutiveFailures).toBe(1);
@@ -591,16 +513,11 @@ describe("VaultChild — recovery is judged by observed activity", () => {
   });
 
   test("during shutdown the stopped watchdog's evidence still judges the attempt", async () => {
-    // requestStop() ends the watchdog before the child exits; until it does,
-    // the live count must come from the evidence the watchdog left behind
-    // rather than from plain uptime.
     const h = harness({ children: 2 });
     await killAndRestart(h, 1, BACKOFF_MS);
     await h.awaitArmed();
     h.driver.advance(10 * 60_000);
     h.child.requestStop();
-    // The SIGTERM has been sent but the loop has not yet seen the exit. Ten
-    // minutes alive, yet silent since its anchor: not recovered.
     expect(h.child.snapshot().pid).not.toBeNull();
     expect(h.child.snapshot().consecutiveFailures).toBe(1);
     await h.loop;
@@ -622,7 +539,6 @@ describe("VaultChild — the watchdog is silent during shutdown", () => {
     expect(h.logged.some((l) => l.msg === "sync log stalled; killing child")).toBe(false);
     const snap = h.child.snapshot();
     expect(snap.watchdog.stallKills).toBe(0);
-    // Only the shutdown SIGTERM, never a stall kill.
     expect(h.signals).toEqual(["SIGTERM"]);
   });
 });
@@ -695,16 +611,12 @@ describe("a stalled vault on the health endpoints", () => {
     };
     const app = buildHttpApp({ supervisor, indexer });
 
-    // Healthy first: the vault is running and its indexer is ready.
     await h.awaitArmed();
     expect((await app.request("/readyz")).status).toBe(200);
 
     await h.stallOnce();
     await until(() => h.signals.length > 0, "SIGTERM sent");
 
-    // The child is still alive — it ignored the SIGTERM — but the verdict
-    // has already taken the vault out of `running`, so readiness is 503
-    // for the whole grace window rather than only once the child dies.
     const res = await app.request("/readyz");
     expect(res.status).toBe(503);
     const body = (await res.json()) as {
@@ -722,9 +634,6 @@ describe("a stalled vault on the health endpoints", () => {
     expect(body.vaults[0]?.lastError).toContain("sync stalled");
     expect(body.vaults[0]?.lastSyncActivityAt).toBe(1_000);
 
-    // Liveness tolerates a single wedge: the container hosts the API and
-    // every vault child, so only a vault that keeps failing (or is `failed`)
-    // is worth restarting the pod for. This first kill is below the threshold.
     const health = await app.request("/healthz");
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ ok: true });
@@ -778,8 +687,6 @@ describe("persistent sync failure on /healthz, end to end", () => {
       consecutiveFailures: 3,
     });
 
-    // The fourth child syncs for five minutes: liveness comes back while it
-    // is still running, without waiting for it to exit.
     await writeFor(h, 5 * 60_000);
     const back = await app.request("/healthz");
     expect(back.status).toBe(200);

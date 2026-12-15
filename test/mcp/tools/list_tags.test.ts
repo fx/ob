@@ -1,9 +1,3 @@
-/**
- * `list_tags` tool — driven through the real registry over a real indexer:
- * listing, prefix + limit, validation, unknown vault, and the advertised
- * surface (description, read-only hint).
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

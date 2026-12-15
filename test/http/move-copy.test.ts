@@ -1,11 +1,3 @@
-/**
- * `POST /v1/vaults/:slug/paths/*path:move` and `:copy` through the real Hono
- * app, the real `safeJoin`, and a real indexer (fake embedder, real LanceDB)
- * on a tmpdir vault. Path validation is exercised on the source AND the
- * destination of both operations, each asserting the status, the code, and
- * that nothing changed on disk or in the index.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -48,7 +40,6 @@ async function errorCode(res: Response): Promise<string> {
   return ((await res.json()) as { error: { code: string } }).error.code;
 }
 
-/** Everything on disk around the vault (recursive, hidden included). */
 function snapshot(fx: HttpFixture): string[] {
   return (readdirSync(join(fx.vaultRoot, "..", ".."), { recursive: true }) as string[])
     .filter((p) => !p.startsWith("lancedb"))

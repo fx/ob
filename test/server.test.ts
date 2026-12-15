@@ -79,7 +79,7 @@ function baseConfig(overrides: Partial<Config> = {}): Config {
     obsidianAuthToken: TOKEN,
     vaults: [{ name: "v", slug: "v" }],
     dataDir: "/tmp/ob-test",
-    httpPort: 0, // 0 = ephemeral port
+    httpPort: 0,
     httpHost: "127.0.0.1",
     embeddingProvider: "transformers",
     embeddingModel: "Xenova/all-MiniLM-L6-v2",
@@ -214,11 +214,6 @@ describe("withTimeout", () => {
 });
 
 describe("installSignalHandlers", () => {
-  /**
-   * Build a deferred Promise that the test can resolve at a chosen point —
-   * used to make signal-handler tests deterministic instead of relying on
-   * `setTimeout(..., N)` polling.
-   */
   function deferred<T>(): {
     promise: Promise<T>;
     resolve: (v: T) => void;
@@ -243,7 +238,6 @@ describe("installSignalHandlers", () => {
     });
     try {
       process.emit("SIGTERM");
-      // Second signal must be ignored even though shutdown() hasn't resolved.
       process.emit("SIGTERM");
       shutdownGate.resolve();
       const exitCode = await exitGate.promise;
@@ -296,15 +290,12 @@ describe("installSignalHandlers", () => {
     dispose();
     process.emit("SIGTERM");
     process.emit("SIGINT");
-    // Drain the microtask queue so any spuriously-scheduled handler would
-    // have run by now — no fixed sleep needed.
     await new Promise<void>((r) => queueMicrotask(r));
     await new Promise<void>((r) => queueMicrotask(r));
     expect(calls).toBe(0);
   });
 
   test("default exit argument falls through to process.exit (verified by stub)", async () => {
-    // Replace process.exit to confirm the default is used.
     const original = process.exit.bind(process) as (code?: number) => never;
     const exitGate = deferred<number | undefined>();
     process.exit = ((c?: number) => {
@@ -364,7 +355,6 @@ describe("main", () => {
         const res = await fetch(url);
         expect(res.status).toBe(200);
       } finally {
-        // Trigger shutdown via direct call (graceful-shutdown coverage).
         await running.shutdown();
       }
     }
@@ -525,7 +515,6 @@ describe("main", () => {
   });
 
   test("uses default logger path when no override given (config error branch)", async () => {
-    // Silence stdout so the error log doesn't pollute test output.
     const originalWrite = process.stdout.write.bind(process.stdout);
     process.stdout.write = (() => true) as unknown as typeof process.stdout.write;
     let exitCode: number | undefined;
@@ -570,8 +559,6 @@ describe("main", () => {
   });
 
   test("non-ConfigError thrown from loadConfig path exits 1", async () => {
-    // Build a Proxy env that throws synchronously when accessed — bypasses
-    // ConfigError and hits the unexpected-error branch.
     const env = new Proxy(
       {},
       {
@@ -850,10 +837,6 @@ describe("main", () => {
   });
 
   test("dim-mismatch path is bounded by the shutdown timeout (LDn2)", async () => {
-    // Regression for LDn2: a hung supervisor.stop() during the
-    // dim-mismatch cleanup must not strand the exit. The race against
-    // SHUTDOWN_TIMEOUT_MS (10s) is what protects us; we drive a stop()
-    // that hangs forever and assert main resolves quickly.
     const { StoreDimensionMismatchError } = await import("../src/indexer/index.ts");
     let exitCode: number | undefined;
     const start = Date.now();
@@ -878,9 +861,6 @@ describe("main", () => {
       { cleanupTimeoutMs: 50 },
     );
     const elapsed = Date.now() - start;
-    // Capped at the injected cleanupTimeoutMs (50ms); the assertion
-    // proves the timeout path is wired without burning 10s of test wall
-    // clock.
     expect(elapsed).toBeLessThan(2_000);
     expect(exitCode).toBe(78);
   }, 5_000);
@@ -965,7 +945,6 @@ describe("startServer — shutdown failure path", () => {
     });
     const orig = running.server.stop.bind(running.server);
     try {
-      // Monkey-patch server.stop to reject.
       (running.server as unknown as { stop: () => Promise<void> }).stop = (): Promise<void> =>
         Promise.reject(new Error("stop failed"));
       let err: unknown;
@@ -976,7 +955,6 @@ describe("startServer — shutdown failure path", () => {
       }
       expect((err as Error).message).toBe("stop failed");
     } finally {
-      // Restore and actually stop, even if the assertion above failed.
       (running.server as unknown as { stop: typeof orig }).stop = orig;
       await orig();
     }
@@ -1088,8 +1066,6 @@ describe("startServer — shutdown failure path", () => {
       }
       expect((firstErr as Error).message).toBe("first attempt failed");
 
-      // Retry must reach server.stop() again — the cached failed promise
-      // should have been cleared.
       await running.shutdown();
       expect(calls).toBe(2);
     } finally {

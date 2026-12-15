@@ -1,8 +1,3 @@
-/**
- * Tests for `src/obsidian/status.ts`. Uses the fake spawner so no real
- * `ob` binary is required.
- */
-
 import { describe, expect, test } from "bun:test";
 import { checkSetupStatus } from "../../src/obsidian/status.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";

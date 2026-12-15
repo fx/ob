@@ -132,8 +132,6 @@ describe("startWatcher (real fs)", () => {
   test("stop flushes pending events before tearing down", async () => {
     const root = tmpRoot();
     const sink = collect();
-    // Use a fake clock so the debounce timer never fires by itself; force
-    // the flush to happen via stop().
     const clock: { fired: number; pending: Array<() => void> } = { fired: 0, pending: [] };
     const w = startWatcher(root, sink.on, {
       debounceMs: 60_000,
@@ -147,12 +145,8 @@ describe("startWatcher (real fs)", () => {
     await w.ready();
     writeFileSync(join(root, "fl.md"), "x");
     await waitMs(80);
-    // No event yet — the fake debounce timer hasn't fired.
     expect(sink.events).toEqual([]);
     await w.stop();
-    // After stop, the queued event was flushed synchronously through
-    // onEvent. Our `setTimer` returned IDs, not real timers, so the event
-    // is the queued payload — kind: upsert.
     expect(sink.events.length).toBe(1);
     expect(sink.events[0]?.kind).toBe("upsert");
     expect(sink.events[0]?.relPath).toBe("fl.md");
@@ -182,8 +176,6 @@ describe("startWatcher (real fs)", () => {
       error: () => undefined,
     };
     let injectedFsw: { emit: (e: string, a: unknown) => void } | undefined;
-    // Inject a fake watch impl so we can synthesise an `error` event
-    // without needing a real fs failure mode.
     const fakeWatch = (() => {
       const handlers = new Map<string, ((arg: unknown) => void)[]>();
       const on = (evt: string, cb: (arg: unknown) => void): unknown => {

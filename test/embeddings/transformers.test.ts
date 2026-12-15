@@ -10,7 +10,6 @@ import {
 
 const E2E = process.env.INDEXER_E2E === "1";
 
-/** Build a pipeline that returns deterministic vectors of the given dim. */
 function fakePipeline(dim: number): TransformersPipeline {
   return async (texts) => {
     const data = new Float32Array(texts.length * dim);
@@ -24,12 +23,9 @@ function fakePipeline(dim: number): TransformersPipeline {
 }
 
 describe("buildTransformersEmbedder (unit)", () => {
-  // Snapshot env so we can restore in afterEach.
   const originalCache = process.env.TRANSFORMERS_CACHE;
   const originalHfHome = process.env.HF_HOME;
 
-  // Env vars must be removed entirely: assigning `undefined` stores the
-  // string "undefined", which the code under test reads as already set.
   beforeEach(() => {
     Reflect.deleteProperty(process.env, "TRANSFORMERS_CACHE");
     Reflect.deleteProperty(process.env, "HF_HOME");
@@ -152,7 +148,6 @@ describe("buildTransformersEmbedder (unit)", () => {
     }
     expect(err).toBeInstanceOf(EmbedderError);
     expect((err as Error).message).toContain("offline");
-    // Second attempt re-tries the load; we won't actually crash on succeed.
     await e.embed(["x"]);
     expect(attempts).toBe(2);
   });
@@ -182,8 +177,6 @@ describe("buildTransformersEmbedder (unit)", () => {
       { model: "m", dataDir: "/tmp/data" },
       {
         loadPipeline: async () => async () => ({
-          // dims claim 3×4 but data only contains 2×4 floats — exactly
-          // the truncation case the regression covers.
           data: new Float32Array(8),
           dims: [3, 4],
         }),
@@ -203,8 +196,6 @@ describe("buildTransformersEmbedder (unit)", () => {
   });
 
   test("rejects when tensor data is longer than texts.length * dim", async () => {
-    // Too-large data is just as wrong as too-small — both indicate the
-    // pipeline returned a different shape than `dims` advertised.
     const e = buildTransformersEmbedder(
       { model: "m", dataDir: "/tmp/data" },
       {
@@ -270,8 +261,6 @@ describe("buildTransformersEmbedder (unit)", () => {
 
 describe("realLoadPipeline", () => {
   test("importTransformers resolves the real upstream module without invoking pipeline", async () => {
-    // Invoking the default importer covers the lazy-load arrow that would
-    // otherwise only run when the upstream model is actually requested.
     const mod = await importTransformers();
     expect(typeof mod.pipeline).toBe("function");
   });
@@ -280,13 +269,10 @@ describe("realLoadPipeline", () => {
     const mod: TransformersModule & { lastInvoked?: { task: string; model: string } } = {
       env: { cacheDir: null },
       pipeline: async (task, model, opts) => {
-        // Sanity-check the args we care about; opts.cache_dir / device come
-        // from buildTransformersEmbedder.
         expect(task).toBe("feature-extraction");
         expect(model).toBe("Xenova/all-MiniLM-L6-v2");
         expect(opts.device).toBe("cpu");
         expect(opts.cache_dir).toBe("/tmp/realload/models");
-        // Return a 1-D pipeline that emits 4-dim vectors.
         return async (texts: string[]) => ({
           data: new Float32Array(texts.length * 4),
           dims: [texts.length, 4],
@@ -302,7 +288,6 @@ describe("realLoadPipeline", () => {
   });
 });
 
-// E2E test — gated. Downloads ~90 MB the first run.
 describe.if(E2E)("buildTransformersEmbedder (e2e)", () => {
   test("real pipeline returns 384-dim vector for default model", async () => {
     const dataDir = `/tmp/ob-transformers-e2e-${Date.now()}`;

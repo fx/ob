@@ -1,11 +1,3 @@
-/**
- * Table-driven tests for the link rewriter (REST API › Link rewriting):
- * every row of the recognized-link, resolution, and rewritten-text tables,
- * and every Link rewriting scenario, against in-memory file sets. The
- * end-to-end application (locks, atomic note writes, `links.updated` /
- * `links.failed`) is covered through `movePath` in `move.test.ts`.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   type FoundLink,
@@ -15,7 +7,6 @@ import {
   resolveLink,
 } from "../../src/vault/links.ts";
 
-/** `[kind, linkpath, raw span text]` for every link in `text`. */
 function links(text: string): [string, string, string][] {
   return findLinks(text).map((l: FoundLink) => [l.kind, l.linkpath, text.slice(l.start, l.end)]);
 }
@@ -118,7 +109,6 @@ describe("resolveLink", () => {
       step: 2,
     });
     expect(resolveLink(md("../../a.md"), "docs/n.md", idx)).toBeNull();
-    // `../a.md` from the root climbs above it: nothing, and no fallback to `a.md` by name.
     expect(resolveLink(wiki("../a"), "n.md", idx)).toBeNull();
   });
 
@@ -165,11 +155,6 @@ describe("resolveLink", () => {
   });
 });
 
-/**
- * Plan the rewrite of `note` (at `notePath`, moving to `moves[notePath]` if
- * listed) after applying `moves` to `files`. Returns the new text, or the
- * text unchanged when nothing is rewritten.
- */
 function rewrite(
   files: readonly string[],
   moves: Record<string, string>,
@@ -273,9 +258,6 @@ describe("which links are rewritten", () => {
   });
 
   test("a link in an unmoved note to an unmoved file is left even if its resolution changed", () => {
-    // `[[todo]]` from `work/a.md` resolves to `inbox/todo.md` (path order).
-    // Moving `x/todo.md` next to the note makes it win the folder tie-break,
-    // but neither the target nor the note moved, so nothing is rewritten.
     const files = ["inbox/todo.md", "x/todo.md", "work/a.md"];
     const note = "[[todo]]";
     expect(rewrite(files, { "x/todo.md": "work/todo.md" }, "work/a.md", note)).toBe(note);
@@ -283,7 +265,6 @@ describe("which links are rewritten", () => {
 
   test("a moved note's by-name link whose tie-break changed is qualified", () => {
     const files = ["inbox/todo.md", "work/todo.md", "inbox/n.md"];
-    // From `inbox/`, `[[todo]]` was the same-folder `inbox/todo.md`; from `work/` it would not be.
     expect(rewrite(files, { "inbox/n.md": "work/n.md" }, "inbox/n.md", "[[todo]]")).toBe(
       "[[inbox/todo]]",
     );
@@ -295,7 +276,6 @@ describe("which links are rewritten", () => {
   });
 
   test("a link to an overwritten destination keeps pointing at that path", () => {
-    // `src.md` replaced `dst.md`; a link to `dst` still resolves to `dst.md`.
     const note = "[[dst]]";
     expect(rewrite(["src.md", "dst.md", "n.md"], { "src.md": "dst.md" }, "n.md", note)).toBe(note);
   });
@@ -377,7 +357,6 @@ describe("rewritten text", () => {
   });
 
   test("a note with a link no form can point back at its target is unresolvable", () => {
-    // `x/a` (no extension) shadows every extensionless form of `x/a.md`.
     const files = ["a.md", "x/a", "a", "n.md"];
     expect(rewrite(files, { "a.md": "x/a.md" }, "n.md", "[[a]]")).toBe("[[a]]");
     const files2 = ["a.md", "x/a", "n.md", "z/a"];
@@ -387,7 +366,6 @@ describe("rewritten text", () => {
   test("a target name a wikilink cannot carry (#, |, ]]) leaves the note unresolvable", () => {
     for (const name of ["new#part", "new|x", "a]]b", "a[b"]) {
       const files = ["old.md", "n.md"];
-      // Every wikilink form would be read as a different (or no) link.
       expect([name, rewrite(files, { "old.md": `${name}.md` }, "n.md", "see [[old]]")]).toEqual([
         name,
         "unresolvable",
@@ -433,14 +411,12 @@ describe("rewritten text", () => {
         "[![alt](icon.png)](old.md) [see [[w]]](old.md)",
       ),
     ).toBe("[![alt](icon.png)](d/new.md) [see [[w]]](d/new.md)");
-    // The nested image itself is rewritten too when it is what moved.
     expect(
       rewrite(files, { "icon.png": "img/icon.png" }, "n.md", "[![alt](icon.png)](old.md)"),
     ).toBe("[![alt](img/icon.png)](old.md)");
   });
 
   test("an emitted destination that creates a second link inside it still fails", () => {
-    // `[t](x[[y]]z.md)` would also be read as the wikilink `[[y]]`.
     const files = ["old.md", "y.md", "n.md"];
     expect(rewrite(files, { "old.md": "x[[y]]z.md" }, "n.md", "[t](old.md)")).toBe("unresolvable");
     expect(rewrite(files, { "old.md": "a]] [[b.md" }, "n.md", "[[old]]")).toBe("unresolvable");

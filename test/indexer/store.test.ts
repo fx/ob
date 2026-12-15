@@ -42,10 +42,6 @@ function row(over: Partial<StoreRow> = {}): StoreRow {
 
 type Row = Record<string, unknown>;
 
-/**
- * `connect` seam that hands back the real LanceDB tables with `decorate`
- * applied, so a test can steer what the store reads back.
- */
 function decoratingConnect(decorate: (table: lancedb.Table) => void): typeof lancedb.connect {
   return (async (...args: Parameters<typeof lancedb.connect>) => {
     const db = await lancedb.connect(...args);
@@ -65,11 +61,6 @@ function decoratingConnect(decorate: (table: lancedb.Table) => void): typeof lan
   }) as typeof lancedb.connect;
 }
 
-/**
- * Decorator that hands the store plain copies of every row the table
- * returns, after `rewrite` has had its way with each (Arrow rows are
- * read-only proxies, so they are copied first).
- */
 function rewritingRows(rewrite: (row: Row, index: number) => void): (table: lancedb.Table) => void {
   const wrap = <Q extends { toArray: lancedb.Query["toArray"] }>(q: Q): Q => {
     const toArray = q.toArray.bind(q);
@@ -162,10 +153,6 @@ describe("openVaultStore", () => {
   });
 
   test("pathPrefix is a literal prefix — `_` and `%` are not LIKE wildcards", async () => {
-    // Regression for LDKG/LDnx: a request for `notes_2026/` must NOT match
-    // `notesA2026/`. With the old `LIKE` filter, `_` was a single-char
-    // wildcard, so this query returned both rows; the `starts_with` fix
-    // restricts the match to a true literal prefix.
     const dir = tmpDir("store-prefix-literal");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await store.upsert("notes_2026/a.md", [row({ path: "notes_2026/a.md" })]);
@@ -198,7 +185,6 @@ describe("openVaultStore", () => {
     await store.upsert("folder/sub/b.md", [row({ path: "folder/sub/b.md" })]);
     await store.upsert("folder-x/c.md", [row({ path: "folder-x/c.md" })]);
     await store.upsert("folder.md", [row({ path: "folder.md" })]);
-    // Distinct (two chunks, one path) and sorted.
     expect(await store.indexedPaths("folder/")).toEqual(["folder/a.md", "folder/sub/b.md"]);
     expect(await store.indexedPaths("nothing/")).toEqual([]);
     expect((await store.indexedPaths("")).length).toBe(4);
@@ -218,10 +204,6 @@ describe("openVaultStore", () => {
   });
 
   test("upsert is atomic — search never observes a missing path", async () => {
-    // Regression for LDKp/LDnv: the previous delete+add sequence had a
-    // window where a search between the two commits saw zero rows for the
-    // path. With mergeInsert, this is impossible: the manifest update is
-    // atomic.
     const dir = tmpDir("store-upsert-atomic");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await store.upsert("a.md", [row({ chunkIndex: 0 }), row({ chunkIndex: 1 })]);
@@ -256,8 +238,6 @@ describe("openVaultStore", () => {
   }, 15_000);
 
   test("upsert with smaller new set deletes the trailing chunks", async () => {
-    // Regression for the merge-insert delete branch: a chunk count drop
-    // from 5 → 3 must remove the chunks at indices 3 and 4.
     const dir = tmpDir("store-merge-shrink");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const five: StoreRow[] = [];
@@ -394,7 +374,6 @@ describe("openVaultStore", () => {
   test("clearStoreDir removes a tmp lancedb dir", () => {
     const dir = tmpDir("store-clear");
     clearStoreDir(dir);
-    // second clear of a missing path is a no-op (force: true).
     clearStoreDir(dir);
   });
 
@@ -402,8 +381,6 @@ describe("openVaultStore", () => {
     const dir = tmpDir("store-corrupt");
     const s1 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     s1.close();
-    // Re-open through the connect seam with the `vector` field stripped
-    // from the schema the store reads back.
     const connect = decoratingConnect((table) => {
       const schema = table.schema.bind(table);
       table.schema = async () => {
@@ -429,7 +406,6 @@ describe("tagCounts", () => {
   test("counts distinct documents per tag across multi-chunk documents", async () => {
     const dir = tmpDir("store-tags");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
-    // a.md carries `todo` in two chunks — it still counts once.
     await store.upsert("a.md", [
       row({ chunkIndex: 0, tags: ["todo"] }),
       row({ chunkIndex: 1, tags: ["todo"] }),
@@ -440,7 +416,6 @@ describe("tagCounts", () => {
     ]);
     await store.upsert("c.md", [row({ path: "c.md", tags: ["project", "Project"] })]);
     const counts = await store.tagCounts();
-    // As stored: case-sensitive, nested tags not rolled up into parents.
     expect(Object.fromEntries(counts)).toEqual({
       todo: 2,
       "project/alpha": 1,
@@ -460,7 +435,6 @@ describe("tagCounts", () => {
       todo: 1,
       "project/alpha": 1,
     });
-    // An empty prefix matches every path.
     expect((await store.tagCounts("")).size).toBe(3);
     expect((await store.tagCounts("nowhere/")).size).toBe(0);
     store.close();
@@ -514,17 +488,12 @@ describe("auto-build vector index", () => {
     }
     await store.upsert("big.md", rows);
     expect(await store.chunkCount()).toBe(300);
-    // A second upsert above the threshold must NOT rebuild the index
-    // (it's now flagged as built). The fact that the upsert completes
-    // quickly is the proxy assertion.
     await store.upsert("big2.md", [
       row({ path: "big2.md", chunkIndex: 0, vector: Float32Array.from([1, 0, 0, 0]) }),
     ]);
     expect(await store.chunkCount()).toBe(301);
     store.close();
 
-    // Reopen — listIndices should now report a vector index, exercising
-    // the open-time "already built" path.
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     expect(await store2.chunkCount()).toBe(301);
     store2.close();
@@ -542,12 +511,9 @@ describe("embed_text column (change 0007)", () => {
       headingPath: ["Reviews", "2026"],
     });
     await store.upsert("notes/alice.md", [stored]);
-    // mergeInsert path: re-write with the same id should preserve the
-    // embed_text column.
     await store.upsert("notes/alice.md", [stored]);
     expect(await store.chunkCount()).toBe(1);
     store.close();
-    // Round-trip via raw lancedb to confirm the column is present.
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dir}/lancedb`);
     const table = await db.openTable("v");
@@ -622,7 +588,6 @@ describe("pipeline-version sidecar", () => {
 
   test("reconcile: older version drops every per-vault table and bumps", async () => {
     const dir = tmpDir("pv-old-to-new");
-    // Seed a v1 store with a table that has rows.
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await store.upsert("a.md", [row()]);
     expect(await store.chunkCount()).toBe(1);
@@ -639,7 +604,6 @@ describe("pipeline-version sidecar", () => {
     await reconcilePipelineVersion({ dataDir: dir, slugs: ["v"], logger: log });
     expect(readPipelineVersion(dir)).toBe(PIPELINE_VERSION);
     expect(logged.some((m) => m.includes("rebuilding vault v"))).toBe(true);
-    // The store re-opens empty.
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     expect(await store2.chunkCount()).toBe(0);
     store2.close();
@@ -663,8 +627,6 @@ describe("pipeline-version sidecar", () => {
   });
 
   test("reconcile: older sidecar but empty lancedb dir still bumps cleanly", async () => {
-    // Edge case: a stray sidecar without a tables dir. Reconcile must not
-    // error and must update the sidecar.
     const dir = tmpDir("pv-no-tables");
     writePipelineVersion(dir, 1);
     await reconcilePipelineVersion({ dataDir: dir, slugs: ["v", "w"] });
@@ -673,7 +635,6 @@ describe("pipeline-version sidecar", () => {
 
   test("reconcile: configured slug not present in lancedb is silently skipped", async () => {
     const dir = tmpDir("pv-missing-slug");
-    // Create a v1 store under slug "v"; reconcile asks for ["v","missing"].
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await store.upsert("a.md", [row()]);
     store.close();
@@ -718,9 +679,6 @@ describe("FTS index auto-build (change 0008)", () => {
       rows.push(
         row({
           chunkIndex: i,
-          // Vary the embedText so the FTS tokenizer has real terms to
-          // index — otherwise every row hashes the same and FTS cannot
-          // build a meaningful posting list.
           embedText: `path/${i}.md\nReviews\n\nAlice phrase token-${i}`,
           vector: Float32Array.from([Math.cos(i), Math.sin(i), 0, 0]),
         }),
@@ -736,9 +694,6 @@ describe("FTS index auto-build (change 0008)", () => {
   }, 60_000);
 
   test("FTS index is rebuilt after a pipeline-version drop", async () => {
-    // Spec: a sidecar bump triggers `reconcilePipelineVersion` to drop
-    // the table; reopening creates an empty table whose `ftsIndexBuilt`
-    // flag starts false, so the next ≥-threshold upsert must rebuild.
     const dir = tmpDir("store-fts-rebuild");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const rows: StoreRow[] = [];
@@ -754,7 +709,6 @@ describe("FTS index auto-build (change 0008)", () => {
     await store.upsert("seed.md", rows);
     store.close();
 
-    // Force a v1 sidecar so reconcile drops the table.
     writePipelineVersion(dir, 1);
     await reconcilePipelineVersion({
       dataDir: dir,
@@ -785,19 +739,10 @@ describe("FTS index auto-build (change 0008)", () => {
   }, 90_000);
 
   test("concurrent threshold-crossing upserts only call createIndex(embed_text) once", async () => {
-    // Regression: two overlapping writes that both cross
-    // FTS_INDEX_THRESHOLD raced into `createIndex("embed_text")` and the
-    // loser would fail with "index already exists". The store now
-    // serialises with an in-flight Promise lock on `embed_text` (and
-    // `vector`); both racers await the same build and observe the same
-    // outcome.
     const dir = tmpDir("store-fts-race");
     const lance = await import("@lancedb/lancedb");
     let embedTextCalls = 0;
     let vectorCalls = 0;
-    // Build a custom connect wrapper that decorates `table.createIndex`
-    // to count calls per column. Everything else is delegated to the real
-    // LanceDB instance.
     const realConnect = lance.connect;
     type LanceConnection = Awaited<ReturnType<typeof realConnect>>;
     type LanceTable = Awaited<ReturnType<LanceConnection["openTable"]>>;
@@ -829,9 +774,6 @@ describe("FTS index auto-build (change 0008)", () => {
       dim: 4,
       connect: wrappedConnect,
     });
-    // Build two batches that EACH cross the threshold on their own and
-    // fire them concurrently. Without the lock, both racers would observe
-    // `vectorIndexBuilt = false` and both call `createIndex`.
     const half = FTS_INDEX_THRESHOLD;
     const batchA: StoreRow[] = [];
     const batchB: StoreRow[] = [];
@@ -859,11 +801,6 @@ describe("FTS index auto-build (change 0008)", () => {
 });
 
 describe("searchHybrid (change 0008)", () => {
-  /**
-   * Build a store seeded with three documents whose embed_text contains
-   * distinct lexical tokens. Vectors are deliberately orthogonal so the
-   * vector arm has a clear winner per query direction.
-   */
   async function seed(label: string): ReturnType<typeof openVaultStore> {
     const dir = tmpDir(label);
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
@@ -909,8 +846,6 @@ describe("searchHybrid (change 0008)", () => {
       expect(h.score).toBeGreaterThan(0);
       expect(h.score).toBeLessThanOrEqual(1);
     }
-    // The top hit's vector matches the query exactly (`_distance = 0` →
-    // score = 1). Subsequent hits decay, so the ordering is monotonic.
     expect(hits[0]?.score).toBe(1);
     for (let i = 1; i < hits.length; i++) {
       expect(hits[i]?.score).toBeLessThanOrEqual(hits[i - 1]?.score ?? 1);
@@ -919,22 +854,12 @@ describe("searchHybrid (change 0008)", () => {
   });
 
   test("vector mode: top-hit score is NOT forced to 1 when no candidate matches the query exactly", async () => {
-    // Regression for the "rank-based normalize-by-max forces top to 1"
-    // bug — that broke the threshold knob because every non-empty query
-    // produced a top score of 1 regardless of how poor the match was.
-    // Here we send a query vector that's orthogonal-ish to every doc's
-    // vector; the top-1 score must reflect the actual `_distance`, NOT
-    // be normalized to 1.
     const store = await seed("hybrid-vec-weak");
-    const hits = await store.searchHybrid(
-      // A query vector unlike any seeded doc vector. Orthogonal to all
-      // four basis directions: no doc has a matching exact vector.
-      Float32Array.from([0.5, 0.5, 0.5, 0.5]),
-      "irrelevant",
-      { mode: "vector", limit: 5 },
-    );
+    const hits = await store.searchHybrid(Float32Array.from([0.5, 0.5, 0.5, 0.5]), "irrelevant", {
+      mode: "vector",
+      limit: 5,
+    });
     expect(hits.length).toBeGreaterThan(0);
-    // No exact match, so the top score must be strictly less than 1.
     expect(hits[0]?.score).toBeGreaterThan(0);
     expect(hits[0]?.score).toBeLessThan(1);
     store.close();
@@ -946,7 +871,6 @@ describe("searchHybrid (change 0008)", () => {
       mode: "fts",
       limit: 5,
     });
-    // The alice.md doc is the only one containing the proper noun.
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]?.path).toBe("alice.md");
     expect(hits[0]?.score).toBeGreaterThan(0);
@@ -956,8 +880,6 @@ describe("searchHybrid (change 0008)", () => {
 
   test("hybrid mode fuses vector + FTS arms via RRF (top-1 wins on combined signal)", async () => {
     const store = await seed("hybrid-fuse");
-    // Query vector aimed at alice.md AND query text mentioning the
-    // verbatim line — both arms should agree on alice.md as top-1.
     const hits = await store.searchHybrid(
       Float32Array.from([1, 0, 0, 0]),
       "Promote Alice to Principal",
@@ -965,8 +887,6 @@ describe("searchHybrid (change 0008)", () => {
     );
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]?.path).toBe("alice.md");
-    // Both arms agreeing at rank 1 saturates the fixed RRF normalization
-    // bound (`2 / k`) → top score is exactly 1.
     expect(hits[0]?.score).toBe(1);
     for (const h of hits) {
       expect(h.score).toBeGreaterThan(0);
@@ -976,32 +896,15 @@ describe("searchHybrid (change 0008)", () => {
   });
 
   test("hybrid mode: threshold filtering is absolute, not query-relative", async () => {
-    // Regression for the "RRF normalize-by-max forces top hit to 1 for
-    // every query" bug — that broke `threshold` because a weak top hit
-    // could never be filtered below 1. We exercise the threshold contract
-    // directly: a query that retrieves only ONE arm (FTS doesn't match
-    // anything; vector arm finds candidates with mediocre `_distance`)
-    // produces top scores BELOW the fixed RRF bound, so a `threshold`
-    // above what the fused score can reach drops every hit.
     const store = await seed("hybrid-threshold-absolute");
-    // Pure vector retrieval (FTS query has no lexical hit) where no doc
-    // exactly matches the query vector.
     const hits = await store.searchHybrid(
       Float32Array.from([0.5, 0.5, 0.5, 0.5]),
       "zzz_no_lexical_match_token",
       { mode: "hybrid", limit: 5 },
     );
-    // With only one arm contributing, a row's fused contribution is at
-    // most `1 / (k + 1)`, and the fixed normalization divisor is
-    // `2 / (k + 1)` (two arms × `1/(k+1)` each), so the top score for
-    // a single-arm hit is bounded above by exactly 0.5 — meaningfully
-    // below 1, which is the whole point: a `threshold = 0.6` would drop
-    // every hit here, no matter what the result-set max happened to be.
     for (const h of hits) {
       expect(h.score).toBeLessThanOrEqual(0.5);
     }
-    // And the strict-less-than-1 invariant must hold (the bug we're
-    // guarding against would have forced top score to exactly 1).
     if (hits.length > 0) {
       expect(hits[0]?.score).toBeLessThan(1);
     }
@@ -1106,20 +1009,8 @@ describe("searchHybrid (change 0008)", () => {
   });
 
   test("hybrid ranks by relevance, not physical storage order (flaky-eval regression)", async () => {
-    // Regression for the flaky `relevance/eval` REQUIRED test. Below
-    // `FTS_INDEX_THRESHOLD` the FTS arm runs un-indexed, and LanceDB's
-    // linear scan returns rows in physical storage order — NOT by
-    // descending `_score`. When the strongest hit happens to be stored
-    // AFTER weaker matches (which is exactly what concurrent initial-scan
-    // writes produce, in a run-dependent layout), trusting that order gives
-    // the strongest hit a poor FTS rank and RRF then demotes it below a
-    // weaker-but-earlier-stored chunk. We reproduce that layout
-    // deterministically by upserting the best hit LAST.
     const dir = tmpDir("hybrid-storage-order");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
-    // Weaker lexical matches (one occurrence of "principal") stored FIRST.
-    // `d1` also gets a vector close to the query so it's a strong overall
-    // decoy — without the fix its early storage position wins RRF.
     await store.upsert("d1.md", [
       row({
         path: "d1.md",
@@ -1138,8 +1029,6 @@ describe("searchHybrid (change 0008)", () => {
         vector: Float32Array.from([0, 1, 0, 0]),
       }),
     ]);
-    // Non-matching fillers keep the "principal" document frequency below the
-    // corpus size so the un-indexed FTS arm returns a positive-IDF score.
     for (let i = 0; i < 4; i++) {
       await store.upsert(`f${i}.md`, [
         row({
@@ -1151,8 +1040,6 @@ describe("searchHybrid (change 0008)", () => {
         }),
       ]);
     }
-    // The true best hit — exact vector match AND highest FTS score — stored
-    // LAST, i.e. latest in physical layout.
     await store.upsert("best.md", [
       row({
         path: "best.md",
@@ -1167,17 +1054,11 @@ describe("searchHybrid (change 0008)", () => {
       mode: "hybrid",
       limit: 10,
     });
-    // Best hit wins on the combined signal regardless of storage order:
-    // exact vector match (vector rank 1) + highest FTS score (FTS rank 1)
-    // saturates the RRF bound → score exactly 1.
     expect(hits[0]?.path).toBe("best.md");
     expect(hits[0]?.score).toBe(1);
-    // Fused order is monotonically non-increasing in score.
     for (let i = 1; i < hits.length; i++) {
       expect(hits[i]?.score).toBeLessThanOrEqual(hits[i - 1]?.score ?? 1);
     }
-    // And it's deterministic: a second identical query returns the same
-    // ordering (the stable tie-break removes layout/Map-insertion sensitivity).
     const again = await store.searchHybrid(Float32Array.from([1, 0, 0, 0]), "principal", {
       mode: "hybrid",
       limit: 10,
@@ -1235,7 +1116,6 @@ describe("defensive handling of rows read back from LanceDB", () => {
       rrfK: k,
     });
     expect(hits.length).toBe(1);
-    // Rank 1: rrf = 1 / (k + 1), saturated as rrf / (1 + rrf).
     const rrf = 1 / (k + 1);
     expect(hits[0]?.score).toBeCloseTo(rrf / (1 + rrf), 10);
     store.close();
@@ -1252,7 +1132,6 @@ describe("defensive handling of rows read back from LanceDB", () => {
   });
 });
 
-// Best-effort cleanup helper (used by some tests that bypass tempDirSync).
 function _unused(): void {
   rmSync(join("/tmp", "nonexistent"), { recursive: true, force: true });
 }

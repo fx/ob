@@ -1,10 +1,3 @@
-/**
- * Tests for `src/vault/guarded.ts` against real tmpdir trees (no `fs`
- * mocking): the containment-checked `guardedRead`, and the drop guard
- * (`dropGuarded` / `dropUnlessIndexable`) over the fake indexer, whose
- * `isIndexable` is the real predicate on the vault root.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   appendFileSync,
@@ -157,7 +150,7 @@ describe("guardedRead", () => {
   });
 
   test("readLimit: sees the fstat before any read, bounds the read, and may refuse it", async () => {
-    const root = tree(); // a/x.md is "hello" (5 bytes)
+    const root = tree();
     const sizes: number[] = [];
     const fetched: number[] = [];
     const short = await guardedRead(root, "a/x.md", {
@@ -170,13 +163,11 @@ describe("guardedRead", () => {
     });
     expect(new TextDecoder().decode(short.bytes)).toBe("hel");
     expect(short.stat.size).toBe(5);
-    // A limit above `maxBytes + 1` is capped there.
     const capped = await guardedRead(root, "a/x.md", { maxBytes: 4, readLimit: () => 1_000 }).then(
       () => null,
       (e: unknown) => e,
     );
     expect(capped).toBeInstanceOf(OversizeReadError);
-    // Called before the size check: an oversize file reaches it, then is refused.
     const refused = await guardedRead(root, "a/x.md", {
       maxBytes: 2,
       readLimit: (stat) => {
@@ -194,7 +185,7 @@ describe("guardedRead", () => {
   });
 
   test("readLimit: endStat is a second fstat taken after the read; absent without readLimit", async () => {
-    const root = tree(); // a/x.md is "hello" (5 bytes)
+    const root = tree();
     const grown = await guardedRead(root, "a/x.md", {
       maxBytes: 100,
       readLimit: () => 5,

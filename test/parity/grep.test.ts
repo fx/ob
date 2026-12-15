@@ -1,12 +1,3 @@
-/**
- * REST ↔ MCP parity for grep: `POST /v1/vaults/:slug/grep` and the `grep`
- * tool return identical payloads for the same fixture vault, and the same
- * error `code` for every service-core failure (an unknown vault, a regex that
- * does not compile). Input-validation failures are adapter-specific
- * (`invalid_body` / `invalid_input` on REST, `invalid_input` on MCP) and are
- * asserted in each adapter's own tests.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,13 +47,10 @@ test("grep parity across literal, regex, case, prefix, limit, context, and skips
   for (const args of cases) {
     const mcp = await callMcp(fx, "grep", { vault: "v", ...args });
     const rest = await callRestJson(fx, "POST", "/v1/vaults/v/grep", post(args));
-    // Assert success on both BEFORE comparing, so two matching error
-    // envelopes cannot pass as parity.
     expect(mcp.isError).toBe(false);
     expect(rest.status).toBe(200);
     expect(mcp.body).toEqual(rest.body);
   }
-  // Pin the shared payload too, so parity cannot hold over a wrong answer.
   const pinned = await callMcp(fx, "grep", { vault: "v", pattern: "TODO", limit: 2 });
   expect(pinned.body).toMatchObject({
     matches: [
@@ -71,7 +59,6 @@ test("grep parity across literal, regex, case, prefix, limit, context, and skips
     ],
     truncated: true,
     reason: "limit",
-    // data.json, long.md, notes/a.md, and notes/b.txt (the sentinel's file).
     filesScanned: 4,
     filesSkipped: 0,
   });

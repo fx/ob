@@ -1,12 +1,3 @@
-/**
- * Tests for the real `Bun.spawn`-backed spawner.
- *
- * Uses harmless built-in commands (`true`, `false`, `printf`, `cat`,
- * a non-existent binary) — no `ob` calls. The supervisor-level integration
- * smoke test that does invoke `ob --help` lives in `test/obsidian/ob-smoke.test.ts`
- * and is gated by `OB_BIN` / `Bun.which`.
- */
-
 import { describe, expect, test } from "bun:test";
 import { buildRealSpawner, realSpawner, spawnFailedHandle } from "../../src/obsidian/spawn.ts";
 
@@ -22,10 +13,6 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
   } finally {
     reader.releaseLock();
   }
-  // Buffer.concat's recent type signature on Bun expects a strict
-  // `Uint8Array<ArrayBuffer>[]`. Buffer instances widen to
-  // `Uint8Array<ArrayBufferLike>` (SAB-compatible), which the type guard
-  // rejects. The runtime accepts both — cast through the narrower view.
   const views = chunks.map((c) => new Uint8Array(c.buffer, c.byteOffset, c.byteLength));
   return Buffer.concat(views).toString("utf8");
 }
@@ -36,7 +23,6 @@ describe("realSpawner", () => {
     expect(typeof handle.pid === "number" || handle.pid === null).toBe(true);
     const code = await handle.exited;
     expect(code).toBe(0);
-    // Drain streams to avoid lingering resources.
     await readAll(handle.stdout);
     await readAll(handle.stderr);
   });
@@ -80,7 +66,6 @@ describe("realSpawner", () => {
     await readAll(handle.stdout);
     const err = await readAll(handle.stderr);
     expect(err).toContain("ENOENT");
-    // Kill is a no-op on the synthetic handle.
     expect(() => handle.kill("SIGTERM")).not.toThrow();
   });
 
@@ -116,7 +101,6 @@ describe("realSpawner", () => {
 
   test("kill swallows a throwing proc.kill (covers the catch branch)", async () => {
     const handle = realSpawner.run("sleep", ["5"]);
-    // Bun's proc.kill throws on a signal it does not know.
     expect(() => handle.kill("SIGBOGUS" as NodeJS.Signals)).not.toThrow();
     handle.kill("SIGKILL");
     await handle.exited;
@@ -125,12 +109,9 @@ describe("realSpawner", () => {
   });
 
   test("kill while running terminates the child", async () => {
-    // `sleep 5` lets us send SIGTERM mid-flight.
     const handle = realSpawner.run("sleep", ["5"]);
     handle.kill("SIGTERM");
     const code = await handle.exited;
-    // Bun reports negative or non-zero exit for signal-terminated children;
-    // either way it MUST NOT be 0.
     expect(code).not.toBe(0);
     await readAll(handle.stdout);
     await readAll(handle.stderr);

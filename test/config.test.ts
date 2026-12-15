@@ -30,7 +30,6 @@ describe("loadConfig — required vars", () => {
     expect(cfg.obsidianAuthToken).toBe("realtoken");
   });
 
-  // Note: ConfigError is still imported because it's used in other test groups below.
   test("VAULTS_JSON validation still uses ConfigError", () => {
     let err: unknown;
     try {

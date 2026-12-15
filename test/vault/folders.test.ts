@@ -13,7 +13,6 @@ describe("createFolder", () => {
     expect(result.path).toBe("archive/2026");
     expect(result.mtimeMs).toBeGreaterThan(0);
     expect((await fs.stat(join(fx.root, "archive/2026"))).isDirectory()).toBe(true);
-    // Folders are never indexed.
     expect(fx.calls.reindex).toEqual([]);
   });
 
@@ -32,7 +31,6 @@ describe("createFolder", () => {
     await expect(createFolder(fx.deps, fx.slug, "notes/x.md")).rejects.toBeInstanceOf(
       InvalidPathError,
     );
-    // File is unchanged.
     expect(await fs.readFile(join(fx.root, "notes", "x.md"), "utf8")).toBe("content");
   });
 
@@ -57,13 +55,10 @@ describe("createFolder", () => {
 
   test("rejects creating under a symlinked ancestor and creates nothing outside the vault", async () => {
     const fx = makeVaultFixture();
-    // `outside` lives beside the vault root, reachable only via the symlink.
     const outside = join(fx.root, "..", "..", "outside-create");
     await fs.mkdir(outside, { recursive: true });
     try {
       symlinkSync(outside, join(fx.root, "link"));
-      // The intermediate `link/new` does not exist yet; the symlinked ancestor
-      // `link` must still be rejected before any mkdir -p runs.
       await expect(createFolder(fx.deps, fx.slug, "link/new/child")).rejects.toBeInstanceOf(
         InvalidPathError,
       );
@@ -83,17 +78,13 @@ describe("createFolder", () => {
       caught = e;
     }
     expect(caught).toBeInstanceOf(InvalidPathError);
-    // The error reports the vault-relative path, never the absolute layout.
     expect((caught as InvalidPathError).path).toBe("notes/sub");
     expect((caught as InvalidPathError).message).not.toContain(fx.root);
-    // The file is unchanged.
     expect(await fs.readFile(join(fx.root, "notes"), "utf8")).toBe("i am a file");
   });
 
   test("non-ENOENT lstat error on the probe propagates", async () => {
     const fx = makeVaultFixture();
-    // The first lstat(target) is assertNotSymlinkEscape's leaf probe (ENOENT
-    // naturally for a fresh path); the second is createFolder's own probe.
     await withLstatFailingOnSecondCall(join(fx.root, "probe"), async () => {
       await expect(createFolder(fx.deps, fx.slug, "probe")).rejects.toThrow("EACCES");
     });
@@ -109,13 +100,6 @@ async function folderExists(abs: string): Promise<boolean> {
   }
 }
 
-/**
- * Run `fn` with `fs.lstat` stubbed to throw EACCES on the SECOND call for
- * `target` (all other paths and the first call pass through). The service core
- * calls `lstat(target)` once via `assertNotSymlinkEscape` and once for its own
- * probe/pre-check, so this exercises the probe's non-ENOENT error branch.
- * Restores the original `fs.lstat` on every exit path.
- */
 async function withLstatFailingOnSecondCall(
   target: string,
   fn: () => Promise<void>,

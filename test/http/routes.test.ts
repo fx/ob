@@ -494,9 +494,6 @@ describe("POST /v1/vaults/:slug/search", () => {
       };
     };
     expect(body.error.code).toBe("invalid_input");
-    // The Zod issue list is surfaced under `details.issues`; the offending
-    // field (`mode`) AND the allowed values must be discoverable so the
-    // caller can recover without consulting the spec.
     const issues = body.error.details?.issues ?? [];
     const issueText = JSON.stringify(issues);
     expect(issues.some((i) => Array.isArray(i.path) && i.path.includes("mode"))).toBe(true);
@@ -538,7 +535,6 @@ describe("POST /v1/vaults/:slug/search", () => {
   test("rejects malformed maxPerPath → 400 invalid_input", async () => {
     const fx = await makeHttpFixture("search-bad-maxpp");
     cleanup.push(fx.stop);
-    // Non-integer, out-of-range, and wrong type.
     const cases: unknown[] = [0, 101, 1.5, "3"];
     for (const maxPerPath of cases) {
       const res = await fx.app.request("/v1/vaults/v/search", {
@@ -581,12 +577,6 @@ describe("POST /v1/vaults/:slug/search", () => {
 
 describe("server-error logging branch", () => {
   test("a thrown non-typed Error in a route is logged at error and surfaced as 500", async () => {
-    // Wire a bare app with a single throwing route plus the same onError
-    // shape via buildHttpApp. We can't easily inject a route into the
-    // production buildHttpApp, but we can hit the embedder error path —
-    // which is mapped to 502 — by calling search with a query string the
-    // fake embedder's `dim` getter rejects. Easier: use a fake indexer
-    // that throws a plain Error from `search`.
     const { mkdtempSync, mkdirSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
@@ -691,8 +681,6 @@ describe("middleware + error handling", () => {
   });
 
   test("buildHttpApp without config does not mount /v1 routes", async () => {
-    // Build the app with no supervisor / no indexer / no config — the
-    // /v1 routes must NOT be mounted, but /healthz must still respond.
     const { buildHttpApp } = await import("../../src/http/index.ts");
     const app = buildHttpApp({});
     const health = await app.request("/healthz");

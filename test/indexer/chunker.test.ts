@@ -76,7 +76,6 @@ describe("chunkMarkdown", () => {
   });
 
   test("frontmatter that is not a YAML object stays empty", () => {
-    // gray-matter returns `null` for empty frontmatter blocks.
     const md = "---\n---\n\n# H\n\nx";
     const chunks = chunkMarkdown(md);
     expect(chunks[0]?.frontmatter).toEqual({});
@@ -108,10 +107,6 @@ describe("chunkMarkdown", () => {
   });
 
   test("tag at the start of a later paragraph is still extracted (LDnu)", () => {
-    // Regression for LDnu: when `withoutCode` joined sibling block-level
-    // nodes with `""`, the `#tag` at the start of the second paragraph
-    // collapsed onto the previous word and missed the word-boundary
-    // match (`prevText#tag` instead of `prevText\n\n#tag`).
     const md = "# H1\n\nfirst paragraph\n\n#brewing rest of second paragraph";
     const chunks = chunkMarkdown(md);
     expect(chunks[0]?.tags).toContain("brewing");
@@ -138,7 +133,6 @@ describe("chunkMarkdown", () => {
   test("URL fragment-like # is not picked up when it has no leading whitespace context", () => {
     const md = "# H1\n\nVisit https://example.com/foo#bar for context.";
     const chunks = chunkMarkdown(md);
-    // `#bar` is not preceded by whitespace, so the regex skips it.
     expect(chunks[0]?.tags).toEqual([]);
   });
 
@@ -147,8 +141,6 @@ describe("chunkMarkdown", () => {
     const md = `# H1\n\n${para}\n\n${"y".repeat(1500)}`;
     const chunks = chunkMarkdown(md);
     expect(chunks.length).toBeGreaterThanOrEqual(2);
-    // The wikilink only appears in the first paragraph; both produced
-    // chunks share section-level links by design.
     expect(chunks[0]?.links).toEqual(["Foo"]);
     expect(chunks[1]?.links).toEqual(["Foo"]);
   });
@@ -182,9 +174,6 @@ describe("chunkMarkdown", () => {
   });
 
   test("nodes with no value and no children are tolerated (e.g. hard-break)", () => {
-    // GFM hard-break inside a paragraph creates a `break` node with no
-    // value and no children. The chunker's code-stripper must return an
-    // empty string for such nodes so tag extraction still runs cleanly.
     const md = "# H\n\nleft  \nright #brewing";
     const chunks = chunkMarkdown(md);
     expect(chunks[0]?.tags).toEqual(["brewing"]);
@@ -223,12 +212,8 @@ describe("flat-list classifier", () => {
     for (const c of chunks) {
       expect(c.headingPath).toEqual(["Work"]);
     }
-    // First chunk should contain only the first bullet's serialized text.
-    // `remark.stringify` uses `*` as the default list marker; the chunker
-    // round-trips through it, so per-bullet chunks come back as `* …`.
     expect(chunks[0]?.text).toBe("* bullet 0");
     expect(chunks[9]?.text).toBe("* bullet 9");
-    // embedText carries the path + heading + body.
     expect(chunks[0]?.embedText).toBe("self/tasks.md\nWork\n\n* bullet 0");
   });
 
@@ -238,7 +223,6 @@ describe("flat-list classifier", () => {
     const para3 = "z".repeat(200);
     const md = `# Doc\n\n## Background\n\n${para1}\n\n${para2}\n\n${para3}`;
     const chunks = chunkMarkdown(md, "x.md");
-    // Prose section only: 1 chunk for "Doc" (no body), 1 chunk for Background.
     const bg = chunks.find((c) => c.headingPath.includes("Background"));
     expect(bg).toBeDefined();
     expect(bg?.text.includes(para1)).toBe(true);
@@ -247,11 +231,8 @@ describe("flat-list classifier", () => {
   });
 
   test("just-under-threshold mixed section stays prose (paragraph + 1 small list)", () => {
-    // 1 paragraph + 1 list with 2 items: list-items=2, root nodes=2 (list+para),
-    // ratio = 2 / (2 + 2 - 1) = 2/3 ≈ 0.66 — below 0.7.
     const md = "# H\n\nintro paragraph\n\n- one\n- two";
     const chunks = chunkMarkdown(md, "x.md");
-    // Single prose chunk — bullets are inlined into the section text.
     expect(chunks.length).toBe(1);
     expect(chunks[0]?.text).toContain("intro paragraph");
     expect(chunks[0]?.text).toContain("- one");
@@ -259,15 +240,11 @@ describe("flat-list classifier", () => {
 
   test("oversized bullet falls back to paragraph splitter for THAT item only", () => {
     const bigBody = "p".repeat(2200);
-    // First bullet's body is 2200 chars (with two paragraphs to ensure split
-    // boundaries exist). Subsequent bullets are small.
     const big = `- big item\n\n  ${"a".repeat(1300)}\n\n  ${"b".repeat(1300)}`;
     const md = `# H\n\n## Work\n\n${big}\n- small one\n- small two`;
     const chunks = chunkMarkdown(md, "x.md");
-    // Big item produced ≥ 2 chunks; siblings produced 1 each.
     expect(chunks.length).toBeGreaterThanOrEqual(4);
     for (const c of chunks) expect(c.text.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
-    // Last two chunks must be the small siblings, not pieces of the big one.
     expect(chunks[chunks.length - 1]?.text).toBe("* small two");
     expect(chunks[chunks.length - 2]?.text).toBe("* small one");
     void bigBody;
@@ -277,25 +254,16 @@ describe("flat-list classifier", () => {
     const chunks = chunkMarkdown("# H1", "p.md");
     expect(chunks.length).toBe(1);
     expect(chunks[0]?.text).toBe("");
-    // embedText still includes path + heading even though body is empty.
     expect(chunks[0]?.embedText).toBe("p.md\nH1\n\n");
   });
 
   test("heading inside a list-heavy section disqualifies flat-list (default)", () => {
-    // Section starts as a flat list, then a sub-heading appears inside it.
-    // Per change doc open-question default, the heading splits the section
-    // and each part takes the prose path.
     const md = "# H\n\n- a\n- b\n- c\n\n### Sub\n\n- d";
     const chunks = chunkMarkdown(md, "p.md");
-    // The first section (under H) sees a list (3 items) only, ratio=3/(3+1-1)=1.0
-    // → flat-list path → 3 chunks. Then ### Sub starts a new section that's
-    // its own flat-list of 1 → 1 chunk. Total 4.
     expect(chunks.length).toBe(4);
   });
 
   test("multiple top-level lists in one section disqualify flat-list", () => {
-    // Two distinct lists separated by a paragraph. detectFlatList only
-    // accepts a single list group — anything else is prose.
     const md = "# H\n\n- a\n- b\n\nintro\n\n- c\n- d";
     const chunks = chunkMarkdown(md, "p.md");
     expect(chunks.length).toBe(1);

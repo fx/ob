@@ -1,11 +1,3 @@
-/**
- * End-to-end transport test: drive `POST /mcp` `initialize`, follow up with
- * `tools/call`, then `DELETE /mcp` to terminate the session. Asserts the
- * SDK populates `Mcp-Session-Id`, the capabilities body advertises tools
- * AND resources, and the session-id is required on every subsequent
- * request.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { makeMcpFixture } from "./helpers.ts";
 
@@ -75,7 +67,6 @@ describe("MCP transport", () => {
     const fx = await makeMcpFixture({ label: "tx-call" });
     cleanup.push(fx.stop);
     const { sid } = await postInitialize(fx.app);
-    // Send the `notifications/initialized` notification per the spec.
     const initNotice = await fx.app.request("/mcp", {
       method: "POST",
       headers: { accept: ACCEPT, "content-type": "application/json", "mcp-session-id": sid },
@@ -100,7 +91,6 @@ describe("MCP transport", () => {
     }>;
     expect(callBody.result.isError).not.toBe(true);
     const text = callBody.result.content[0]?.text ?? "";
-    // `list_vaults` returns a bare `VaultSummary[]` for REST parity.
     const parsed = JSON.parse(text) as { slug: string }[];
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.slug).toBe("v");
@@ -114,11 +104,8 @@ describe("MCP transport", () => {
       method: "DELETE",
       headers: { "mcp-session-id": sid },
     });
-    // SDK returns 200 on a successful teardown.
     expect([200, 204]).toContain(del.status);
 
-    // After teardown, a follow-up tools/call with the same session id must
-    // fail (the SDK's `validateSession` will reject — 404 per spec).
     const after = await fx.app.request("/mcp", {
       method: "POST",
       headers: { accept: ACCEPT, "content-type": "application/json", "mcp-session-id": sid },
@@ -144,7 +131,6 @@ describe("MCP transport", () => {
     expect(sse.headers.get("content-type") ?? "").toContain("text/event-stream");
     expect(sse.headers.get("cache-control") ?? "").toContain("no-cache");
     expect((sse.headers.get("connection") ?? "").toLowerCase()).toContain("keep-alive");
-    // Cancel the stream so the test doesn't dangle.
     await sse.body?.cancel();
   });
 });

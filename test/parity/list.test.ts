@@ -1,11 +1,3 @@
-/**
- * REST ↔ MCP parity for `list` / `GET /v1/vaults/:slug/paths`: identical
- * payloads for the same inputs against the same fixture vault, and identical
- * error codes for every service-core failure. Input-validation failures are
- * adapter-specific (REST `invalid_query`, MCP `invalid_input`) and asserted
- * per adapter, as in the rest of the parity suite.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +38,6 @@ test("list parity across type, recursive, prefix and paging", async () => {
     expect(mcp.body).toEqual(rest.body);
   }
 
-  // Follow the cursor of the limit=3 page on both adapters.
   const first = await callMcp(fx, "list", { vault: "v", limit: 3 });
   const cursor = (first.body as { nextCursor: string }).nextCursor;
   const mcp2 = await callMcp(fx, "list", { vault: "v", limit: 3, cursor });

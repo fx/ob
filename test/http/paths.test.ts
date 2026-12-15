@@ -1,11 +1,3 @@
-/**
- * Path routes (`GET /v1/vaults/:slug/paths`, `DELETE /v1/vaults/:slug/paths/*path`)
- * through the real Hono app (`app.fetch` via `app.request`), the real
- * `safeJoin`, and a real indexer (fake embedder, real LanceDB) on a tmpdir
- * vault, so index effects are asserted on the real store. Also pins that the
- * removed per-type list and delete routes fall through to the JSON 404.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -189,7 +181,6 @@ describe("DELETE /v1/vaults/:slug/paths/*path", () => {
   });
 
   describe("path validation: each case is rejected and removes nothing", () => {
-    /** Everything the vault holds before the request, for the "nothing removed" check. */
     function seed(fx: HttpFixture): string[] {
       put(fx.vaultRoot, "keep.md");
       put(fx.vaultRoot, "real/keep.md");
@@ -216,8 +207,6 @@ describe("DELETE /v1/vaults/:slug/paths/*path", () => {
       ["an over-length path", `${"a".repeat(1100)}.md`, 400, "invalid_path"],
       ["a symlink in the chain", "link/keep.md", 400, "invalid_path"],
       ["a symlink as the target", "link?recursive=true", 400, "invalid_path"],
-      // The URL parser resolves an (encoded) single-dot segment away, so this
-      // reaches no route at all.
       ["the vault root as `.`", "%2E?recursive=true", 404, "not_found"],
       ["the vault root as `./.`", "%2E%2F%2E", 400, "invalid_path"],
       ["the vault root as `./`", "%2E%2F?recursive=true", 400, "invalid_path"],

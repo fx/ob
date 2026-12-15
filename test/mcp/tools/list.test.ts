@@ -1,8 +1,3 @@
-/**
- * `list` tool (`ls`) — files and folders in one listing, the type filter,
- * `recursive: false`, paging, and input validation.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

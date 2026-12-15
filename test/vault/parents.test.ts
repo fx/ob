@@ -1,9 +1,3 @@
-/**
- * `ensureParents` / `removeCreatedParents` (owned-only parent folders) and
- * the `guarded` / `stagingInterior` containment helpers, on real tmpdir
- * trees.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -146,7 +140,6 @@ describe("stagingInterior", () => {
     ]) {
       await expect(stagingInterior(staging, target, op)).rejects.toThrow("staging root");
     }
-    // A handle that was not minted by `createdStagingRoot`, or was released.
     await expect(
       stagingInterior({ abs: stagingAbs }, join(stagingAbs, "a.md"), op),
     ).rejects.toThrow("staging root");

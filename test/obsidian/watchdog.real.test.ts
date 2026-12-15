@@ -1,18 +1,3 @@
-/**
- * Watchdog against a REAL filesystem tree.
- *
- * `watchdog.test.ts` drives every branch through the injected `WatchdogFs`;
- * this file exists so that surface cannot drift from real `fs` semantics —
- * at least one test per feature area (resolution, no-backlog tail, rotation
- * and truncation, tail-off, error dispositions, and stall detection) runs
- * against a real temporary tree through `defaultWatchdogFs`.
- *
- * The tree is a `Bun.tmpdirSync()`-style throwaway directory, built the way
- * the rest of this suite builds them (`mkdtempSync` under `os.tmpdir()`).
- * Timing still comes from the injected clock — no test here waits on real
- * wall-clock time.
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   appendFileSync,
@@ -69,7 +54,6 @@ interface Fixture {
   readonly driver: PollDriver;
   readonly lines: string[];
   readonly warns: string[];
-  /** Stall verdicts, in order. */
   readonly stalls: string[];
 }
 
@@ -106,8 +90,6 @@ describe("watchdog against a real filesystem", () => {
     const tree = makeTree();
     try {
       mkdirSync(join(tree.syncDir, "empty"), { recursive: true });
-      // A plain file among the sync entries: `readdir` returns it, and the
-      // scan must skip it (ENOTDIR on its `config.json`) rather than abort.
       writeFileSync(join(tree.syncDir, "loose.txt"), "ignored");
       seed(tree, "other", join(tree.root, "data", "vaults", "other"), "");
       const wanted = seed(tree, "bbb", tree.vaultPath, "");
@@ -153,7 +135,6 @@ describe("watchdog against a real filesystem", () => {
       await fx.driver.nextPoll();
       expect(fx.lines).toEqual(["Fully synced"]);
 
-      // A half-written line waits for its newline.
       await Bun.write(logPath, `${backlog}Fully synced\nDiscon`);
       await fx.driver.nextPoll();
       expect(fx.lines).toEqual(["Fully synced"]);
@@ -255,9 +236,6 @@ describe("watchdog against a real filesystem", () => {
       await fx.driver.settle();
       expect(fx.wd.snapshot().watchdog.state).toBe("armed");
 
-      // The file's real mtime is "now" in wall-clock terms, but the anchor is
-      // the injected clock's zero — so only `driver.advance()` can produce a
-      // verdict, and no real time is waited on.
       fx.driver.advance(299_999);
       await fx.driver.nextPoll();
       expect(fx.stalls).toEqual([]);
@@ -281,18 +259,11 @@ describe("watchdog against a real filesystem", () => {
       await fx.driver.settle();
       fx.driver.advance(299_000);
       appendFileSync(logPath, "Fully synced\n");
-      // Move the mtime explicitly. Activity is keyed on mtime and inode, never
-      // on size, and a filesystem with coarse timestamp granularity could
-      // otherwise land the append in the same tick as the file's creation —
-      // which would make this test pass or fail on the host's granularity
-      // rather than on the code under test.
       const st = statSync(logPath);
       utimesSync(logPath, st.atime, new Date(st.mtimeMs + 1_000));
       expect(fx.wd.lastActivityObservedAt()).toBe(0);
       await fx.driver.nextPoll();
       expect(fx.lines).toEqual(["Fully synced"]);
-      // The append is this child's activity, observed at the poll instant —
-      // the evidence `VaultChild` judges recovery by.
       expect(fx.wd.lastActivityObservedAt()).toBe(299_000);
 
       fx.driver.advance(299_999);

@@ -1,8 +1,3 @@
-/**
- * `append_file` tool — text append, binary rejection, missing-file rejection,
- * validation, indexed=true on Markdown append.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

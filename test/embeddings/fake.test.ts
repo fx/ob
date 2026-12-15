@@ -42,11 +42,7 @@ describe("buildHashEmbedder", () => {
     expect(await e.embed([])).toEqual([]);
   });
 
-  test("zero-vector input survives normalisation", async () => {
-    // Construct an input that hashes such that the random sequence would be
-    // zero — practically impossible at dim=64, but the path is tested
-    // explicitly via a tiny dim. We use map embedder for the deterministic
-    // zero case and assert hash embedder doesn't crash on tiny dim.
+  test("a dim-1 hash embedder returns one-element vectors", async () => {
     const e = buildHashEmbedder(1);
     const [v] = await e.embed(["abc"]);
     if (v === undefined) throw new Error("missing vec");

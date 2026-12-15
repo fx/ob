@@ -1,8 +1,3 @@
-/**
- * `search` tool — happy path with the deterministic fake embedder, validation,
- * unknown vault → vault_not_found.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +17,6 @@ test("search returns hits ranked by the fake embedder", async () => {
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
   writeFileSync(join(fx.vaultRoot, "coffee.md"), "# Coffee brewing methods\n");
   writeFileSync(join(fx.vaultRoot, "tea.md"), "# Tea steeping times\n");
-  // Trigger reindex so the embedder picks up the docs.
   await fx.indexer.reindex("v", "coffee.md");
   await fx.indexer.reindex("v", "tea.md");
   const r = await fx.callTool("search", { vault: "v", query: "how do I make pour over" });

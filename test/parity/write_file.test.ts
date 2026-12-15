@@ -15,7 +15,6 @@ test("write_file Markdown parity (indexed=true on both)", async () => {
   const fx = await makeParityFixture({ label: "p-wf-md" });
   cleanup.push(fx.stop);
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
-  // Drive both adapters with the same Markdown body.
   const mcp = await callMcp(fx, "write_file", {
     vault: "v",
     path: "via-mcp.md",
@@ -27,11 +26,9 @@ test("write_file Markdown parity (indexed=true on both)", async () => {
   });
   expect(mcp.isError).toBe(false);
   expect(rest.isError).toBe(false);
-  // Both surface `indexed` and `created`.
   expect((mcp.body as { indexed: boolean; created: boolean }).indexed).toBe(true);
   expect((mcp.body as { indexed: boolean; created: boolean }).created).toBe(true);
   expect((rest.body as { indexed: boolean; created: boolean }).indexed).toBe(true);
-  // Same response key set.
   const mcpKeys = Object.keys(mcp.body as object).sort();
   const restKeys = Object.keys(rest.body as object).sort();
   expect(mcpKeys).toEqual(restKeys);

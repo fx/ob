@@ -19,9 +19,6 @@ test("read_file Markdown parity (utf-8, JSON-shape match)", async () => {
   const mcp = await callMcp(fx, "read_file", { vault: "v", path: "x.md" });
   const rest = await callRestJson(fx, "GET", "/v1/vaults/v/files/x.md");
   expect(mcp.isError).toBe(false);
-  // REST JSON variant returns `{ path, content, frontmatter, mtimeMs, size,
-  // sha256 }`. MCP wraps with `encoding` + `contentType`. Strip those for
-  // the equality check.
   const mcpBody = mcp.body as Record<string, unknown>;
   expect(mcpBody.encoding).toBe("utf-8");
   const { encoding: _encoding, contentType: _contentType, ...stripped } = mcpBody;
@@ -54,8 +51,6 @@ test("read_file PDF text parity (MCP format:text vs REST JSON)", async () => {
   expect(rest.isError).toBe(false);
   const mcpBody = mcp.body as Record<string, unknown>;
   expect(mcpBody.encoding).toBe("utf-8");
-  // REST omits the MCP-only `encoding` field; everything else — including the
-  // `pdf` metadata and on-disk `size`/`sha256` — must be structurally equal.
   const { encoding: _encoding, ...stripped } = mcpBody;
   expect(stripped).toEqual(rest.body as Record<string, unknown>);
 });

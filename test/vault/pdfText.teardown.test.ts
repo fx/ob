@@ -1,14 +1,3 @@
-/**
- * `extractPdfMarkdown` — a failing pdf.js teardown must not mask the result.
- *
- * No real PDF makes `destroy()` throw, so we mock `unpdf` to hand back the
- * genuine document proxy with a throwing `destroy`. `mock.module` patches an
- * already-imported live binding, but Bun's `mock.restore()` does NOT undo a
- * module mock — so this test lives in its own file and restores the real
- * module in `afterAll` by re-mocking with the captured real exports, keeping
- * every other test file on the genuine implementation.
- */
-
 import { afterAll, expect, mock, test } from "bun:test";
 import * as unpdf from "unpdf";
 import { extractPdfMarkdown } from "../../src/vault/pdfText.ts";

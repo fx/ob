@@ -1,7 +1,3 @@
-/**
- * Tests for `src/obsidian/setup.ts`.
- */
-
 import { describe, expect, test } from "bun:test";
 import { createLogger } from "../../src/log.ts";
 import {
@@ -45,7 +41,7 @@ describe("ensureVaultSetup", () => {
 
   test("skips setup when already configured", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 0 }); // sync-status
+    sp.enqueue({ exitCode: 0 });
     await ensureVaultSetup(FAKE_VAULT, { spawner: sp, logger: silentLog, sleep: noSleep });
     expect(sp.calls).toHaveLength(1);
     expect(sp.calls[0]?.args[0]).toBe("sync-status");
@@ -53,8 +49,8 @@ describe("ensureVaultSetup", () => {
 
   test("runs sync-setup when not configured (success on first try)", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status: not configured
-    sp.enqueue({ exitCode: 0 }); // sync-setup: success
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     await ensureVaultSetup(FAKE_VAULT, { spawner: sp, logger: silentLog, sleep: noSleep });
     expect(sp.calls).toHaveLength(2);
     expect(sp.calls[1]?.args).toEqual(["sync-setup", "--vault", "v", "--path", "/tmp/v"]);
@@ -81,27 +77,24 @@ describe("ensureVaultSetup", () => {
 
   test("retries with backoff and succeeds on attempt 4", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status
-    sp.enqueue({ exitCode: 1 }); // attempt 1
-    sp.enqueue({ exitCode: 1 }); // attempt 2
-    sp.enqueue({ exitCode: 1 }); // attempt 3
-    sp.enqueue({ exitCode: 0 }); // attempt 4
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 0 });
     const sleeps: number[] = [];
     const sleep = async (ms: number): Promise<void> => {
       sleeps.push(ms);
     };
     await ensureVaultSetup(FAKE_VAULT, { spawner: sp, logger: silentLog, sleep });
     expect(sp.calls).toHaveLength(5);
-    // Backoff windows are now sliced into ≤250ms chunks for prompt stop-signal
-    // handling, so the sleep callback receives 4 + 8 + 16 = 28 calls instead
-    // of 3. Total wait per window is unchanged: 1_000 + 2_000 + 4_000 = 7_000.
     expect(sleeps.reduce((a, b) => a + b, 0)).toBe(7_000);
     expect(sleeps.every((ms) => ms <= 250)).toBe(true);
   });
 
   test("throws SetupPermanentError after 5 attempts", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status
+    sp.enqueue({ exitCode: 1 });
     for (let i = 0; i < 5; i++) sp.enqueue({ exitCode: 1 });
     let err: unknown;
     try {
@@ -115,7 +108,7 @@ describe("ensureVaultSetup", () => {
     }
     expect(err).toBeInstanceOf(SetupPermanentError);
     expect((err as SetupPermanentError).attempts).toBe(5);
-    expect(sp.calls).toHaveLength(6); // 1 sync-status + 5 sync-setup
+    expect(sp.calls).toHaveLength(6);
   });
 
   test("respects custom obBin", async () => {
@@ -132,9 +125,9 @@ describe("ensureVaultSetup", () => {
 
   test("respects custom backoff (maxAttempts=2)", async () => {
     const sp = createFakeSpawner();
-    sp.enqueue({ exitCode: 1 }); // sync-status
-    sp.enqueue({ exitCode: 1 }); // attempt 1
-    sp.enqueue({ exitCode: 1 }); // attempt 2
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 1 });
+    sp.enqueue({ exitCode: 1 });
     let err: unknown;
     try {
       await ensureVaultSetup(FAKE_VAULT, {

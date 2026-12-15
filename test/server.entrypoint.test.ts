@@ -1,11 +1,3 @@
-/**
- * Integration test for the `import.meta.main` guard at the bottom of
- * `src/server.ts`. The guard cannot be reached by importing the module from
- * a unit test (Bun sets `import.meta.main` based on the program entrypoint),
- * so we drive it the way it's actually used: by spawning `bun src/server.ts`
- * as a child process and observing its behavior.
- */
-
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +33,6 @@ async function readUntilListening(
       const { value, done } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
-      // The logger emits "server listening" with a port field as JSON-per-line.
       const line = buf.split("\n").find((l) => l.includes('"server listening"'));
       if (line !== undefined) {
         const parsed = JSON.parse(line) as { port?: number };
@@ -89,7 +80,6 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
     await s.stop();
-    // SIGTERM-driven shutdown should yield exit code 0.
     expect(s.proc.exitCode).toBe(0);
   }, 15_000);
 

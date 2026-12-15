@@ -37,9 +37,6 @@ describe("safeJoin", () => {
   });
 
   test("rejects a path that resolves to the vault root itself", () => {
-    // Dot-only paths survive `assertSafeRelativePath` but resolve to the root;
-    // the root is never a valid target (it would let a recursive delete wipe
-    // the whole vault), so `safeJoin` rejects it.
     expect(() => safeJoin(root, "./")).toThrow(InvalidPathError);
     expect(() => safeJoin(root, ".")).toThrow(InvalidPathError);
     expect(() => safeJoin(root, "./.")).toThrow(InvalidPathError);
@@ -50,7 +47,6 @@ describe("safeJoin", () => {
   });
 
   test("normalises a non-absolute root before joining", () => {
-    // safeJoin tolerates a relative root by resolving against cwd.
     const rel = "tmp/relative-root";
     const result = safeJoin(rel, "notes/x.md");
     expect(result).toBe(resolve(rel, "notes/x.md"));

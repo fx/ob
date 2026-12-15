@@ -29,7 +29,6 @@ describe("GrepBody", () => {
     expect(ok({ pattern: "" })).toBe(false);
     expect(ok({ pattern: "a".repeat(MAX_GREP_PATTERN_CHARS) })).toBe(true);
     expect(ok({ pattern: "a".repeat(MAX_GREP_PATTERN_CHARS + 1) })).toBe(false);
-    // 1024 astral characters: 2048 UTF-16 units, still 1024 characters.
     expect(ok({ pattern: "😀".repeat(MAX_GREP_PATTERN_CHARS) })).toBe(true);
     expect(ok({ pattern: "😀".repeat(MAX_GREP_PATTERN_CHARS + 1) })).toBe(false);
     expect(ok({ pattern: 5 })).toBe(false);
@@ -51,7 +50,6 @@ describe("GrepBody", () => {
   test("prefix is bounded in UTF-8 bytes", () => {
     expect(ok({ pattern: "x", prefix: "a".repeat(MAX_GREP_PREFIX_BYTES) })).toBe(true);
     expect(ok({ pattern: "x", prefix: "a".repeat(MAX_GREP_PREFIX_BYTES + 1) })).toBe(false);
-    // 400 three-byte characters: 1200 bytes.
     expect(ok({ pattern: "x", prefix: "€".repeat(400) })).toBe(false);
   });
 

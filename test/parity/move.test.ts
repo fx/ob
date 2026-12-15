@@ -1,11 +1,3 @@
-/**
- * REST ↔ MCP parity for `move` / `POST /v1/vaults/:slug/paths/*path:move`
- * and `copy` / `…:copy`: on one fixture vault, reset to the same state
- * before each adapter's call, the two return identical payloads and leave
- * identical results; every service-core failure carries the same `code`.
- * Input-validation failures are adapter-specific and asserted per adapter.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +18,6 @@ async function fixture(label: string): Promise<McpFixture> {
   return fx;
 }
 
-/** Reset the vault to exactly `files`, indexing every Markdown file. */
 async function reset(fx: McpFixture, files: Record<string, string>): Promise<void> {
   for (const p of await fx.indexer.indexedPaths("v", "")) await fx.indexer.drop("v", p);
   rmSync(fx.vaultRoot, { recursive: true, force: true });
@@ -210,7 +201,6 @@ test("input validation is adapter-specific", async () => {
   const fx = await fixture("p-mvcp-val");
   await reset(fx, { "a.md": "A" });
   for (const tool of ["move", "copy"] as const) {
-    // MCP: every schema failure is invalid_input.
     for (const args of [
       { vault: "v", path: "a.md" },
       { vault: "v", path: "a.md", destination: "b.md", extra: true },
@@ -218,7 +208,6 @@ test("input validation is adapter-specific", async () => {
     ]) {
       expect(code((await callMcp(fx, tool, args)).body)).toBe("invalid_input");
     }
-    // REST: a schema failure is invalid_input, an unparseable body invalid_body.
     const url = `/v1/vaults/v/paths/a.md:${tool}`;
     expect(code((await restPost(fx, url, { destination: "b.md", extra: true })).body)).toBe(
       "invalid_input",

@@ -185,7 +185,7 @@ changes:
   - id: "0023"
     name: zero-code-comments
     path: changes/0023-zero-code-comments.md
-    description: Zero code comments in tracked code and config files, enforced by ast-grep plus one git grep pattern, both run by `bun run lint` and the Pages workflow; inline suppressions replaced by typed code or biome.json settings; knowledge worth keeping moved into the owning specs. No behaviour change.
+    description: Zero code comments in tracked code and config files, enforced by ast-grep plus two git grep checks, all run by `bun run lint` and the Pages workflow; inline suppressions replaced by typed code or biome.json settings; knowledge worth keeping moved into the owning specs. No behaviour change.
     spec: architecture
     status: draft
     depends_on: []

@@ -1,16 +1,3 @@
-/**
- * The one indexable-path rule, end to end through the real indexer
- * (Vault Indexer › Indexable paths, Initial scan, Public surface):
- *
- * - the startup sweep drops rows the rule rejects, before the vault is ready;
- * - `reindex` applies the rule itself, resolving `{ indexed }`, and rejects
- *   when the index could not be updated (embedder or store failure);
- * - `dropHidden` removes rows under hidden names and nothing else;
- * - the scanner, the watcher, and `reindex` agree on one table of paths.
- *
- * Everything runs on real tmpdir vaults and a real LanceDB store.
- */
-
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,7 +76,6 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 
   }
 }
 
-/** A fresh data dir whose vault root exists, plus a recorder of every embedded text. */
 function fixtureDirs(label: string): { dataDir: string; root: string; outside: string } {
   const dataDir = mkdtempSync(join(tmpdir(), `ob-indexable-${label}-`));
   const root = join(dataDir, "vaults", "v");
@@ -114,7 +100,6 @@ function countingEmbedder(): Embedder & { texts: string[] } {
   };
 }
 
-/** Persist one row per path, as an earlier version could have written them. */
 async function seedRows(dataDir: string, paths: readonly string[]): Promise<void> {
   const store = await openVaultStore({ dataDir, slug: "v", dim: DIM });
   for (const path of paths) {
@@ -135,8 +120,6 @@ async function seedRows(dataDir: string, paths: readonly string[]): Promise<void
     ]);
   }
   store.close();
-  // Without a current sidecar the pipeline-version check would drop the
-  // table itself; the sweep is what is under test.
   writePipelineVersion(dataDir, PIPELINE_VERSION);
 }
 
@@ -220,7 +203,6 @@ describe("startup sweep", () => {
         const real = await openVaultStore({ dataDir, slug: "v", dim: DIM });
         return {
           ...real,
-          // `hydrateCounters` swallows its own failure; the sweep warns.
           fingerprints: async () => {
             throw "listing unavailable";
           },
@@ -246,7 +228,6 @@ describe("startup sweep", () => {
           ...real,
           fingerprints: async () => {
             calls++;
-            // Call 1 is `hydrateCounters`, call 2 the sweep.
             if (calls === 2) throw new Error("boom");
             return real.fingerprints();
           },
@@ -267,7 +248,6 @@ describe("reindex applies the rule and reports it", () => {
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
     expect(await indexer.reindex("v", "a.md")).toEqual({ indexed: true });
-    // Rows for `ref.md` from before it became a symlink.
     writeFileSync(join(root, "ref.md"), "# Ref\n\nlocal");
     await indexer.reindex("v", "ref.md");
     rmSync(join(root, "ref.md"));
@@ -327,7 +307,6 @@ describe("reindex applies the rule and reports it", () => {
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
-    // Indexed first, so the drop below has rows and really calls the store.
     await indexer.reindex("v", "a.md");
     fail = true;
     await expect(indexer.reindex("v", "a.md")).rejects.toThrow("store down");
@@ -365,8 +344,6 @@ describe("dropHidden", () => {
       },
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
-    // A row under a hidden name can only exist if something wrote it
-    // directly; the sweep ran before this, so write it now.
     await (store as VaultStore).upsert("proj/.drafts/x.md", [
       {
         path: "proj/.drafts/x.md",
@@ -399,11 +376,6 @@ describe("dropHidden", () => {
 });
 
 describe("the scanner, the watcher, and reindex agree", () => {
-  /**
-   * One table of paths: `true` = indexable. Hidden paths are excluded from
-   * `reindex` (its path validation refuses them) but must be refused by the
-   * scan and the watcher too.
-   */
   const TABLE: readonly (readonly [string, boolean])[] = [
     ["a.md", true],
     ["UPPER.MD", true],
@@ -464,11 +436,9 @@ describe("the scanner, the watcher, and reindex agree", () => {
     await w.ready();
     seed(root, outside);
     await waitFor(() => events.filter((e) => e.kind === "upsert").length >= expected.length);
-    // Let any straggling (wrongly followed) events land before asserting.
     await new Promise<void>((r) => setTimeout(r, 300));
     const upserts = events.filter((e) => e.kind === "upsert").map((e) => e.relPath);
     expect([...new Set(upserts)].sort()).toEqual(expected);
-    // Nothing below the symlinked folder or the hidden folder is reported.
     expect(events.some((e) => e.relPath.startsWith("linkdir/"))).toBe(false);
     expect(events.some((e) => e.relPath.startsWith(".hidden"))).toBe(false);
   }, 20_000);
@@ -483,7 +453,6 @@ describe("the real watcher drops rows when a note becomes non-indexable", () => 
     const indexer = await start(dataDir, { embedder });
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(await indexer.indexedPaths("v", "")).toEqual(["notes/a.md"]);
-    // Replace atomically, as a sync client would: link elsewhere, rename over.
     symlinkSync(join(outside, "secret.md"), join(root, "notes", ".tmp-link"));
     renameSync(join(root, "notes", ".tmp-link"), join(root, "notes", "a.md"));
     await waitFor(async () => (await indexer.indexedPaths("v", "")).length === 0);
@@ -509,16 +478,10 @@ describe("the real watcher drops rows when a note becomes non-indexable", () => 
 describe("a drop decided from an earlier check never deletes fresh rows", () => {
   test("startup sweep: a note recreated as indexable between the sweep's check and its drop keeps its rows", async () => {
     const { dataDir, root } = fixtureDirs("race-sweep");
-    // Rows for a note deleted while ob was stopped: the sweep's check finds
-    // nothing there and decides to drop.
     await seedRows(dataDir, ["notes/a.md"]);
     let recreated = false;
     const sweepCalls: string[] = [];
     const indexer = await start(dataDir, {
-      // The seam between the sweep's check and its pipeline call: a writer
-      // recreates the note right then. The sweep runs before the scan, so
-      // what its own call did is recorded here (the scan would re-add rows
-      // either way, which is why rows at ready alone would prove nothing).
       buildPipeline: (deps, opts) => {
         const real = buildPipeline(deps, opts);
         return {
@@ -542,8 +505,6 @@ describe("a drop decided from an earlier check never deletes fresh rows", () => 
       },
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
-    // The drop re-checked under the pipeline lock and kept (indexed) the note;
-    // nothing dropped it on the strength of the earlier check.
     expect(sweepCalls).toEqual(["upsert:true"]);
     expect(await indexer.indexedPaths("v", "")).toEqual(["notes/a.md"]);
     const hits = await indexer.search("v", "RECREATED", { filter: { pathPrefix: "notes/a.md" } });
@@ -554,8 +515,6 @@ describe("a drop decided from an earlier check never deletes fresh rows", () => 
     const { dataDir, root } = fixtureDirs("race-watch");
     let emit: ((ev: WatcherEvent) => void) | undefined;
     const indexer = await start(dataDir, {
-      // A watcher we drive: it reports `a.md` as removed (its classification
-      // ran while the note was gone) only after a writer recreated it.
       startWatcher: (_root, onEvent): WatcherHandle => {
         emit = onEvent;
         return { ready: async () => undefined, lastError: () => null, stop: async () => undefined };
@@ -571,7 +530,6 @@ describe("a drop decided from an earlier check never deletes fresh rows", () => 
     });
     await waitFor(() => indexer.status("v")?.pending === 0);
     expect(await indexer.indexedPaths("v", "")).toEqual(["a.md"]);
-    // A remove for a path that really is gone still drops.
     rmSync(join(root, "a.md"));
     (emit as (ev: WatcherEvent) => void)({
       kind: "remove",
@@ -599,7 +557,6 @@ describe("a drop decided from an earlier check never deletes fresh rows", () => 
 });
 
 describe("a drop of a path with no rows commits nothing", () => {
-  /** The table's current version, from a fresh connection. */
   async function version(dataDir: string): Promise<number> {
     const db = await lancedb.connect(join(dataDir, "lancedb"));
     try {
@@ -630,23 +587,19 @@ describe("a drop of a path with no rows commits nothing", () => {
       },
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
-    // Make the table exist with one row, so versions can be read.
     writeFileSync(join(root, "n.md"), "# N\n\nbody");
     await indexer.reindex("v", "n.md");
-    // Let the watcher's own (debounced) event for `n.md` land first.
     await new Promise((r) => setTimeout(r, 600));
     await waitFor(() => indexer.status("v")?.pending === 0);
     const before = await version(dataDir);
     writeFileSync(join(root, "img.png"), "PNG");
     expect(await indexer.reindex("v", "img.png")).toEqual({ indexed: false });
     await indexer.drop("v", "never-indexed.md");
-    // A watcher event for an attachment: classified non-indexable, dropped.
     writeFileSync(join(root, "logo.png"), "PNG");
     await new Promise((r) => setTimeout(r, 600));
     await waitFor(() => indexer.status("v")?.pending === 0);
     expect(drops).toEqual([]);
     expect(await version(dataDir)).toBe(before);
-    // Rows written outside the pipeline are found by the same check and go.
     await (store as VaultStore).upsert("img.png", [
       {
         path: "img.png",

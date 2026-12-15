@@ -1,8 +1,3 @@
-/**
- * `write_file` tool — Markdown utf-8, raw text, base64 binary, validation,
- * frontmatter on non-Markdown rejected by the service core.
- */
-
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

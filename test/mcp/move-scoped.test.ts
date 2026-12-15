@@ -1,11 +1,3 @@
-/**
- * Move and copy in a scoped MCP session (MCP Server › Session scoping;
- * Link rewriting › Notes scanned): links resolve over the WHOLE vault, only
- * notes inside the scope are rewritten, nothing outside the scope is written,
- * every reported path is scope-relative, indexability is judged on the
- * vault-relative path, and scoped and unscoped calls share one lock per file.
- */
-
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,10 +44,7 @@ describe("scoped move", () => {
       indexed: true,
       links: { updated: [{ path: "n.md", links: 1, indexed: true }], failed: [] },
     });
-    // From the scope, `[[x]]` would now find `b/x.md` (fewer segments) — a file
-    // outside the scope — so it is qualified with its vault path (content).
     expect(read(fx.root, "agents/a/n.md")).toBe("[[agents/a/sub/x]]");
-    // The note outside the scope is neither modified nor reported.
     expect(read(fx.root, "other/n3.md")).toBe("[[agents/a/x]]");
     expect(JSON.stringify(res)).not.toContain("agents");
     expect(fx.indexed.has("agents/a/sub/x.md")).toBe(true);
@@ -115,7 +104,6 @@ describe("one lock per file, scoped or not", () => {
     const fx = makeVaultFixture();
     put(fx.root, "agents/a/x.md", "alpha");
     const deps = scoped(fx, "agents/a");
-    // Unscoped key held → the scoped patch waits.
     let release!: () => void;
     const held = withPathLock(
       pathLockKey(fx.root, "agents/a/x.md"),
@@ -134,7 +122,6 @@ describe("one lock per file, scoped or not", () => {
     expect(patched).toBe(false);
     release();
     await Promise.all([held, patch]);
-    // Scoped key held → the unscoped move waits.
     let release2!: () => void;
     const held2 = withPathLock(
       pathLockKey(join(fx.root, "agents", "a"), "x.md"),

@@ -54,8 +54,8 @@ describe("isTextPath", () => {
       "toml",
       "html",
       "xml",
-      "svg", // image/svg+xml — `+xml` structured-suffix variant
-      "geojson", // application/geo+json — `+json` structured-suffix variant
+      "svg",
+      "geojson",
     ]) {
       expect(isTextPath(`a.${ext}`)).toBe(true);
     }

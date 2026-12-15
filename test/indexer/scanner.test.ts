@@ -50,8 +50,6 @@ describe("isMarkdownFile", () => {
 });
 
 describe("isIndexablePath", () => {
-  // One real tree for the whole table: the filesystem half of the predicate
-  // is judged with `lstat`, never following a link.
   const root = tmpRoot();
   const outside = tmpRoot();
   writeMd(outside, "target.md");
@@ -117,10 +115,8 @@ describe("walkVault", () => {
     expect(files).toEqual([]);
   });
 
-  test("non-files (e.g. symlink to dir) are skipped — sanity over fs.Dirent", () => {
+  test("a single regular note is walked exactly once", () => {
     const root = tmpRoot();
-    // Use a regular file so we exercise the entry.isFile() path; the
-    // explicit non-file branch is defensive against odd fs entries.
     writeMd(root, "a.md");
     const files = Array.from(walkVault(root));
     expect(files.length).toBe(1);
@@ -134,7 +130,6 @@ describe("readIndexable", () => {
     const root = tmpRoot();
     writeMd(root, "notes/a.md", "# inside");
     expect(await readIndexable(root, "notes/a.md")).toBe("# inside");
-    // The parent becomes a symlink after the open: the re-check refuses.
     const swapped = await readIndexable(root, "notes/a.md", {
       afterOpen: async () => {
         renameSync(join(root, "notes"), join(root, "notes-real"));
@@ -142,7 +137,6 @@ describe("readIndexable", () => {
       },
     });
     expect(swapped).toBeNull();
-    // A different file now at the path: its identity no longer matches.
     const root2 = tmpRoot();
     writeMd(root2, "a.md", "# first");
     const replaced = await readIndexable(root2, "a.md", {
@@ -152,7 +146,6 @@ describe("readIndexable", () => {
       },
     });
     expect(replaced).toBeNull();
-    // Gone after the open, or turned into a FIFO: skipped, nothing blocks.
     const root3 = tmpRoot();
     writeMd(root3, "a.md");
     writeMd(root3, "b.md");
@@ -216,7 +209,6 @@ describe("scanVault", () => {
           seen.push(content);
         },
         {
-          // A seam after the walk and the rule check, before the read.
           lookupFingerprint: async () => {
             if (swap === "leaf") {
               rmSync(join(root, "notes", "a.md"));
@@ -252,8 +244,6 @@ describe("scanVault", () => {
     writeMd(root, "a.md");
     writeMd(root, "b.md");
     const seen: string[] = [];
-    // One worker: `a.md` is processed first (the walk lists one directory's
-    // entries together), and removes `b.md`, which the walk already listed.
     const summary = await scanVault(
       root,
       async (file) => {
@@ -313,12 +303,9 @@ describe("scanVault", () => {
         processed++;
       },
       {
-        // Force-disable the cheap mtime gate so the scanner has to fall
-        // through to the read+hash path. With matching sha, a.md is
-        // skipped at the content gate.
         statMtimeMs: async () => 0,
         readFile: async (p) => (p.endsWith("a.md") ? "same" : "different"),
-        sha256: (c) => c, // Trivial: content === sha for this test.
+        sha256: (c) => c,
         lookupFingerprint: async (rel) =>
           rel === "a.md" ? { mtimeMs: 1, sha256: "same" } : undefined,
       },
@@ -339,7 +326,6 @@ describe("scanVault", () => {
         return "";
       },
       statMtimeMs: async () => 42,
-      // mtime matches → no read, no hash, just skip.
       lookupFingerprint: async () => ({ mtimeMs: 42, sha256: "anything" }),
     });
     expect(reads).toBe(0);
@@ -387,9 +373,6 @@ describe("scanVault", () => {
     const root = tmpRoot();
     writeMd(root, "a.md", "content");
     let processed = 0;
-    // No statMtimeMs override → covers the defaultStatMtime path. The
-    // file's real mtime won't match our fake fingerprint mtime (1), so
-    // the scanner falls through to read+hash and processes the file.
     const summary = await scanVault(
       root,
       async () => {

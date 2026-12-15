@@ -95,7 +95,6 @@ describe("buildEmbedder", () => {
         baseConfig({
           embeddingProvider: "openai",
           embeddingModel: "m",
-          // openaiApiKey intentionally absent
         }),
       );
     } catch (e) {

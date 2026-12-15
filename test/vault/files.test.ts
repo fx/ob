@@ -31,10 +31,8 @@ describe("readFile", () => {
     await expect(readFile(fx.deps, fx.slug, "nope.md")).rejects.toBeInstanceOf(DocNotFoundError);
   });
 
-  test("non-ENOENT stat error propagates", async () => {
+  test("reading a directory is an error, not doc-not-found", async () => {
     const fx = makeVaultFixture();
-    // Create a directory at the path and try to readFile — that's EISDIR
-    // (or ENOENT on stat — depends on platform). Either way, not Doc-404.
     await fs.mkdir(join(fx.root, "isadir"), { recursive: true });
     let err: unknown;
     try {
@@ -64,8 +62,6 @@ describe("writeFile", () => {
     const fx = makeVaultFixture();
     const abs = join(fx.root, "n.md");
     const realStat = fs.stat.bind(fs);
-    // No on-disk fixture fails `stat` but not the preceding `lstat` for every
-    // user, so inject an EIO for the target alone.
     const stat = spyOn(fs, "stat").mockImplementation(((p: Parameters<typeof fs.stat>[0]) => {
       if (p === abs) {
         return Promise.reject(Object.assign(new Error("EIO: i/o error"), { code: "EIO" }));
@@ -118,7 +114,6 @@ describe("writeFile", () => {
     });
     expect(result.indexed).toBe(false);
     expect(result.contentType).toBe("image/png");
-    // Every written path is handed to `reindex`, which applies the rule.
     expect(fx.calls.reindex).toEqual([{ slug: "v", path: "attachments/x.png" }]);
   });
 
@@ -296,7 +291,6 @@ describe("patchFile", () => {
   });
 
   test("empty `old` for an edit triggers patch_no_match path", async () => {
-    // Schema rejects this at the adapter, but core defends in depth.
     const fx = makeVaultFixture();
     writeFileSync(join(fx.root, "x.md"), "abc\n");
     await expect(
@@ -306,10 +300,7 @@ describe("patchFile", () => {
 
   test("non-ENOENT read error propagates", async () => {
     const fx = makeVaultFixture();
-    // mkdir at the path to provoke EISDIR on readFile.
     await fs.mkdir(join(fx.root, "isadir"), { recursive: true });
-    // The path needs to be considered text by isTextPath, so use .txt
-    // Move the dir to a .txt name.
     await fs.rename(join(fx.root, "isadir"), join(fx.root, "isadir.txt"));
     let err: unknown;
     try {
@@ -394,7 +385,6 @@ describe("indexer failure is non-fatal post-disk", () => {
       content: "# hi",
     });
     expect(result.indexed).toBe(false);
-    // Disk write happened.
     expect(readFileSync(join(fx.root, "x.md"), "utf8")).toBe("# hi");
   });
 
@@ -471,8 +461,6 @@ describe("symlink-escape rejection", () => {
   });
 
   test("symlink-escape check is a no-op for paths that don't exist", async () => {
-    // Creating a brand-new file under a clean tree must succeed even
-    // though `lstat` returns ENOENT for the leaf.
     const fx = makeVaultFixture();
     await writeFile(fx.deps, fx.slug, "fresh/path.md", { kind: "markdown", content: "x" });
     expect(readFileSync(join(fx.root, "fresh/path.md"), "utf8")).toBe("x");
@@ -500,8 +488,6 @@ describe("concurrent mutating calls (LUuG)", () => {
     const b = appendFile(fx.deps, fx.slug, "n.md", new TextEncoder().encode("DEF"));
     await Promise.all([a, b]);
     const final = readFileSync(join(fx.root, "n.md"), "utf8");
-    // Either patch-then-append (ABCDEF) or append-then-patch (no match,
-    // throws). The lock guarantees ONE of those serialisations.
     expect([final]).toContain("ABCDEF");
   });
 });

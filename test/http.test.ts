@@ -30,7 +30,6 @@ interface HealthzBody {
   }>;
 }
 
-/** A Config whose only interesting field is the `/healthz` sync threshold. */
 function configWithThreshold(healthzFailureThreshold: number): Config {
   return {
     obsidianAuthToken: undefined,
@@ -59,7 +58,6 @@ function readyIndexer(slug: string): IndexerStatus {
   };
 }
 
-/** Minimal `Indexer` whose only meaningful method for `/readyz` is `list()`. */
 function fakeIndexer(statuses: IndexerStatus[]): Indexer {
   return {
     list: () => statuses.slice(),
@@ -95,10 +93,6 @@ describe("buildHttpApp", () => {
   });
 
   test("buildHttpApp builds a default silent logger when none is passed", async () => {
-    // No-logger path. The default `silentWrite` fires when the access-log
-    // middleware tries to emit, but the logger is at error-level so the
-    // info call is filtered. We exercise `silentWrite` via a 500 path —
-    // mount /v1 routes with a fake indexer that throws.
     const app = buildHttpApp({
       supervisor: {
         list: () => [makeVaultStatus({ slug: "v" })],
@@ -165,8 +159,6 @@ describe("buildHttpApp", () => {
   });
 
   test("GET /readyz holds at 503 when a configured vault's indexer has not registered", async () => {
-    // The hole this closes: an unregistered indexer used to be simply absent
-    // from `indexers`, so it could not hold the response at 503.
     const app = buildHttpApp({
       supervisor: fakeSupervisor([makeVaultStatus({ slug: "v" })]),
       indexer: fakeIndexer([]),
@@ -214,8 +206,6 @@ describe("buildHttpApp", () => {
   });
 
   test("GET /readyz arrays are configuration-ordered and positionally correlatable", async () => {
-    // The indexer deliberately reports its vaults in the opposite order and
-    // omits one; both arrays must still come back in configuration order.
     const app = buildHttpApp({
       supervisor: fakeSupervisor([
         makeVaultStatus({ slug: "alpha" }),
@@ -258,7 +248,6 @@ describe("buildHttpApp", () => {
   });
 
   test("GET /healthz stays 200 while /readyz reports 503 for a transient reconnect", async () => {
-    // Retrying, below the threshold: not ready, but not a liveness failure.
     const app = buildHttpApp({
       supervisor: fakeSupervisor([
         makeVaultStatus({ slug: "v", state: "starting", pid: null, consecutiveFailures: 2 }),

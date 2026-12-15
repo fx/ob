@@ -67,8 +67,6 @@ describe("assertSafeRelativePath", () => {
   });
 
   test("`.` (current directory) segments are tolerated", () => {
-    // Single-dot segments are no-ops in path resolution; rejecting them
-    // would be over-strict.
     expect(assertSafeRelativePath("./a.md")).toBe("./a.md");
   });
 
@@ -87,7 +85,6 @@ describe("assertSafeRelativePath", () => {
   });
 
   test("multi-byte chars count toward the byte ceiling", () => {
-    // Each '日' is 3 bytes UTF-8. 350 chars = 1050 bytes, just over.
     const tooLong = "日".repeat(350);
     expect(() => assertSafeRelativePath(tooLong)).toThrow(InvalidPathError);
   });
@@ -110,7 +107,6 @@ describe("typed error classes", () => {
   test("ERROR_CODES is the canonical closed set with no duplicates", () => {
     const set = new Set(ERROR_CODES);
     expect(set.size).toBe(ERROR_CODES.length);
-    // The exact members are the contract — every adapter relies on these.
     expect(set.has("vault_not_found")).toBe(true);
     expect(set.has("not_found")).toBe(true);
     expect(set.has("invalid_input")).toBe(true);
@@ -142,9 +138,7 @@ describe("typed error classes", () => {
       new AlreadyExistsError("p"),
     ];
     const codes = instances.map((e) => e.code);
-    // Every code is in the closed set.
     for (const c of codes) expect(ERROR_CODES).toContain(c);
-    // Every class produces a distinct code (no class shares).
     expect(new Set(codes).size).toBe(codes.length);
   });
 
@@ -237,9 +231,6 @@ describe("typed error classes", () => {
   });
 
   test("ERROR_CODES contents match every class's `code`", () => {
-    // Touch the const array a second time so the static init line is on
-    // the hot path even if Bun's coverage instrumenter elides repeated
-    // imports.
     const expected = [
       new VaultNotFoundError("v").code,
       new DocNotFoundError("p").code,

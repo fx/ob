@@ -15,18 +15,12 @@ test("vault_status parity (success)", async () => {
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
   const mcp = await callMcp(fx, "vault_status", { vault: "v" });
   const rest = await callRestJson(fx, "GET", "/v1/vaults/v");
-  // Assert success on both adapters BEFORE comparing bodies — body
-  // equality on its own would let two matching error envelopes pass as
-  // "parity" on what is supposed to be the happy path.
   expect(mcp.isError).toBe(false);
   expect(rest.status).toBe(200);
   expect(mcp.body).toEqual(rest.body);
 });
 
 test("the new sync-status fields reach /readyz, both REST vault routes, and MCP alike", async () => {
-  // Spec scenario "Status fields reach every surface": all four surfaces
-  // MUST report identical `consecutiveFailures`, `lastSyncActivityAt` and
-  // `watchdog` values.
   const fx = await makeParityFixture({ label: "p-vs-wd" });
   cleanup.push(fx.stop);
   await waitFor(() => fx.indexer.status("v")?.state === "ready");

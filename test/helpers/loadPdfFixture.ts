@@ -1,13 +1,3 @@
-/**
- * Load a hand-crafted PDF fixture from `test/fixtures/pdf/` as a standalone
- * `Uint8Array`.
- *
- * The bytes are copied into a fresh view (not a subarray of Node's pooled
- * `Buffer`) so callers get an isolated buffer with a zero offset — the shape
- * the vault/service code and REST byte comparisons expect. Fixtures are built
- * by `test/fixtures/pdf/build.ts`.
- */
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 

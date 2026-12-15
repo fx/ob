@@ -117,7 +117,6 @@ describe("SearchBody", () => {
     }
     expect(err).toBeDefined();
     const msg = (err as Error).message;
-    // Zod's default error embeds the enum's allowed values.
     expect(msg).toContain("hybrid");
     expect(msg).toContain("vector");
     expect(msg).toContain("fts");

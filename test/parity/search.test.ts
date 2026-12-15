@@ -25,9 +25,6 @@ test("search parity (deterministic fake embedder, same hits)", async () => {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(args),
   });
-  // Assert success on both adapters BEFORE comparing bodies — body
-  // equality on its own would let two matching error envelopes pass as
-  // "parity" even though the test is supposed to lock the success case.
   expect(mcp.isError).toBe(false);
   expect(rest.status).toBe(200);
   expect(mcp.body).toEqual(rest.body);
