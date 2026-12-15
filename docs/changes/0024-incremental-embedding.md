@@ -34,7 +34,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ### What this change owns
 
 - **One PR.** Everything below lands together.
-- **No interface or format change.** No REST, MCP or `Indexer` signature changes, no table schema change, no chunker change. `PIPELINE_VERSION` stays 2, so a binary from before this change can still open the store; it ignores the new sidecar.
+- **No interface or format change.** No REST, MCP or `Indexer` signature changes, no table schema change, no chunker change. `PIPELINE_VERSION` stays 2, so a binary from before this change can still open the store; it ignores the new sidecar. A rolled-back binary should keep the same model ([known limits](../specs/vault-indexer/index.md#pipeline)).
 - **Writes still wait.** A write still awaits its reindex before it responds, and the post-embedding freshness re-check stays as it is.
 - **Tests that pin the old behaviour change.** `test/indexer/pipeline.test.ts` "vector that the embedder didn't return is filled with a zero vector" pins the zero fill and is replaced by the wrong-count tests below. "upsert with empty content (no chunks) uses zero-vector fallback" stores no vector at all and is renamed to say what it checks. `test/indexer/index.test.ts` "scenario: dimension mismatch on open names both dims" keeps the same provider and model id, so it still expects the dimension error, now as the spec's "Same model id, different dimension" scenario.
 - **Docs outside `docs/`.** The README's `EMBEDDING_MODEL` row says that changing the model or the provider re-embeds every vault on the next start.
@@ -72,7 +72,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Known limits
 
-The spec's Design lists them: reuse is per exact `embed_text`, so an insertion near the top of a long section re-embeds the rest of that section (measured before this change on one note: 73 of 73 chunks); a server that swaps models behind an unchanged `EMBEDDING_MODEL` is not detected; and a model changed in the same restart as this upgrade is detected only through a dimension change.
+The spec's Design lists them: reuse is per exact `embed_text`, so an insertion near the top of a long section re-embeds the rest of that section (measured before this change on one note: 73 of 73 chunks); a server that swaps models behind an unchanged `EMBEDDING_MODEL` is not detected; a model changed in the same restart as this upgrade is detected only through a dimension change; and a binary from before this change, run with another model of the same dimension, leaves vectors that are reused under the old record.
 
 ### Non-Goals
 
