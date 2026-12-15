@@ -105,7 +105,7 @@ Every reindex of an [indexable](#indexable-paths) path does only the work its co
 - **Unchanged content.** When the file's `sha256` equals the one stored for the path, the reindex MUST stop before the note is chunked: no embedding call, no store write. The path's rows, their `mtime_ms`, `lastIndexedAt` and the chunk count stay as they were, the path still counts as a document, and the reindex resolves `{ indexed: true }`. If the stored fingerprint cannot be read, the reindex goes on as for changed content.
 - **Changed content.** The note is chunked, and a chunk whose `embed_text` is exactly the `embed_text` of a row stored for the same path MUST reuse that row's vector. Only the other chunks are sent to the embedder. All of the path's rows are then replaced in one write, as before. Nothing is reused across paths: `embed_text` starts with the path, so a moved or copied note is embedded in full.
 - A stored vector that is all zeros, or whose length is not the embedder's dimension, MUST NOT be reused; its chunk is embedded.
-- If the path's stored vectors cannot be read, nothing is reused: every chunk is embedded and the reindex completes as usual. The failed read does not fail the reindex and is not counted in `IndexerStatus.errors`.
+- If the path's stored vectors cannot be read, nothing is reused: every chunk is embedded and the reindex completes as usual. The failed read does not fail the reindex and is not counted in `IndexerStatus.errors`, but it MUST be logged at warn level with the vault, the path and the error, so a read that keeps failing, and the full re-embedding it causes, is visible.
 
 #### Scenario: Watcher event after an API write
 
@@ -126,7 +126,7 @@ Every reindex of an [indexable](#indexable-paths) path does only the work its co
 - **GIVEN** indexed `notes/a.md`, and a store that fails to read the stored vectors of `notes/a.md`
 - **WHEN** `notes/a.md` changes and is reindexed
 - **THEN** every chunk of `notes/a.md` is embedded and its rows are replaced
-- **AND** the reindex resolves `{ indexed: true }` and `IndexerStatus.errors` is unchanged
+- **AND** the reindex resolves `{ indexed: true }`, `IndexerStatus.errors` is unchanged, and a warning names the vault, `notes/a.md` and the error
 
 ### Chunker
 
@@ -172,9 +172,10 @@ vector        fixed_size_list<float32, DIM>
 - The indexer MUST record which embedding model built the store, in a second sidecar, `<DATA_DIR>/lancedb/.embedding_model`. The record holds the provider (`EMBEDDING_PROVIDER`) and the model id in effect (`EMBEDDING_MODEL`, or the provider's default when it is unset), and nothing else: it MUST NOT hold the base URL, an API key, or any other credential. It is replaced atomically, so it is never seen half-written. At startup the record is compared with the configured provider and model id:
   - **Same:** nothing is rebuilt for the model.
   - **Different:** every table in the store MUST be dropped, including the tables of vaults that are no longer configured, and each configured vault is rebuilt from its working tree. If the process stops after the drop and before the new record is written, the next start finds the old record and drops again.
-  - **Missing:** the current provider and model id are recorded and nothing is rebuilt for the model, so the first start after upgrading to a version that keeps the record does not re-embed every vault.
-  - **Unreadable or malformed:** the model is unknown and is treated as different.
-- Startup MUST run in this order: probe the embedder; refuse an on-disk pipeline version newer than the code's, before the model record is read or any table is touched; reconcile the pipeline version and the model record together, dropping whatever either requires; write both sidecars last. A failed probe or a refused version leaves both sidecars and every table as they were.
+  - **Missing:** the current provider and model id are adopted and nothing is rebuilt for the model, so the first start after upgrading to a version that keeps the record does not re-embed every vault. The record MUST be written only after every existing table of a configured vault has had its vector dimension checked against the embedder's. On a mismatch startup fails with the dimension error and the record stays missing.
+  - **Malformed:** a record that is read but does not hold a provider and a model id leaves the model unknown, and it is treated as different.
+  - **Read fails:** when a record exists but cannot be read (a permission or I/O error), startup MUST fail before any table is dropped or any sidecar written.
+- Startup MUST run in this order: probe the embedder; refuse an on-disk pipeline version newer than the code's, before the model record is read or any table is touched; read the model record; drop whatever a pipeline-version or model mismatch requires; write both sidecars last. A failed probe, a refused version, or a failed read of the record leaves both sidecars and every table as they were.
 - A vector index MUST be created on `vector` once a vault has ≥ 256 rows.
 - A full-text index MUST be created on `embed_text` once a vault has ≥ 256 rows. The tokenizer MUST be `simple` with `lowercase`, English `stem`, and `removeStopWords` enabled. See [Search relevance](#search-relevance) below.
 - Updates to a path MUST be performed as: `DELETE WHERE path = ?` then `INSERT` the new chunks. Updates MUST be transactional from the perspective of search (no partial result visible).
@@ -192,6 +193,20 @@ vector        fixed_size_list<float32, DIM>
 - **WHEN** the process starts with the provider and model that built the store
 - **THEN** the record is written with that provider and model id and no table is dropped
 - **AND** the initial scan makes no embedding call for notes that have not changed
+
+#### Scenario: First start after an upgrade, with a model of another dimension
+
+- **GIVEN** a store with 384-dim tables and no embedding-model record
+- **WHEN** the process starts with a model whose vectors are 1536-dim
+- **THEN** startup fails with `embedding dimension mismatch: table=384 provider=1536` and exits non-zero
+- **AND** no table is dropped, no row is written, and the record is still missing
+
+#### Scenario: Model record cannot be read
+
+- **GIVEN** a store with tables and an embedding-model record that exists but cannot be read
+- **WHEN** the process starts
+- **THEN** startup fails with an error naming the record
+- **AND** no table is dropped and neither sidecar changes
 
 #### Scenario: Same model id, different dimension
 
@@ -385,7 +400,7 @@ Known limits:
 
 - Reuse matches whole `embed_text`. Text inserted near the top of a long section moves the paragraph boundaries of every later chunk in that section, so all of them are embedded again. Changing the chunker to avoid this is a separate change.
 - The record identifies a model only by provider and model id. An OpenAI-compatible server that starts serving another model under the same `EMBEDDING_MODEL` is not detected unless the dimension changes; the operator signals such a switch by changing `EMBEDDING_MODEL`.
-- A model changed in the same restart as the upgrade that introduced the record is adopted as if it had built the store, because there is no record to compare with. It is caught only if its dimension differs, by the dimension check.
+- A model changed in the same restart as the upgrade that introduced the record is adopted as if it had built the store, because there is no record to compare with. It is caught only if its dimension differs, by the dimension check, which runs before the record is written so a wrong model is never recorded.
 
 ### Concurrency
 
@@ -403,7 +418,7 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 
 ### Startup and shutdown
 
-The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version and embedding-model sidecars are reconciled ([order](#lancedb-store)). Reconciliation drops tables and rewrites the sidecars; if it ran first and the embedder then failed, the data directory would already carry the new state and the previous binary could no longer be rolled back to. A newer pipeline version is refused before the model record is read because a newer binary may write the record differently, and reading it as malformed would drop that binary's index. The sidecars are written last, so a crash during a rebuild repeats the drop on the next start rather than leaving old vectors under a new record. A model switch drops every table, not only those of configured vaults, because a vault configured again later would otherwise keep the old model's vectors under the new record; the pipeline-version rebuild still drops only configured vaults' tables. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` and `/metrics` report real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
+The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version and embedding-model sidecars are reconciled ([order](#lancedb-store)). Reconciliation drops tables and rewrites the sidecars; if it ran first and the embedder then failed, the data directory would already carry the new state and the previous binary could no longer be rolled back to. A newer pipeline version is refused before the model record is read because a newer binary may write the record differently, and reading it as malformed would drop that binary's index. A record that exists but cannot be read fails startup instead of counting as unknown, because a passing disk or permission fault must not destroy an index that may cost money to rebuild. The sidecars are written last, so a crash during a rebuild repeats the drop on the next start rather than leaving old vectors under a new record. A model switch drops every table, not only those of configured vaults, because a vault configured again later would otherwise keep the old model's vectors under the new record; the pipeline-version rebuild still drops only configured vaults' tables. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` and `/metrics` report real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
 
 Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight writes so no store closes mid-write, then closes the stores; the whole sequence is bounded by 10 s.
 
