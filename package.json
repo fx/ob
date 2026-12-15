@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check && bun run lint:comments && hadolint Dockerfile",
     "lint:fix": "biome check --write && bun run lint:comments && hadolint Dockerfile",
-    "lint:comments": "ast-grep scan --rule no-comments.yml --no-ignore hidden --globs '!/docs' --globs '!/.git' . && { git grep -nP '(^|\\s)#(?!(?<=^#)( syntax=\\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)' -- '*Dockerfile' '*Makefile' '*.toml' '*.yml' '*.yaml' '*.gitignore' '*.dockerignore' '*.npmrc' ':!docs'; test $? -eq 1; } && { git grep -nF ast-grep-ignore -- . ':!docs' ':!*.md' ':!package.json'; test $? -eq 1; }",
+    "lint:comments": "ast-grep scan --rule no-comments.yml --no-ignore hidden --globs '!/docs' --globs '!/.git' . && { git grep --untracked -nP '(^|\\s)#(?!(?<=^#)( syntax=\\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)' -- '*Dockerfile' '*Makefile' '*.toml' '*.yml' '*.yaml' '*.gitignore' '*.dockerignore' '*.npmrc' ':!docs'; test $? -eq 1; } && { git grep --untracked -nF ast-grep-ignore -- . ':!docs' ':!*.md' ':!package.json'; test $? -eq 1; }",
     "format": "biome format --write"
   },
   "dependencies": {
