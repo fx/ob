@@ -177,7 +177,7 @@ The path tools' descriptions MUST state that they work on files and folders alik
   - Resource URIs MUST take the form `obvault://<slug>/<path>`.
   - `resources/read` of an `obvault://` URI MUST return the document text with `mimeType: "text/markdown"`.
   - Only Markdown files are listed. A page is taken over all files before the rest are dropped, so it can hold fewer resources than the page size, even none, and still carry a cursor. The cursor is opaque; one naming a vault that is no longer configured ends the listing.
-  - A `resources/read` of a URI that does not address a Markdown document in a configured vault MUST fail with JSON-RPC error `-32002` whose `data.code` is `"not_found"`. Any other failure surfaces as a generic JSON-RPC server error.
+  - A `resources/read` of a URI that does not address a Markdown document in a configured vault MUST fail with JSON-RPC error `-32002` whose `data.code` is `"not_found"`. Any other failure is answered with JSON-RPC error `-32603`, carrying the failure's own message.
 
 ### Capabilities
 
