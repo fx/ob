@@ -1,29 +1,3 @@
-/**
- * Service core: copy (`cp -T` / `cp -r -T`) a file or, with `recursive`, a
- * folder to an exact destination (REST API › Path operations, `:copy`).
- *
- * File. Under the source and destination locks: the type and existence
- * checks, a guarded read of the source, the destination's parents
- * (`ensureParents`), then the bytes go to an exclusively created hidden temp
- * sibling `.<name>.<uuid>.tmp` and are published from it — a no-replace
- * `link(tmp, dst)` (falling back to check-then-rename where the filesystem
- * refuses hard links) or, with `overwrite`, one atomic `rename(tmp, dst)`.
- * After a successful publish only the call's own temp file is removed; a
- * failure there is logged and the copy still succeeds. The destination is
- * reindexed while its lock is still held.
- *
- * Folder. The destination lock is held just long enough to check the
- * destination is absent and create its parents. The copy is then built in a
- * hidden staging folder `.<name>.<uuid>.copy` this call creates exclusively
- * — the containment precondition's one exemption, reached only through
- * `stagingInterior` — and renamed into place under the destination lock
- * after a re-check, so a reader sees the whole copy or none of it. Any
- * failure removes the staging folder and the parents this call created.
- *
- * Every mutating filesystem call goes through `guarded` or
- * `stagingInterior`; a copy never moves, renames, or removes its source.
- */
-
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { AlreadyExistsError, DocNotFoundError, InvalidPathError } from "../errors.ts";
@@ -57,11 +31,8 @@ import {
 } from "./paths.ts";
 
 export interface CopyPathOptions {
-  /** The exact new path (never a folder to copy into). */
   readonly destination: string;
-  /** Replace an existing destination FILE. Never applies to folders. Default `false`. */
   readonly overwrite?: boolean | undefined;
-  /** Required to copy a folder (`cp -r`); no effect on a file. Default `false`. */
   readonly recursive?: boolean | undefined;
 }
 
@@ -71,9 +42,7 @@ export interface CopyPathResult {
   readonly type: PathType;
   readonly overwritten: boolean;
   readonly indexed: boolean;
-  /** Files written. */
   readonly files: number;
-  /** Hidden entries and symlinks in the source folder that were not copied. */
   readonly skipped: number;
 }
 
@@ -110,7 +79,6 @@ export async function copyPath(
   return copyFolder(deps, slug, g, pair, first.created);
 }
 
-/** `ensureParents`, run once more when a parent vanished under it. */
 async function ensureParentsOnce(g: GuardContext, dstAbs: string, dst: string): Promise<string[]> {
   try {
     return await ensureParents(g, dstAbs, dst);
@@ -120,7 +88,6 @@ async function ensureParentsOnce(g: GuardContext, dstAbs: string, dst: string): 
   }
 }
 
-/** A file copy, run while holding both the source and the destination locks. */
 async function copyFileLocked(
   deps: VaultServiceDeps,
   slug: string,
@@ -135,10 +102,6 @@ async function copyFileLocked(
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
   await publishWithParents(g, dstAbs, dst, async () => {
     const tmp = join(dirname(dstAbs), `.${basename(dstAbs)}.${uuid()}.tmp`);
-    // Ownership: a failed exclusive open (EEXIST: the name is someone
-    // else's) throws from here, outside the cleanup below; only once this
-    // open has succeeded is the temp file provably this call's own and
-    // removable on a failure path.
     const handle = await guarded(g, "copy.openTmp", [tmp], () => fs.open(tmp, "wx"));
     try {
       try {
@@ -156,7 +119,6 @@ async function copyFileLocked(
         await guarded(g, "copy.link", [tmp, dstAbs], () => fs.link(tmp, dstAbs));
       } catch (e) {
         if (!refusesHardLinks(e)) throw collision(e, dst, ["EEXIST"]);
-        // No hard links: re-check under the lock, then rename the OWN temp file.
         warnNoHardLinks(deps, slug);
         if ((await lstatDestination(dstAbs, dst)) !== null) throw new AlreadyExistsError(dst);
         await guarded(g, "copy.rename", [tmp, dstAbs], () => fs.rename(tmp, dstAbs));
@@ -166,7 +128,6 @@ async function copyFileLocked(
       await removeOwnTemp(g, tmp);
       throw e;
     }
-    // Published. Only the call's own hidden temp file is left to remove.
     try {
       await guarded(g, "copy.unlinkTmp", [tmp], () => fs.unlink(tmp));
     } catch (e) {
@@ -190,29 +151,22 @@ async function copyFileLocked(
   };
 }
 
-/** Remove this call's own temp file on a failure path; a missing one is fine. */
 async function removeOwnTemp(g: GuardContext, tmp: string): Promise<void> {
   await guarded(g, "copy.unlinkTmp", [tmp], () => fs.unlink(tmp)).catch(() => undefined);
 }
 
-/** Create the staging folder exclusively, retrying once if its parent vanished. */
 async function createStaging(
   g: GuardContext,
   pair: Pair,
   staging: string,
   created: string[],
 ): Promise<string[]> {
-  // Ownership: an exclusive `mkdir` that fails (EEXIST included) leaves
-  // whatever is at that name alone; the staging handle that admits removal
-  // is minted only after this call's own `mkdir` succeeded.
   try {
     await guarded(g, "copy.mkdirStaging", [staging], () => fs.mkdir(staging));
     return created;
   } catch (e) {
     if (errnoOf(e) !== "ENOENT") throw e;
   }
-  // A parent was removed by another call's cleanup: recreate it under the
-  // destination lock and try exactly once more.
   return withPathLock(pathLockKey(g.root, pair.dst), async () => {
     const again = await ensureParents(g, pair.dstAbs, pair.dst);
     try {
@@ -221,7 +175,6 @@ async function createStaging(
       await removeCreatedParents(g, again);
       throw e;
     }
-    // Top-down (an ancestor's path is shorter), so cleanup stays deepest first.
     return [...new Set([...created, ...again])].sort((a, b) => a.length - b.length);
   });
 }
@@ -247,9 +200,6 @@ async function copyFolder(
   let skipped = 0;
   const copied: string[] = [];
   try {
-    // The copy must be complete or not happen: a source folder (the root
-    // included) that cannot be read or is no longer contained fails it
-    // here, before anything is published.
     const walk = walkVaultEntries(g.root, src, undefined, {
       onSkip: () => skipped++,
       onReadError: failListing,
@@ -265,7 +215,6 @@ async function copyFolder(
       try {
         ({ bytes } = await guardedRead(g.root, ent.rel));
       } catch (e) {
-        // Removed while the copy ran (per-file serialization only): not copied.
         if (e instanceof DocNotFoundError) continue;
         throw e;
       }
@@ -283,7 +232,6 @@ async function copyFolder(
       }
     });
   } catch (e) {
-    // Everything in the staging folder was created by this call.
     await guarded(g, "copy.rmStaging", [stagingAbs], () =>
       fs.rm(stagingAbs, { recursive: true, force: false }),
     ).catch((rmErr) => {

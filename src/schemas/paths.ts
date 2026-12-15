@@ -1,36 +1,18 @@
-/**
- * Zod schemas for the type-agnostic path operations (REST API › Path
- * operations): list, delete, move, and copy over files and folders alike.
- *
- * REST parses the `*Query` schemas from the query string (so booleans and
- * numbers arrive as strings); the MCP `list` / `delete` tools parse the
- * `*Input` schemas, whose `inputSchema` is derived from the same Zod values
- * via `z.toJSONSchema()` and which take real JSON booleans and numbers. The
- * individual fields are defined once below and shared by both.
- */
-
 import { z } from "zod";
 
-/** Maximum `prefix` length, in UTF-8 bytes. */
 export const MAX_PREFIX_BYTES = 1024;
 
-/** Literal prefix matched against the leading bytes of each path. */
 const prefix = z
   .string()
   .max(MAX_PREFIX_BYTES)
   .refine((s) => Buffer.byteLength(s, "utf8") <= MAX_PREFIX_BYTES, {
     message: `prefix exceeds ${MAX_PREFIX_BYTES} bytes`,
   });
-/** Opaque cursor: a previous page's `nextCursor`. */
 const cursor = z.string();
-/** Entry type filter; omitted means both. */
 const pathType = z.enum(["file", "folder"]);
-/** Page size bounds (default 100, applied by the service core). */
 const limit = z.number().int().min(1).max(1000);
-/** Query-string boolean: only the literal `"true"` / `"false"`. */
 const queryBoolean = z.enum(["true", "false"]).transform((v) => v === "true");
 
-/** `GET /v1/vaults/:slug/paths` query string. Unknown parameters are `invalid_query`. */
 export const ListPathsQuery = z
   .object({
     prefix: prefix.optional(),
@@ -42,7 +24,6 @@ export const ListPathsQuery = z
   .strict();
 export type ListPathsQuery = z.infer<typeof ListPathsQuery>;
 
-/** MCP `list` input. `recursive` defaults to `true` in the service core. */
 export const ListPathsInput = z
   .object({
     vault: z.string().min(1),
@@ -55,7 +36,6 @@ export const ListPathsInput = z
   .strict();
 export type ListPathsInput = z.infer<typeof ListPathsInput>;
 
-/** One listing entry, discriminated by `type`. Folders carry no size, hash, or content type. */
 export const PathEntry = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("file"),
@@ -79,7 +59,6 @@ export const ListPathsResponse = z.object({
 });
 export type ListPathsResponse = z.infer<typeof ListPathsResponse>;
 
-/** `DELETE /v1/vaults/:slug/paths/*path` query string. */
 export const DeletePathQuery = z
   .object({
     recursive: queryBoolean.optional(),
@@ -87,7 +66,6 @@ export const DeletePathQuery = z
   .strict();
 export type DeletePathQuery = z.infer<typeof DeletePathQuery>;
 
-/** MCP `delete` input. `recursive` defaults to `false` in the service core. */
 export const DeletePathInput = z
   .object({
     vault: z.string().min(1),
@@ -97,7 +75,6 @@ export const DeletePathInput = z
   .strict();
 export type DeletePathInput = z.infer<typeof DeletePathInput>;
 
-/** `POST /v1/vaults/:slug/paths/*path:move` body. Unknown keys are `invalid_input`. */
 export const MoveBody = z
   .object({
     destination: z.string().min(1),
@@ -107,7 +84,6 @@ export const MoveBody = z
   .strict();
 export type MoveBody = z.infer<typeof MoveBody>;
 
-/** MCP `move` input: the REST body plus `vault` and `path`. */
 export const MoveInput = z
   .object({
     vault: z.string().min(1),
@@ -119,7 +95,6 @@ export const MoveInput = z
   .strict();
 export type MoveInput = z.infer<typeof MoveInput>;
 
-/** `POST /v1/vaults/:slug/paths/*path:copy` body. Unknown keys are `invalid_input`. */
 export const CopyBody = z
   .object({
     destination: z.string().min(1),
@@ -129,7 +104,6 @@ export const CopyBody = z
   .strict();
 export type CopyBody = z.infer<typeof CopyBody>;
 
-/** MCP `copy` input: the REST body plus `vault` and `path`. */
 export const CopyInput = z
   .object({
     vault: z.string().min(1),

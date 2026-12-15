@@ -1,12 +1,3 @@
-/**
- * Routes: file CRUD + patch + append.
- *
- * Each handler MUST be parse → call → respond. All file-content behavior
- * (path resolution, content-type detection, atomic write, indexing decision,
- * patch edit application) lives in `src/vault/files.ts`. A handler that
- * needs a helper function probably belongs in the core.
- */
-
 import grayMatter from "gray-matter";
 import type { Context, Hono } from "hono";
 import { InvalidBodyError, UnsupportedMediaTypeError } from "../../errors.ts";
@@ -30,7 +21,6 @@ function isJsonContentType(c: Context): boolean {
 
 function frontmatterToObject(fm: unknown): Record<string, unknown> {
   if (fm === null || typeof fm !== "object" || Array.isArray(fm)) return {};
-  // Coerce Date values to ISO strings so the JSON variant emits stable keys.
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fm as Record<string, unknown>)) {
     out[k] = v instanceof Date ? v.toISOString() : v;
@@ -38,16 +28,7 @@ function frontmatterToObject(fm: unknown): Record<string, unknown> {
   return out;
 }
 
-/**
- * Mount file routes on `app` under `/v1/vaults/:slug/files`. Listing and
- * deleting are path operations (`./paths.ts`), not file routes. We register on
- * the main app (rather than a sub-app via `app.route`) so the `:slug` param
- * is visible to every handler and Hono's path matchers can disambiguate the
- * `:append` suffix from a regular wildcard tail.
- */
 export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
-  // POST /v1/vaults/:slug/files/*path:append — must be matched before the
-  // generic PUT/PATCH/GET wildcards. Hono matches in registration order.
   app.post("/v1/vaults/:slug/files/:path{.+:append}", async (c) => {
     const slug = getParam(c, "slug");
     const raw = getParam(c, "path");
@@ -70,7 +51,6 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
     return c.json({ ...out, created: false });
   });
 
-  // GET /v1/vaults/:slug/files/*path — read.
   app.get("/v1/vaults/:slug/files/:path{.+}", async (c) => {
     const slug = getParam(c, "slug");
     const path = getParam(c, "path");
@@ -91,9 +71,6 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
         });
       }
       if (isPdfPath(path)) {
-        // PDFs return extracted text (no frontmatter). Parse failure throws
-        // PdfExtractionError → mapped to 422 `extraction_failed`. `size`/
-        // `sha256` still describe the on-disk bytes.
         const extraction = await extractPdfMarkdown(result.bytes);
         return c.json({
           path: result.path,
@@ -105,7 +82,6 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
           sha256: result.sha256,
         });
       }
-      // Spec: JSON variant on any other non-Markdown, non-PDF file → 406.
       return c.json(
         {
           error: {
@@ -126,7 +102,6 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
     });
   });
 
-  // PUT /v1/vaults/:slug/files/*path — create / replace.
   app.put("/v1/vaults/:slug/files/:path{.+}", async (c) => {
     const slug = getParam(c, "slug");
     const path = getParam(c, "path");
@@ -156,7 +131,6 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
     return c.json(result);
   });
 
-  // PATCH /v1/vaults/:slug/files/*path — find/replace edits.
   app.patch("/v1/vaults/:slug/files/:path{.+}", async (c) => {
     const slug = getParam(c, "slug");
     const path = getParam(c, "path");

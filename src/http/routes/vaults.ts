@@ -1,7 +1,3 @@
-/**
- * Routes: `GET /v1/vaults` and `GET /v1/vaults/:slug` (vault metadata only).
- */
-
 import type { Hono } from "hono";
 import { listVaults, vaultStatus } from "../../vault/status.ts";
 import type { RouteDeps } from "./types.ts";
