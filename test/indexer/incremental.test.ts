@@ -177,6 +177,55 @@ describe("vector reuse", () => {
     store.close();
   });
 
+  test("a failed fingerprint read still reuses stored vectors and embeds only the changed chunk", async () => {
+    const emb = counting(buildHashEmbedder(16));
+    const content = { value: longNote(12) };
+    const dir = tmpDir("fp-fail-reuse");
+    const real = await openVaultStore({ dataDir: dir, slug: "v", dim: 16 });
+    let fingerprintFails = false;
+    const store: VaultStore = {
+      ...real,
+      fingerprint: async (p) => {
+        if (fingerprintFails) throw new Error("fingerprint unreadable");
+        return real.fingerprint(p);
+      },
+    };
+    let clock = 1;
+    const pipe = buildPipeline({
+      slug: "v",
+      store,
+      embedder: emb,
+      logger: silent(),
+      readFile: async () => content.value,
+      statMtimeMs: async () => clock++,
+    });
+    await pipe.upsert("/abs/n.md", "n.md");
+    const before = await real.storedVectors("n.md");
+    const total = chunkMarkdown(content.value, "n.md").length;
+    expect(before.size).toBe(total);
+    const textsBefore = emb.texts.length;
+
+    fingerprintFails = true;
+    content.value = content.value.replace("Paragraph 5 about", "Paragraph 5 now about");
+    const res = await pipe.upsert("/abs/n.md", "n.md");
+
+    expect(res).toEqual({ indexed: true });
+    const chunks = chunkMarkdown(content.value, "n.md");
+    const changed = chunks.filter((c) => !before.has(c.embedText));
+    expect(changed.length).toBe(1);
+    expect(emb.texts.slice(textsBefore)).toEqual(changed.map((c) => c.embedText));
+    const after = await real.storedVectors("n.md");
+    expect(after.size).toBe(chunks.length);
+    expect(await real.chunkCount()).toBe(chunks.length);
+    for (const c of chunks) {
+      const old = before.get(c.embedText);
+      if (old === undefined) continue;
+      expect(bytesOf(after.get(c.embedText) as Float32Array)).toEqual(bytesOf(old));
+    }
+    expect(pipe.counters.errors).toBe(0);
+    real.close();
+  });
+
   test("a moved note is embedded in full", async () => {
     const emb = counting(buildHashEmbedder(8));
     const content = { value: longNote(5) };
