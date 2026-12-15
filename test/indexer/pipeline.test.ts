@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Embedder } from "../../src/embeddings/index.ts";
+import { type Embedder, EmbedderError } from "../../src/embeddings/index.ts";
 import type { Chunk } from "../../src/indexer/chunker.ts";
 import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
 import { readRegularNoFollow } from "../../src/indexer/scanner.ts";
@@ -69,7 +69,7 @@ describe("buildPipeline", () => {
     store.close();
   });
 
-  test("upsert with empty content (no chunks) uses zero-vector fallback", async () => {
+  test("upsert with empty content (no chunks) succeeds without an error", async () => {
     const dir = tmpDir("empty");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const pipe = buildPipeline({
@@ -124,6 +124,7 @@ describe("buildPipeline", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -164,6 +165,7 @@ describe("buildPipeline", () => {
       chunkCount: realStore.chunkCount.bind(realStore),
       fingerprint: realStore.fingerprint.bind(realStore),
       fingerprints: realStore.fingerprints.bind(realStore),
+      storedVectors: realStore.storedVectors.bind(realStore),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => realStore.close(),
@@ -219,6 +221,7 @@ describe("buildPipeline", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -252,7 +255,7 @@ describe("buildPipeline", () => {
     store.close();
   });
 
-  test("vector that the embedder didn't return is filled with a zero vector", async () => {
+  test("a vector the embedder didn't return fails the upsert instead of storing a stand-in", async () => {
     const dir = tmpDir("partial");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const partialEmb: Embedder = {
@@ -267,11 +270,10 @@ describe("buildPipeline", () => {
       readFile: async () => "# H\n\nbody",
       statMtimeMs: fakeStat,
     });
-    await pipe.upsert("/abs/p.md", "p.md");
-    expect(pipe.counters.errors).toBe(0);
-    expect(pipe.counters.documents.has("p.md")).toBe(true);
-    const cnt = await store.chunkCount();
-    expect(cnt).toBeGreaterThan(0);
+    await expect(pipe.upsert("/abs/p.md", "p.md")).rejects.toBeInstanceOf(EmbedderError);
+    expect(pipe.counters.errors).toBe(1);
+    expect(pipe.counters.documents.has("p.md")).toBe(false);
+    expect(await store.chunkCount()).toBe(0);
     store.close();
   });
 
@@ -328,6 +330,7 @@ describe("buildPipeline", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -361,6 +364,7 @@ describe("buildPipeline", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -390,6 +394,7 @@ describe("buildPipeline", () => {
         throw new Error("fp boom");
       },
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -423,6 +428,7 @@ describe("buildPipeline", () => {
       },
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -477,6 +483,7 @@ describe("buildPipeline", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -724,6 +731,7 @@ describe("per-path serialisation (LDKd)", () => {
       chunkCount: realStore.chunkCount.bind(realStore),
       fingerprint: realStore.fingerprint.bind(realStore),
       fingerprints: realStore.fingerprints.bind(realStore),
+      storedVectors: realStore.storedVectors.bind(realStore),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => realStore.close(),
@@ -786,6 +794,7 @@ describe("per-path serialisation (LDKd)", () => {
       chunkCount: async () => 0,
       fingerprint: async () => ({ mtimeMs: 5000, sha256: "newer" }),
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -866,6 +875,7 @@ describe("hydrateCounters (LDKZ)", () => {
       fingerprints: async () => {
         throw new Error("disk on fire");
       },
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -897,6 +907,7 @@ describe("markStopped (LDKr)", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -930,6 +941,7 @@ describe("markStopped (LDKr)", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -998,6 +1010,7 @@ describe("markStopped (LDKr)", () => {
       chunkCount: async () => 0,
       fingerprint: async () => undefined,
       fingerprints: async () => new Map(),
+      storedVectors: async () => new Map(),
       indexedPaths: async () => [],
       hasRows: async () => true,
       close: () => undefined,
@@ -1119,6 +1132,7 @@ describe("markStopped (LDKr)", () => {
         chunkCount: async () => 0,
         fingerprint: async () => undefined,
         fingerprints: async () => new Map(),
+        storedVectors: async () => new Map(),
         indexedPaths: async () => [],
         close: () => undefined,
       };

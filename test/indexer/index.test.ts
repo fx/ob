@@ -19,7 +19,9 @@ import {
   readPipelineVersion,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
+import { startWatcher } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { writeFile as writeVaultFile } from "../../src/vault/files.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -472,6 +474,54 @@ describe("startIndexer round-trip", () => {
     expect(observedPending).toBe(true);
   }, 20_000);
 
+  test("scenario: watcher event after an API write embeds nothing", async () => {
+    const dataDir = tmpDataDir("api-then-watcher");
+    const cfg = makeConfig({ dataDir });
+    const root = join(dataDir, "vaults", "v");
+    mkdirSync(join(root, "notes"), { recursive: true });
+    const inner = buildHashEmbedder(4);
+    const chunkTexts: string[] = [];
+    const embedder: Embedder = {
+      dim: inner.dim,
+      async embed(texts) {
+        chunkTexts.push(...texts.filter((t) => t.startsWith("notes/a.md\n")));
+        return inner.embed(texts);
+      },
+    };
+    let watcherEvents = 0;
+    const indexer = await startIndexer(cfg, {
+      logger: silent(),
+      embedder,
+      startWatcher: (r, onEvent, opts) =>
+        startWatcher(
+          r,
+          (ev) => {
+            onEvent(ev);
+            if (ev.relPath === "notes/a.md") watcherEvents++;
+          },
+          opts,
+        ),
+    });
+    cleanup.push(async () => indexer.stop());
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    const content = Array.from({ length: 6 }, (_, i) => `## S${i}\n\nparagraph ${i}`).join("\n\n");
+    const res = await writeVaultFile(
+      { vault: (slug) => (slug === "v" ? { slug, name: "v", root } : null), indexer },
+      "v",
+      "notes/a.md",
+      { kind: "markdown", content },
+    );
+    expect(res.indexed).toBe(true);
+    const embeddedByWrite = chunkTexts.length;
+    expect(embeddedByWrite).toBeGreaterThan(0);
+    const afterWrite = indexer.status("v");
+    await waitFor(() => watcherEvents > 0, 5000);
+    await waitFor(() => indexer.status("v")?.pending === 0, 5000);
+    expect(chunkTexts.length).toBe(embeddedByWrite);
+    expect(indexer.status("v")?.lastIndexedAt).toBe(afterWrite?.lastIndexedAt ?? -1);
+    expect(indexer.status("v")?.chunks).toBe(afterWrite?.chunks ?? -1);
+  }, 20_000);
+
   test("watcher remove path runs through pipeline.remove", async () => {
     const dataDir = tmpDataDir("watcherrm");
     const cfg = makeConfig({ dataDir });
@@ -645,6 +695,7 @@ describe("startIndexer round-trip", () => {
             chunkCount: async () => 0,
             fingerprint: async () => undefined,
             fingerprints: async () => new Map(),
+            storedVectors: async () => new Map(),
             indexedPaths: async () => [],
             hasRows: async () => true,
             close: () => {
@@ -697,6 +748,7 @@ describe("startIndexer round-trip", () => {
             chunkCount: async () => 0,
             fingerprint: async () => undefined,
             fingerprints: async () => new Map(),
+            storedVectors: async () => new Map(),
             indexedPaths: async () => [],
             hasRows: async () => true,
             close: () => {
@@ -749,6 +801,7 @@ describe("startIndexer round-trip", () => {
         chunkCount: async () => 0,
         fingerprint: async () => undefined,
         fingerprints: async () => new Map(),
+        storedVectors: async () => new Map(),
         indexedPaths: async () => [],
         hasRows: async () => true,
         close: () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
-import type { Embedder } from "../embeddings/index.ts";
+import { type Embedder, EmbedderError } from "../embeddings/index.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
 import {
@@ -9,7 +9,7 @@ import {
   readIndexable,
   readRegularNoFollow,
 } from "./scanner.ts";
-import type { PathFingerprint, StoreRow, VaultStore } from "./store.ts";
+import type { StoreRow, VaultStore } from "./store.ts";
 
 export interface PipelineCounters {
   errors: number;
@@ -151,6 +151,11 @@ export class EmbedBatcher {
         for (const c of item.chunks) allTexts.push(c.embedText);
       }
       const vectors = await this.embedder.embed(allTexts);
+      if (vectors.length !== allTexts.length) {
+        throw new EmbedderError(
+          `embedder returned ${vectors.length} vectors for ${allTexts.length} texts`,
+        );
+      }
       let cursor = 0;
       for (const item of batch) {
         const slice = vectors.slice(cursor, cursor + item.chunks.length);
@@ -245,6 +250,56 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     }
   }
 
+  async function storedShaEquals(relPath: string, sha: string): Promise<boolean | undefined> {
+    try {
+      const fp = await deps.store.fingerprint(relPath);
+      return fp === undefined ? undefined : fp.sha256 === sha;
+    } catch {
+      return false;
+    }
+  }
+
+  function isReusable(v: Float32Array): boolean {
+    return v.length === deps.embedder.dim && v.some((x) => x !== 0);
+  }
+
+  async function reusableVectors(relPath: string): Promise<Map<string, Float32Array>> {
+    const usable = new Map<string, Float32Array>();
+    let stored: Map<string, Float32Array>;
+    try {
+      stored = await deps.store.storedVectors(relPath);
+    } catch (e) {
+      deps.logger.warn("indexer: stored vectors unreadable; embedding every chunk", {
+        vault: deps.slug,
+        path: relPath,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      return usable;
+    }
+    for (const [text, v] of stored) {
+      if (isReusable(v)) usable.set(text, v);
+    }
+    return usable;
+  }
+
+  async function vectorsFor(
+    relPath: string,
+    chunks: readonly Chunk[],
+    hasRows: boolean,
+  ): Promise<Float32Array[]> {
+    const known = hasRows ? await reusableVectors(relPath) : new Map<string, Float32Array>();
+    const missing = new Map<string, Chunk>();
+    for (const c of chunks) {
+      if (!known.has(c.embedText)) missing.set(c.embedText, c);
+    }
+    const toEmbed = Array.from(missing.values());
+    const fresh = await batcher.submit(toEmbed);
+    toEmbed.forEach((c, i) => {
+      known.set(c.embedText, fresh[i] as Float32Array);
+    });
+    return chunks.map((c) => known.get(c.embedText) as Float32Array);
+  }
+
   const removeImpl = async (relPath: string): Promise<void> => {
     if (stopped) return;
     if (!(await mayHaveRows(relPath))) {
@@ -270,6 +325,11 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     }
     if (stopped) return { indexed: false };
     const sha = shaFn(content);
+    const unchanged = await storedShaEquals(relPath, sha);
+    if (unchanged === true) {
+      counters.documents.add(relPath);
+      return { indexed: true };
+    }
     let mtimeMs: number;
     try {
       mtimeMs = await statMtime(absPath);
@@ -285,7 +345,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     if (stopped) return { indexed: false };
     let vectors: Float32Array[];
     try {
-      vectors = await batcher.submit(chunks);
+      vectors = await vectorsFor(relPath, chunks, unchanged !== undefined);
     } catch (e) {
       return fail("indexer: embed failed", relPath, e);
     }
@@ -307,7 +367,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       tags: c.tags,
       mtimeMs,
       sha256: sha,
-      vector: vectors[i] ?? new Float32Array(deps.embedder.dim),
+      vector: vectors[i] as Float32Array,
     }));
     try {
       await withStoreRetry(() => deps.store.upsert(relPath, rows), sleep);

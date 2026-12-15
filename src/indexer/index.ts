@@ -18,7 +18,7 @@ import {
   StoreDimensionMismatchError,
   type VaultStore,
   openVaultStore,
-  reconcilePipelineVersion,
+  reconcileStore,
 } from "./store.ts";
 import { type WatcherHandle, startWatcher } from "./watcher.ts";
 
@@ -160,9 +160,11 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   const log = deps.logger;
   const embedder = deps.embedder ?? buildEmbedder(cfg);
   const dim = await warmEmbedder(embedder);
-  await reconcilePipelineVersion({
+  await reconcileStore({
     dataDir: cfg.dataDir,
     slugs: cfg.vaults.map((v) => v.slug),
+    dim,
+    model: { provider: cfg.embeddingProvider, model: cfg.embeddingModel },
     logger: log,
   });
   const stopTimeoutMs = deps.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
@@ -384,6 +386,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
 export type { DropOptions } from "./pipeline.ts";
 export type { SearchHit } from "./store.ts";
 export {
+  EmbeddingModelReadError,
   PipelineVersionMismatchError,
   StoreDimensionMismatchError,
 } from "./store.ts";

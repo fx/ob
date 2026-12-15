@@ -88,7 +88,7 @@ this table mirrors it for convenience.
 | `HTTP_PORT` | no | HTTP listener port. Default `3000`. |
 | `HTTP_HOST` | no | Bind host. Default `0.0.0.0`. |
 | `EMBEDDING_PROVIDER` | no | `transformers` (default) or `openai`. |
-| `EMBEDDING_MODEL` | no | Provider-specific model id. Default `Xenova/all-MiniLM-L6-v2` (384-dim) for `transformers`, `text-embedding-3-small` for `openai`. |
+| `EMBEDDING_MODEL` | no | Provider-specific model id. Default `Xenova/all-MiniLM-L6-v2` (384-dim) for `transformers`, `text-embedding-3-small` for `openai`. Changing it or `EMBEDDING_PROVIDER` re-embeds every vault on the next start. |
 | `OPENAI_API_KEY` | when `EMBEDDING_PROVIDER=openai` | API key. |
 | `OPENAI_BASE_URL` | no | Override OpenAI base URL (for OpenAI-compatible endpoints). |
 | `LOG_LEVEL` | no | `trace`, `debug`, `info`, `warn`, `error`. Default `info`. |

@@ -189,3 +189,10 @@ changes:
     spec: architecture
     status: complete
     depends_on: []
+  - id: "0024"
+    name: incremental-embedding
+    path: changes/0024-incremental-embedding.md
+    description: A reindex stops on an unchanged sha256 before chunking, so the watcher event after an API write no longer re-embeds the note; changed notes reuse the path's stored vectors by exact embed_text; an embedding-model sidecar rebuilds every table on a model switch; a wrong vector count fails the batch instead of storing zero vectors.
+    spec: vault-indexer
+    status: complete
+    depends_on: ["0007", "0020"]

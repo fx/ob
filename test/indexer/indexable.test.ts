@@ -309,6 +309,7 @@ describe("reindex applies the rule and reports it", () => {
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
     await indexer.reindex("v", "a.md");
     fail = true;
+    writeFileSync(join(root, "a.md"), "# A\n\nchanged body");
     await expect(indexer.reindex("v", "a.md")).rejects.toThrow("store down");
     await expect(indexer.drop("v", "a.md")).rejects.toThrow("store down");
     expect(indexer.status("v")?.errors).toBeGreaterThanOrEqual(2);
