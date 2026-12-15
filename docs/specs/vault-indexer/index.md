@@ -98,6 +98,36 @@ The watcher follows the same split. It prunes directories while traversing — a
 - **THEN** the initial scan completes without invoking the embedder
 - **AND** `/readyz` reports 200 within seconds
 
+### Reindex
+
+Every reindex of an [indexable](#indexable-paths) path does only the work its content change needs, whichever route called it: the watcher, the initial scan, or a direct `reindex`.
+
+- **Unchanged content.** When the file's `sha256` equals the one stored for the path, the reindex MUST stop before the note is chunked: no embedding call, no store write. The path's rows, their `mtime_ms`, `lastIndexedAt` and the chunk count stay as they were, the path still counts as a document, and the reindex resolves `{ indexed: true }`. If the stored fingerprint cannot be read, the reindex goes on as for changed content.
+- **Changed content.** The note is chunked, and a chunk whose `embed_text` is exactly the `embed_text` of a row stored for the same path MUST reuse that row's vector. Only the other chunks are sent to the embedder. All of the path's rows are then replaced in one write, as before. Nothing is reused across paths: `embed_text` starts with the path, so a moved or copied note is embedded in full.
+- A stored vector that is all zeros, or whose length is not the embedder's dimension, MUST NOT be reused; its chunk is embedded.
+- If the path's stored vectors cannot be read, nothing is reused: every chunk is embedded and the reindex completes as usual. The failed read does not fail the reindex and is not counted in `IndexerStatus.errors`.
+
+#### Scenario: Watcher event after an API write
+
+- **GIVEN** an indexed vault `v`
+- **WHEN** `notes/a.md` is written through the API, which reindexes it before responding, and the watcher then reports the same write
+- **THEN** the chunks of `notes/a.md` are embedded once, by the API write's reindex
+- **AND** the watcher's reindex makes no embedding call and no store write
+
+#### Scenario: Append to a long note
+
+- **GIVEN** indexed `notes/log.md`, which chunks into many sections
+- **WHEN** a paragraph is appended to its last section and the note is reindexed
+- **THEN** only the chunks whose `embed_text` matches no row stored for `notes/log.md` are sent to the embedder — for an append at the end, the last chunk or chunks
+- **AND** every other chunk is written with its stored vector
+
+#### Scenario: Stored vectors cannot be read
+
+- **GIVEN** indexed `notes/a.md`, and a store that fails to read the stored vectors of `notes/a.md`
+- **WHEN** `notes/a.md` changes and is reindexed
+- **THEN** every chunk of `notes/a.md` is embedded and its rows are replaced
+- **AND** the reindex resolves `{ indexed: true }` and `IndexerStatus.errors` is unchanged
+
 ### Chunker
 
 - The chunker MUST split a Markdown note into chunks rooted at headings.
@@ -115,6 +145,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 - The default provider (`transformers`) MUST load `Xenova/all-MiniLM-L6-v2` via `@huggingface/transformers`, cache to `<DATA_DIR>/models/`, and run on CPU.
 - The OpenAI provider MUST POST to `${OPENAI_BASE_URL ?? "https://api.openai.com"}/v1/embeddings` with `model = EMBEDDING_MODEL`, batched at ≤ 96 inputs per request, and exponentially back off on 429/5xx (initial 1s, factor 2, cap 30s, max 5 attempts).
 - The embedder MUST batch chunks coming from the watcher: if multiple chunks arrive within a 100 ms window, they MUST be sent in a single `embed` call.
+- An `embed` call MUST return exactly one vector per text sent. When it returns more or fewer, the whole batch fails: every reindex with chunks in that batch rejects and is counted in `IndexerStatus.errors`, each of their paths keeps its existing rows, and nothing from the batch is stored. A missing vector is never replaced by a zero vector or any other stand-in.
 
 ### LanceDB store
 
@@ -136,18 +167,45 @@ sha256        string        (sha256 of full note bytes)
 vector        fixed_size_list<float32, DIM>
 ```
 
-- `DIM` MUST be a constant per-provider (384 for default). Switching providers requires recreating the table; the indexer MUST detect a dimension mismatch on open and error out with a clear message naming both dims.
+- `DIM` is fixed by the embedding model (384 for the default). A switch of model rebuilds the store, as the embedding-model record below states. When a table's vector dimension still differs from the embedder's on open, the indexer MUST fail startup with a clear message naming both dimensions, before any row is written. That remains possible only where the record cannot see the switch: a store with no record yet, or a model that now returns another dimension under the same provider and model id.
 - The chunker pipeline is versioned. The indexer MUST persist a `pipeline_version` integer alongside the LanceDB store (sidecar file `<DATA_DIR>/lancedb/.pipeline_version` is RECOMMENDED). On open, a mismatch between the on-disk version and the code's current version MUST trigger a full re-chunk + re-embed of every vault — drop the per-vault tables and rebuild from the working tree. This is how a chunker change ships safely without manual operator intervention. A missing sidecar, or one that does not hold a plain integer, triggers the rebuild too. An on-disk version newer than the code's is the exception: startup MUST fail with an error naming both versions before any table is dropped or row touched, because an older binary rebuilding a newer index would destroy it.
+- The indexer MUST record which embedding model built the store, in a second sidecar, `<DATA_DIR>/lancedb/.embedding_model`. The record holds the provider (`EMBEDDING_PROVIDER`) and the model id in effect (`EMBEDDING_MODEL`, or the provider's default when it is unset), and nothing else: it MUST NOT hold the base URL, an API key, or any other credential. It is replaced atomically, so it is never seen half-written. At startup the record is compared with the configured provider and model id:
+  - **Same:** nothing is rebuilt for the model.
+  - **Different:** every table in the store MUST be dropped, including the tables of vaults that are no longer configured, and each configured vault is rebuilt from its working tree. If the process stops after the drop and before the new record is written, the next start finds the old record and drops again.
+  - **Missing:** the current provider and model id are recorded and nothing is rebuilt for the model, so the first start after upgrading to a version that keeps the record does not re-embed every vault.
+  - **Unreadable or malformed:** the model is unknown and is treated as different.
+- Startup MUST run in this order: probe the embedder; refuse an on-disk pipeline version newer than the code's, before the model record is read or any table is touched; reconcile the pipeline version and the model record together, dropping whatever either requires; write both sidecars last. A failed probe or a refused version leaves both sidecars and every table as they were.
 - A vector index MUST be created on `vector` once a vault has ≥ 256 rows.
 - A full-text index MUST be created on `embed_text` once a vault has ≥ 256 rows. The tokenizer MUST be `simple` with `lowercase`, English `stem`, and `removeStopWords` enabled. See [Search relevance](#search-relevance) below.
 - Updates to a path MUST be performed as: `DELETE WHERE path = ?` then `INSERT` the new chunks. Updates MUST be transactional from the perspective of search (no partial result visible).
 
-#### Scenario: Provider switch detected
+#### Scenario: Embedding model switched
 
-- **GIVEN** a LanceDB table created with 384-dim vectors
-- **WHEN** the process restarts with `EMBEDDING_MODEL=text-embedding-3-small` (1536-dim)
+- **GIVEN** a store built with `EMBEDDING_PROVIDER=transformers` and its default model (384-dim), holding a table for the configured vault `v` and one for `old`, a vault no longer configured
+- **WHEN** the process restarts with `EMBEDDING_PROVIDER=openai` and `EMBEDDING_MODEL=text-embedding-3-small` (1536-dim)
+- **THEN** both tables are dropped before any vault is opened, and `v` is rebuilt from its working tree with 1536-dim vectors
+- **AND** the record names `openai` and `text-embedding-3-small`, and startup does not fail on the dimension
+
+#### Scenario: First start after an upgrade
+
+- **GIVEN** a store with tables and a current pipeline version but no embedding-model record, written by a version that kept none
+- **WHEN** the process starts with the provider and model that built the store
+- **THEN** the record is written with that provider and model id and no table is dropped
+- **AND** the initial scan makes no embedding call for notes that have not changed
+
+#### Scenario: Same model id, different dimension
+
+- **GIVEN** a store whose record names the configured provider and model id, with 384-dim tables
+- **WHEN** the process restarts and the embedder now returns 1536-dim vectors under that same model id
 - **THEN** the indexer logs `embedding dimension mismatch: table=384 provider=1536` and exits non-zero
 - **AND** does not write any rows
+
+#### Scenario: Newer on-disk pipeline version
+
+- **GIVEN** a store whose pipeline version is newer than the code's, and whose embedding-model record names a model other than the configured one
+- **WHEN** the process starts
+- **THEN** startup fails with an error naming both pipeline versions
+- **AND** no table is dropped and neither sidecar changes
 
 ### Search relevance
 
@@ -311,18 +369,27 @@ src/embeddings/
 ### Pipeline
 
 ```text
-fs change ──▶ debounce ──▶ read+hash ──▶ unchanged? skip
+fs change ──▶ debounce ──▶ read+hash ──▶ sha256 unchanged? skip
                                     │
                                     ▼
-                                 chunker ──▶ batcher ──▶ embedder ──▶ store.upsert
-fs unlink ─────────────────────────────────────────────────────────▶ store.delete
+                                 chunker ──▶ reuse stored vectors ──▶ batcher ──▶ embedder ──▶ store.upsert
+                                             (same path, same embed_text)  (other chunks only)
+fs unlink ─────────────────────────────────────────────────────────────────────────────▶ store.delete
 ```
 
-The initial scan and the watcher share one embed batcher per vault, which also flushes as soon as 32 chunks are queued. A section's text is sliced from the note's source rather than re-serialised from the parse tree, because re-serialising escapes `[[`; links and tags are always extracted from the source slice.
+The initial scan and the watcher share one embed batcher per vault, which also flushes as soon as 32 chunks are queued. A section's text is sliced from the note's source rather than re-serialised from the parse tree, because re-serialising escapes `[[`; links and tags are always extracted from the source slice. The batcher hands each reindex its share of the batch's vectors by position, so a reply with the wrong number of vectors would give one note another note's vectors; that is why such a batch fails as a whole. Stored vectors are read only when the `sha256` differs, so an unchanged note costs one read, one hash and one fingerprint lookup.
+
+An API write reindexes the note before it responds, and the watcher reports the same write after its debounce. That second reindex finds the stored `sha256` equal and stops. API writes are not marked to bypass the watcher: the comparison is cheap, and the watcher's reindex still catches an outside write that lands between the API's reindex and the event.
+
+Known limits:
+
+- Reuse matches whole `embed_text`. Text inserted near the top of a long section moves the paragraph boundaries of every later chunk in that section, so all of them are embedded again. Changing the chunker to avoid this is a separate change.
+- The record identifies a model only by provider and model id. An OpenAI-compatible server that starts serving another model under the same `EMBEDDING_MODEL` is not detected unless the dimension changes; the operator signals such a switch by changing `EMBEDDING_MODEL`.
+- A model changed in the same restart as the upgrade that introduced the record is adopted as if it had built the store, because there is no record to compare with. It is caught only if its dimension differs, by the dimension check.
 
 ### Concurrency
 
-Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. After embedding, a reindex re-reads the path's stored fingerprint and does not commit when the store already holds a different `sha256` with a newer `mtime_ms`, so a slow write of older content (a scan racing a watcher event) cannot overwrite fresher rows.
+Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. After embedding, a reindex re-reads the path's stored fingerprint and does not commit when the store already holds a different `sha256` with a newer `mtime_ms`, so a slow write of older content (a scan racing a watcher event) cannot overwrite fresher rows. The `sha256` comparison and the read of stored vectors run under the same lock, so they see exactly the rows the previous operation on the path left.
 
 ### Store writes
 
@@ -336,7 +403,7 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 
 ### Startup and shutdown
 
-The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version sidecar is reconciled. Reconciliation drops tables and rewrites the sidecar; if it ran first and the embedder then failed, the data directory would already carry the new version and the previous binary could no longer be rolled back to. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` and `/metrics` report real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
+The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version and embedding-model sidecars are reconciled ([order](#lancedb-store)). Reconciliation drops tables and rewrites the sidecars; if it ran first and the embedder then failed, the data directory would already carry the new state and the previous binary could no longer be rolled back to. A newer pipeline version is refused before the model record is read because a newer binary may write the record differently, and reading it as malformed would drop that binary's index. The sidecars are written last, so a crash during a rebuild repeats the drop on the next start rather than leaving old vectors under a new record. A model switch drops every table, not only those of configured vaults, because a vault configured again later would otherwise keep the old model's vectors under the new record; the pipeline-version rebuild still drops only configured vaults' tables. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` and `/metrics` report real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
 
 Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight writes so no store closes mid-write, then closes the stores; the whole sequence is bounded by 10 s.
 
@@ -355,7 +422,6 @@ Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight 
 
 - **Chokidar under Bun.** Chokidar uses Node fs.watch APIs. Bun ships compatibility shims; we need a smoke test before committing. **Default**: chokidar; fall back to `Bun.fs.watch` if compatibility breaks.
 - **Re-chunking on Markdown spec edge cases.** Setext headings, malformed frontmatter, fenced code blocks containing `#`, etc. **Default**: use `remark`/`micromark` for parsing rather than regex.
-- **Self-write loopback.** When the REST API writes a file, chokidar will fire. The pipeline already short-circuits on unchanged sha256, but we may also want to mark API writes as "indexer-handled" to skip the watcher entirely. **Default for v1**: rely on sha256 short-circuit; revisit if it shows in profiles.
 
 ## References
 
@@ -375,3 +441,4 @@ Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight 
 | 2026-11-09 | New "Indexable paths" section: one `isIndexablePath` rule (Markdown, no hidden or `node_modules` segment, regular file not reached through a symlink) and the drop guard, introduced with the deletes that use them, then adopted by the scan, the watcher (which stops following symlinks), the pipeline, and every direct reindex; `reindex` now rejects when the index could not be updated, so `indexed` reports failures. | [Change 0019](../../changes/0019-unified-list-and-delete.md), [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-11-09 | Startup reconciliation: before a vault is ready, rows whose path fails `isIndexablePath` (gone, symlinked, hidden, `node_modules`) are dropped, clearing rows indexed through symlinks by earlier versions and rows orphaned while ob was stopped. | [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-12-15 | Knowledge moved out of code comments: the checked read sequence and which read failures drop rows, the scan's mtime gate, tag and wikilink grammar, frontmatter dates, multi-list sections, refusal of a newer pipeline-version sidecar, absolute scores and deterministic tie-breaks, which relevance-evaluation cases fail the build; new Design notes on batching, per-path locking, store writes and index builds, embedding providers, and startup and shutdown order. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
+| 2026-12-15 | New "Reindex" section: an unchanged `sha256` stops a reindex before chunking, and changed notes reuse the path's stored vectors by exact `embed_text`, never all-zero or wrong-length ones. The embedder must return one vector per text or the batch fails. A new embedding-model sidecar rebuilds every table on a model switch, replacing the "Provider switch detected" exit with a rebuild; the dimension error stays for a store with no record and for a model id that changes dimension. LanceDB store gains the startup order. Design records the limits and settles the "Self-write loopback" open question, which assumed a pipeline short-circuit the code did not have. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |
