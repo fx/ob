@@ -550,7 +550,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 ### Path validation
 
-- A path MUST NOT contain `..` segments, MUST NOT start with `/`, MUST NOT contain a NUL byte, MUST NOT exceed 1024 bytes.
+- A path MUST NOT contain `..` segments, MUST NOT start with `/` or `\`, MUST NOT start with a drive prefix followed by a separator (`C:\`, `C:/`), MUST NOT contain a NUL byte, and MUST NOT exceed 1024 bytes in UTF-8 (bytes, not characters). Segments are split on `\` as well as `/` on every host, so `notes\..\..\etc` is rejected for its `..` segments and a hidden segment after a `\` is found too. Each failure is `400 invalid_path`.
 - Resolution MUST be performed via `path.resolve(vaultRoot, path)` followed by a `startsWith(vaultRoot + sep)` check. Any failure MUST return `400 { error: { code: "invalid_path", ... } }`.
 - A path MUST also be refused with `400 invalid_path` when the entry it names, or any existing folder between the vault root and it, is a symbolic link, or when a component that must be a folder is a file. Symlinks are refused outright, never resolved and checked for residency. A path that does not exist yet is checked up its whole chain, so a symlinked ancestor above a folder about to be created is caught before anything is created through it.
 - Any extension is permitted on read, write, delete, move, and copy. Reserved/hidden segments (`/.obsidian/`, `/.trash/`, dotfiles at any depth) MUST return `400` with code `invalid_path` to keep callers from corrupting `ob`'s own state.
@@ -662,7 +662,7 @@ Locks are in-process and keyed by the absolute path a vault path resolves to, so
 
 Outside those two orders no lock is taken while another is held. A folder delete or move drops the rows under the old folder only after the folder's locks are released, each path under its own lock, and reindexes moved paths the same way. A folder copy holds the destination's lock only to check it and create its parents, builds the copy in its staging folder holding no lock, then takes the destination's lock again to re-check it and publish.
 
-The drop guard's check and drop are one indexer call, atomic with the indexer's own reindex of that path. A separate check then drop would let a note an outside writer recreates, and the watcher reindexes, in between lose its fresh rows.
+Why the drop guard's check and drop must be one indexer step is owned by [Vault Indexer › Concurrency](../vault-indexer/index.md#concurrency).
 
 ### Grep
 
@@ -702,4 +702,4 @@ Each grep's scan runs in a worker, so a runaway regular expression never evaluat
 | 2026-11-09 | New `POST /v1/vaults/:slug/grep`: literal or regex line search over text files on disk, with hard limits on pattern length, file size, bytes read, and time, a `truncated` flag, and a guarantee that a pathological regex cannot stall the server. | [Change 0022](../../changes/0022-grep.md) |
 | 2026-11-09 | Move and copy index sets follow the vault indexer's new indexable-path rule (so `node_modules` and symlinked notes are never indexed), and `indexed` on every write, patch, append, move, and copy now turns `false` when the index update failed rather than only when the reindex call threw. Grep matches gain `textStart` for windowed lines. | [Change 0020](../../changes/0020-move-and-copy.md), [Change 0022](../../changes/0022-grep.md) |
 | 2026-11-10 | Grep records the regex engine's backtracking limit as a known limit (a line whose evaluation hits it is silently unmatched, and a terminated worker can outlive the deadline by up to that limit), and the catastrophic-regex scenario uses enough such lines to exceed the 5-second budget. | [Change 0022](../../changes/0022-grep.md) |
-| 2026-12-15 | Knowledge from removed code comments: Path validation states the symlink and file-as-folder refusals, Error model forbids exposing the filesystem layout or an unexpected failure's text, File CRUD records why a failed reindex is not an error and that PDF extraction is unbounded, Link rewriting states that a vault it cannot fully list is never rewritten, and Design gains Locking and Grep. No behaviour change. | [Change 0023](../../changes/0023-zero-code-comments.md) |
+| 2026-12-15 | Knowledge from removed code comments: Path validation states the backslash separator, drive-prefix, UTF-8 byte-limit, symlink and file-as-folder refusals, Error model forbids exposing the filesystem layout or an unexpected failure's text, File CRUD records why a failed reindex is not an error and that PDF extraction is unbounded, Link rewriting states that a vault it cannot fully list is never rewritten, and Design gains Locking and Grep. No behaviour change. | [Change 0023](../../changes/0023-zero-code-comments.md) |
