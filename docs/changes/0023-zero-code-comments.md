@@ -2,7 +2,7 @@
 
 ## Summary
 
-Move the repository to zero code comments. Enforce the ban with ast-grep plus one `git grep` pattern, both run by `bun run lint` and by the Pages workflow. Replace every inline suppression with typed code or a `biome.json` rule setting, and strip every comment from tracked code and config files, moving the few that carry knowledge into the spec that owns it. Implements [Architecture › Code Comments](../specs/architecture/index.md#code-comments) and the amended [Testing & Lint](../specs/architecture/index.md#testing--lint) rules. No runtime behaviour changes.
+Move the repository to zero code comments. Enforce the ban with ast-grep plus two `git grep` checks, all run by `bun run lint` and by the Pages workflow. Replace every inline suppression with typed code or a `biome.json` rule setting, and strip every comment from tracked code and config files, moving the few that carry knowledge into the spec that owns it. Implements [Architecture › Code Comments](../specs/architecture/index.md#code-comments) and the amended [Testing & Lint](../specs/architecture/index.md#testing--lint) rules. No runtime behaviour changes.
 
 **Spec:** [Architecture](../specs/architecture/)
 **Status:** draft
@@ -42,17 +42,18 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Approach
 
-`package.json` gains `lint:comments`, which both `bun run lint` (after Biome) and `pages.yml` run. It has two steps.
+`package.json` gains `lint:comments`, which both `bun run lint` (after Biome) and `pages.yml` run. It has three steps, and each fails closed.
 
 - **ast-grep.** A root-level `no-comments.yml` holds one rule document per language, each `severity: error` with rule `kind: comment`: `TypeScript`, `Tsx`, `JavaScript`, `Css`, `Html`, `Yaml` and `Bash`. The `JavaScript` and `Css` rules also reach `<script>` and `<style>` bodies inside HTML; without them an HTML scan reports only `<!-- -->`. The `Bash` rule excludes a `#!` comment that is the first child of the file, because the Bash grammar parses a shebang as a comment, while the TypeScript and JavaScript grammars do not. A single file passed with `--rule` avoids an ast-grep project directory, which would be a new top-level directory. The scan runs with `--no-ignore hidden`, or `.github/` and `.coderabbit.yaml` are skipped without a word. It also names its roots (`src test site .github .coderabbit.yaml`), so untracked tool state at the repository root (editor, agent and browser-tool directories) never fails lint. A change that adds a top-level directory or a root-level code file adds it to the roots.
 - **`git grep`.** ast-grep has no grammar for `Dockerfile`, TOML or `Makefile`, and does not see `#` lines inside a YAML `run: |` block. One `git grep -nP` covers them, over the tracked `Dockerfile`, `Makefile`, `*.toml`, `*.yml`, `*.yaml`, `*.gitignore`, `*.dockerignore` and `*.npmrc`, excluding `docs/`. Pattern: ``(^|\s)#(?!(?<=^#)( syntax=\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)``. It reports a `#` at a line start or after whitespace, unless it is one of the two directives at column 1 in its bare form. On today's tree every hit is a whole-line comment.
-- **Failing closed.** `git grep` exits 0 on a match, 1 on none and 128 on an error, and ast-grep exits 1 on a finding. The script passes only when ast-grep exits 0 and `git grep` exits exactly 1: ``ast-grep scan … && { git grep -nP … ; test $? -eq 1; }``. Two shapes are wrong. A bare `!` before `git grep` turns its error into a pass. `ast-grep … && git grep …; test $? -eq 1` reads ast-grep's own exit 1 as git grep's "no match".
+- **`ast-grep-ignore`.** ast-grep obeys its own suppression comment, and not only for the next line. In 0.51.4, `// ast-grep-ignore` on line 1 followed by a blank line hides every finding in the file, and one at the end of a line of code hides itself; no flag turns this off. A second `git grep -nF ast-grep-ignore`, over the same roots as the scan, reports every occurrence, so no form of the directive passes.
+- **Failing closed.** `git grep` exits 0 on a match, 1 on none and 128 on an error, and ast-grep exits 1 on a finding. The script passes only when ast-grep exits 0 and each `git grep` exits exactly 1: ``ast-grep scan … && { git grep -nP … ; test $? -eq 1; } && { git grep -nF ast-grep-ignore … ; test $? -eq 1; }``. A match or an error in either `git grep` fails, and so does any ast-grep failure. Two shapes are wrong. A bare `!` before `git grep` turns its error into a pass. `ast-grep … && git grep …; test $? -eq 1` reads ast-grep's own exit 1 as git grep's "no match".
 - **Checking one area.** ast-grep and `git grep` both take paths, so an agent working on one area runs `bunx ast-grep scan --rule no-comments.yml --no-ignore hidden src/mcp` without waiting for the whole tree to be clean.
 
 ### Decisions
 
-- **Decision:** ast-grep plus one `git grep` pattern, not a repo-owned checker or ESLint.
-  - **Why:** In a trial on this repository, ast-grep 0.51.4 with `kind: comment` found all 3349 comments that the TypeScript parser finds in `src/`, `test/` and `site/`. It missed none, did not misread strings, regexes, templates or JSX text, left the TypeScript shebang alone, and scanned in about 40 ms. Its own ignore comment is a comment, so it cannot be used to bypass the rule. Biome stays the only formatter and style linter.
+- **Decision:** ast-grep plus `git grep` checks, not a repo-owned checker or ESLint.
+  - **Why:** In a trial on this repository, ast-grep 0.51.4 with `kind: comment` found all 3349 comments that the TypeScript parser finds in `src/`, `test/` and `site/`. It missed none, did not misread strings, regexes, templates or JSX text, left the TypeScript shebang alone, and scanned in about 40 ms. Its own ignore comment can hide comments, so the `ast-grep-ignore` step rejects it everywhere the scan looks. Biome stays the only formatter and style linter.
   - **Alternatives considered:** a custom checker on the `typescript` parser (works, but is code to own and test); Biome 2 GritQL plugins (out of scope: no Biome upgrade); ESLint (a second TypeScript linter, covering only JS and TS).
 - **Decision:** Turn `noUselessConstructor` off rather than rewrite those classes.
   - **Why:** The constructors exist for Bun's coverage accounting, which is recorded in Testing & Lint. Deleting them breaks the 100% gate, and nothing else in the rule's scope is worth keeping it for.
@@ -72,7 +73,7 @@ One PR. The check, suppression and config tasks land first, in that order; until
 
 ## Tasks
 
-- [ ] Comment check: `@ast-grep/cli` 0.51.4 as an exact devDependency; `no-comments.yml`; `lint:comments` in `package.json`, run by `lint` and `lint:fix`; the two `pages.yml` steps; the README lint paragraph
+- [x] Comment check: `@ast-grep/cli` 0.51.4 as an exact devDependency; `no-comments.yml`; `lint:comments` in `package.json`, run by `lint` and `lint:fix`; the two `pages.yml` steps; the README lint paragraph
 - [ ] Suppressions: remove every `biome-ignore`, `eslint-disable` and `@ts-*` comment in `src/` and `test/`; turn `complexity/noUselessConstructor` off in `biome.json`; rewrite the `noExplicitAny`, `noDelete` and `noNonNullAssertion` sites
 - [ ] Config files stripped: `Dockerfile` (keeping the line-1 `# syntax=` and the bare `# hadolint ignore=DL3008`), `Makefile`, `.github/workflows/*.yml`, `bunfig.toml`, `mise.toml`, `.coderabbit.yaml` (including its `yaml-language-server` line), and `site/` (`index.css`, `*.tsx`, `vite.config.ts`). Transfers go to [Architecture](../specs/architecture/) (container, CI, toolchain pins) and [Landing Site](../specs/landing-site/) (`site/`, `pages.yml`)
 - [ ] `src/indexer/` and `src/embeddings/` stripped; transfers to [Vault Indexer](../specs/vault-indexer/)
@@ -83,8 +84,8 @@ One PR. The check, suppression and config tasks land first, in that order; until
 - [ ] Verification, recorded in the PR description, with throwaway scripts that are not committed:
   - the token-stream and YAML/TOML parse comparisons against the merge base, where the only token differences are at the suppression sites
   - `bun run lint:comments` fails, naming the planted line, for a planted comment in each covered file type: `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`, `.css`, a `<!-- -->`, a `//` line inside an inline `<script>` and a `/* */` inside a `<style>` in `.html`, `.sh` (and a shebang on line 1 passes), a workflow under `.github/` (both a YAML comment and a `#` line in a `run: |` block), `.yaml`, `.toml`, `Dockerfile` (including `# hadolint ignore=DL3008 reason`), `Makefile`, `.gitignore`, `.npmrc`, and a code file under `test/fixtures/`. If the inline-`<script>` case passes, the check is incomplete and MUST be fixed before merge
-  - a planted `// ast-grep-ignore` above a comment fails
-  - `lint:comments` fails when `git grep` errors (exit 128, for example a malformed pattern or running outside a work tree), and fails when ast-grep reports while `git grep` finds nothing
+  - a planted `ast-grep-ignore` fails, naming its line, in each form: on the line above a comment, file-wide (`// ast-grep-ignore` on line 1, a blank line, then a comment), and trailing on a line of code
+  - `lint:comments` fails when either `git grep` errors (exit 128, for example a malformed pattern or running outside a work tree), and fails when ast-grep reports while neither `git grep` finds anything
   - `bun run lint`, `bunx tsc --noEmit` and `bun run test:cov` pass, and `git grep -nE 'biome-ignore|eslint-disable|@ts-(expect-error|ignore)' -- ':!docs'` prints nothing
 - [ ] Tracking: tick this list, set Status to complete, sync `docs/index.yml` / `docs/index.md`
 

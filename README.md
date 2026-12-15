@@ -284,8 +284,8 @@ project got from greenfield to today.
 ## Development
 
 Toolchain pins live in `mise.toml` (Bun + Node) and `package.json`
-(`@biomejs/biome`, `typescript`, runtime deps). `obsidian-headless` and the
-Docker base images are pinned in the `Dockerfile`.
+(`@biomejs/biome`, `@ast-grep/cli`, `typescript`, runtime deps).
+`obsidian-headless` and the Docker base images are pinned in the `Dockerfile`.
 
 ```bash
 mise install         # install Bun + Node 22 at the pinned versions
@@ -339,8 +339,13 @@ are not part of the release path.
 |--------|----------|---------|
 | `RELEASE_PLEASE_TOKEN` | recommended | A user PAT or GitHub App token used by `release-please.yml`. The default `GITHUB_TOKEN` cannot trigger downstream `pull_request` / `push` workflows, so without this secret the release PR will not get CI and the `vX.Y.Z` tag release-please cuts will not trigger `docker.yml` (and therefore the semver image tags `:X.Y.Z` / `:X.Y` / `:X` / `:latest` will not be published). With it provisioned, the full chain is automated. The workflow falls back to `GITHUB_TOKEN` if the secret is unset, so `release-please.yml` will still maintain the release PR — just not chain into CI / Docker. |
 
-`bun run lint` runs Biome and `hadolint Dockerfile`. Hadolint is preinstalled
-in the dev container; on a fresh machine, install it once:
+`bun run lint` runs Biome, the comment check and `hadolint Dockerfile`. The
+comment check, `bun run lint:comments`, fails on any comment in a tracked code
+or config file (ast-grep for parsed languages, `git grep` for the rest and for
+ast-grep's own ignore directive); see
+[Code Comments](docs/specs/architecture/index.md#code-comments) for what it
+covers and the few directives it allows. Hadolint is preinstalled in the dev
+container; on a fresh machine, install it once:
 
 ```bash
 sudo curl -fsSL https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64 \

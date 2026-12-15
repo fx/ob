@@ -33,6 +33,10 @@ jobs:
         with:
           # Pinned to mise.toml — bump in lockstep.
           bun-version: 1.4.4
+      - name: Install root dependencies
+        run: bun install --frozen-lockfile
+      - name: Comment check
+        run: bun run lint:comments
       - name: Install
         working-directory: site
         env:
