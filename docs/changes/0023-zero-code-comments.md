@@ -5,7 +5,7 @@
 Move the repository to zero code comments. Enforce the ban with ast-grep plus two `git grep` checks, all run by `bun run lint` and by the Pages workflow. Replace every inline suppression with typed code or a `biome.json` rule setting, and strip every comment from tracked code and config files, moving the few that carry knowledge into the spec that owns it. Implements [Architecture › Code Comments](../specs/architecture/index.md#code-comments) and the amended [Testing & Lint](../specs/architecture/index.md#testing--lint) rules. No runtime behaviour changes.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -76,18 +76,18 @@ One PR. The check, suppression and config tasks land first, in that order; until
 - [x] Comment check: `@ast-grep/cli` 0.51.4 as an exact devDependency; `no-comments.yml`; `lint:comments` in `package.json`, run by `lint` and `lint:fix`; the two `pages.yml` steps; the README lint paragraph
 - [x] Suppressions: remove every `biome-ignore`, `eslint-disable` and `@ts-*` comment in `src/` and `test/`; turn `complexity/noUselessConstructor` off in `biome.json`; rewrite the `noExplicitAny`, `noDelete` and `noNonNullAssertion` sites
 - [x] Config files stripped: `Dockerfile` (keeping the line-1 `# syntax=` and the bare `# hadolint ignore=DL3008`), `Makefile`, `.github/workflows/*.yml`, `bunfig.toml`, `mise.toml`, `.coderabbit.yaml` (including its `yaml-language-server` line), and `site/` (`index.css`, `*.tsx`, `vite.config.ts`). Transfers go to [Architecture](../specs/architecture/) (container, CI, toolchain pins) and [Landing Site](../specs/landing-site/) (`site/`, `pages.yml`)
-- [ ] `src/indexer/` and `src/embeddings/` stripped; transfers to [Vault Indexer](../specs/vault-indexer/)
-- [ ] `src/vault/`, `src/http/` and `src/schemas/` stripped; transfers to [REST API](../specs/rest-api/) (`index.md` and `link-rewriting.md`)
-- [ ] `src/mcp/` stripped; transfers to [MCP Server](../specs/mcp-server/)
-- [ ] `src/obsidian/`, `src/config/`, `src/server.ts`, `src/errors.ts` and `src/log.ts` stripped; transfers to [Obsidian Sync](../specs/obsidian-sync/) and [Architecture](../specs/architecture/)
+- [x] `src/indexer/` and `src/embeddings/` stripped; transfers to [Vault Indexer](../specs/vault-indexer/)
+- [x] `src/vault/`, `src/http/` and `src/schemas/` stripped; transfers to [REST API](../specs/rest-api/) (`index.md` and `link-rewriting.md`)
+- [x] `src/mcp/` stripped; transfers to [MCP Server](../specs/mcp-server/)
+- [x] `src/obsidian/`, `src/config/`, `src/server.ts`, `src/errors.ts` and `src/log.ts` stripped; transfers to [Obsidian Sync](../specs/obsidian-sync/) and [Architecture](../specs/architecture/)
 - [x] `test/` stripped, including the code under `test/fixtures/` and `test/check-coverage.ts`'s header. A test's purpose moves into its name; a contract moves into the owning spec
-- [ ] Verification, recorded in the PR description, with throwaway scripts that are not committed:
+- [x] Verification, recorded in the PR description, with throwaway scripts that are not committed:
   - the token-stream and YAML/TOML parse comparisons against the merge base, where the only token differences are at the suppression sites and in reworded test-name strings
   - `bun run lint:comments` fails, naming the planted line, for a planted comment in each covered file type: `.ts`, `.tsx`, `.js`, `.mjs`, `.cjs`, `.css`, a `<!-- -->`, a `//` line inside an inline `<script>` and a `/* */` inside a `<style>` in `.html`, `.sh` (and a shebang on line 1 passes), a workflow under `.github/` (both a YAML comment and a `#` line in a `run: |` block), `.yaml`, `.toml`, `Dockerfile` (including `# hadolint ignore=DL3008 reason`), `Makefile`, `.gitignore`, `.npmrc`, and a code file under `test/fixtures/`. If the inline-`<script>` case passes, the check is incomplete and MUST be fixed before merge
   - a planted `ast-grep-ignore` fails, naming its line, in each form: on the line above a comment, file-wide (`// ast-grep-ignore` on line 1, a blank line, then a comment), and trailing on a line of code
   - `lint:comments` fails when either `git grep` errors (exit 128, for example a malformed pattern or running outside a work tree), and fails when ast-grep reports while neither `git grep` finds anything
   - `bun run lint`, `bunx tsc --noEmit` and `bun run test:cov` pass, and `git grep -nE 'biome-ignore|eslint-disable|@ts-(expect-error|ignore)' -- ':!docs'` prints nothing
-- [ ] Tracking: tick this list, set Status to complete, sync `docs/index.yml` / `docs/index.md`
+- [x] Tracking: tick this list, set Status to complete, sync `docs/index.yml` / `docs/index.md`
 
 ## References
 
