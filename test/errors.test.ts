@@ -37,8 +37,7 @@ describe("assertSafeRelativePath", () => {
   test("rejects non-string", () => {
     let err: unknown;
     try {
-      // biome-ignore lint/suspicious/noExplicitAny: deliberate non-string input.
-      assertSafeRelativePath(123 as any);
+      Reflect.apply(assertSafeRelativePath, undefined, [123]);
     } catch (e) {
       err = e;
     }

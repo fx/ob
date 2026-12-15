@@ -799,39 +799,27 @@ describe("FTS index auto-build (change 0008)", () => {
     // to count calls per column. Everything else is delegated to the real
     // LanceDB instance.
     const realConnect = lance.connect;
-    type LanceTable = Awaited<ReturnType<Awaited<ReturnType<typeof realConnect>>["openTable"]>>;
+    type LanceConnection = Awaited<ReturnType<typeof realConnect>>;
+    type LanceTable = Awaited<ReturnType<LanceConnection["openTable"]>>;
+    type LanceSchema = Parameters<LanceConnection["createEmptyTable"]>[1];
     const decorate = (table: LanceTable): LanceTable => {
       const orig = table.createIndex.bind(table);
-      // biome-ignore lint/suspicious/noExplicitAny: lancedb's overloaded signature
-      (table as { createIndex: (...args: any[]) => Promise<unknown> }).createIndex = async (
-        column: string,
-        // biome-ignore lint/suspicious/noExplicitAny: passthrough
-        ...rest: any[]
-      ) => {
+      table.createIndex = async (...args: Parameters<LanceTable["createIndex"]>) => {
+        const [column] = args;
         if (column === "embed_text") embedTextCalls++;
         if (column === "vector") vectorCalls++;
-        // biome-ignore lint/suspicious/noExplicitAny: passthrough
-        return orig(column, ...(rest as any));
+        return orig(...args);
       };
       return table;
     };
-    // biome-ignore lint/suspicious/noExplicitAny: dynamic wrap, real connect signature is opaque
-    const wrappedConnect = (async (path: any, ...rest: any[]) => {
-      const db = await realConnect(path, ...rest);
+    const wrappedConnect = (async (uri: string) => {
+      const db = await realConnect(uri);
       const origCreate = db.createEmptyTable.bind(db);
       const origOpen = db.openTable.bind(db);
-      // biome-ignore lint/suspicious/noExplicitAny: passthrough
-      (db as { createEmptyTable: (...a: any[]) => Promise<LanceTable> }).createEmptyTable = async (
-        // biome-ignore lint/suspicious/noExplicitAny: passthrough
-        ...args: any[]
-        // biome-ignore lint/suspicious/noExplicitAny: passthrough
-      ) => decorate(await origCreate(...(args as [any, any])));
-      // biome-ignore lint/suspicious/noExplicitAny: passthrough
-      (db as { openTable: (...a: any[]) => Promise<LanceTable> }).openTable = async (
-        // biome-ignore lint/suspicious/noExplicitAny: passthrough
-        ...args: any[]
-        // biome-ignore lint/suspicious/noExplicitAny: passthrough
-      ) => decorate(await origOpen(...(args as [any, any?])));
+      db.createEmptyTable = async (name: string, schema: LanceSchema) =>
+        decorate(await origCreate(name, schema));
+      db.openTable = async (...args: Parameters<LanceConnection["openTable"]>) =>
+        decorate(await origOpen(...args));
       return db;
     }) as typeof realConnect;
 

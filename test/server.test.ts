@@ -518,7 +518,6 @@ describe("main", () => {
       silentLogger(),
       undefined,
       async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "supervisor string failure";
       },
     );
@@ -620,7 +619,6 @@ describe("main", () => {
       {},
       {
         get(): string {
-          // eslint-disable-next-line no-throw-literal -- testing non-Error throw path
           throw "raw string error";
         },
       },
@@ -669,7 +667,6 @@ describe("main", () => {
 
   test("exits 1 when startServer throws a non-Error value (covers stringify branch)", async () => {
     const failingServe: ServeImpl = () => {
-      // eslint-disable-next-line no-throw-literal -- testing non-Error throw path
       throw "raw listen failure";
     };
     let exitCode: number | undefined;
@@ -771,7 +768,6 @@ describe("main", () => {
       undefined,
       async () => fakeSupervisor(),
       async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "string indexer error";
       },
     );
@@ -996,7 +992,6 @@ describe("startServer — shutdown failure path", () => {
     const orig = running.server.stop.bind(running.server);
     try {
       (running.server as unknown as { stop: () => Promise<void> }).stop = (): Promise<void> =>
-        // eslint-disable-next-line prefer-promise-reject-errors -- testing non-Error rejection branch
         Promise.reject("plain string");
       let err: unknown;
       try {

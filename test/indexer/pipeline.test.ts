@@ -252,11 +252,7 @@ describe("buildPipeline", () => {
       store,
       embedder: fakeEmbedder(4),
       logger: silent(),
-      // Force the chunker-error branch by feeding a non-string content
-      // (chunkMarkdown calls .replace internally and throws). Both readFile
-      // and sha256 are overridden so we don't hit defaultSha first.
-      // biome-ignore lint/suspicious/noExplicitAny: deliberately violate the readFile contract to drive the chunker-error branch.
-      readFile: async () => 42 as any,
+      readFile: async () => "---\nkey: [unclosed\n---\nbody\n",
       sha256: () => "fake-sha",
     });
     await expect(pipe.upsert("/abs/x.md", "x.md")).rejects.toBeDefined();
@@ -296,7 +292,6 @@ describe("buildPipeline", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
       readFile: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error throw branch
         throw "io failure as string";
       },
     });
@@ -311,7 +306,6 @@ describe("buildPipeline", () => {
     const failing: Embedder = {
       dim: 4,
       embed: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "bad embed";
       },
     };
@@ -332,7 +326,6 @@ describe("buildPipeline", () => {
     const failing: VaultStore = {
       dim: 4,
       upsert: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "store fail";
       },
       drop: async () => undefined,
@@ -367,7 +360,6 @@ describe("buildPipeline", () => {
       dim: 4,
       upsert: async () => undefined,
       drop: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "drop fail";
       },
       search: async () => [],

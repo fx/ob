@@ -31,17 +31,13 @@ describe("buildTransformersEmbedder (unit)", () => {
   // Env vars must be removed entirely: assigning `undefined` stores the
   // string "undefined", which the code under test reads as already set.
   beforeEach(() => {
-    // biome-ignore lint/performance/noDelete: assigning undefined would store the string "undefined".
-    delete process.env.TRANSFORMERS_CACHE;
-    // biome-ignore lint/performance/noDelete: assigning undefined would store the string "undefined".
-    delete process.env.HF_HOME;
+    Reflect.deleteProperty(process.env, "TRANSFORMERS_CACHE");
+    Reflect.deleteProperty(process.env, "HF_HOME");
   });
   afterEach(() => {
-    // biome-ignore lint/performance/noDelete: assigning undefined would store the string "undefined".
-    if (originalCache === undefined) delete process.env.TRANSFORMERS_CACHE;
+    if (originalCache === undefined) Reflect.deleteProperty(process.env, "TRANSFORMERS_CACHE");
     else process.env.TRANSFORMERS_CACHE = originalCache;
-    // biome-ignore lint/performance/noDelete: assigning undefined would store the string "undefined".
-    if (originalHfHome === undefined) delete process.env.HF_HOME;
+    if (originalHfHome === undefined) Reflect.deleteProperty(process.env, "HF_HOME");
     else process.env.HF_HOME = originalHfHome;
   });
 
@@ -166,7 +162,6 @@ describe("buildTransformersEmbedder (unit)", () => {
       { model: "m", dataDir: "/tmp/data" },
       {
         loadPipeline: async () => {
-          // eslint-disable-next-line no-throw-literal -- testing non-Error path
           throw "bad string";
         },
         setCacheEnv: () => undefined,
@@ -257,8 +252,7 @@ describe("buildTransformersEmbedder (unit)", () => {
       {
         loadPipeline: async () => async () => ({
           data: new Float32Array(0),
-          // biome-ignore lint/suspicious/noExplicitAny: synthetic non-numeric dim to exercise the guard branch.
-          dims: [1, undefined as any],
+          dims: [1, ...new Array<number>(1)],
         }),
         setCacheEnv: () => undefined,
       },

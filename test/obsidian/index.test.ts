@@ -242,7 +242,6 @@ describe("startSupervisor — failure paths", () => {
       sleep: noSleep,
       skipAuthBootstrap: true,
       mkdir: async () => {
-        // eslint-disable-next-line no-throw-literal -- non-Error branch
         throw "raw mkdir failure";
       },
     });
@@ -719,7 +718,6 @@ describe("startSupervisor — sync-config wiring", () => {
           };
         }
         // sync-config — always non-Error throw.
-        // eslint-disable-next-line no-throw-literal -- non-Error branch
         throw "raw sync-config failure";
       },
     };

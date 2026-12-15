@@ -58,7 +58,7 @@ export interface TransformersModule {
     task: "feature-extraction",
     model: string,
     opts: { cache_dir: string; device: "cpu" },
-  ) => Promise<unknown>;
+  ) => Promise<TransformersPipeline>;
 }
 
 export function realLoadPipeline(
@@ -77,12 +77,7 @@ export function realLoadPipeline(
       cache_dir: cacheDir,
       device: "cpu",
     });
-    return ((texts, opts) =>
-      // biome-ignore lint/suspicious/noExplicitAny: pipeline call signature is `(input, options) => Promise<Tensor>`; we coerce because upstream typings do not narrow on options.
-      (pipe as any)(texts, opts) as Promise<{
-        data: Float32Array;
-        dims: readonly number[];
-      }>) as TransformersPipeline;
+    return (texts, opts) => pipe(texts, opts);
   };
 }
 

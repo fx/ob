@@ -103,68 +103,51 @@ export function buildMcpServer(
     },
   );
 
-  // The SDK's request-handler return type is the union of every possible
-  // server response result; TS picks the wrong member when narrowing our
-  // structural shape. We cast to `unknown` first as the recommended escape
-  // hatch — the wire shape is exactly what the SDK validates against in its
-  // outgoing-message Zod parser.
-  server.setRequestHandler(
-    ListToolsRequestSchema,
-    // biome-ignore lint/suspicious/noExplicitAny: SDK return-type union resolves to a different concrete `Result` shape; the wire payload is validated by the SDK's outgoing Zod parser.
-    async (): Promise<any> => ({
-      tools: registry.list().map((t) => ({
-        name: t.name,
-        description: t.description,
-        // The SDK validates `inputSchema` on the wire as `{ type: "object",
-        // properties?, required? }`. z.toJSONSchema in `tool.ts` already
-        // produces that exact shape.
-        inputSchema: t.inputSchema,
-        annotations: t.annotations,
-      })),
-    }),
-  );
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: registry.list().map((t) => ({
+      name: t.name,
+      description: t.description,
+      // The SDK validates `inputSchema` on the wire as `{ type: "object",
+      // properties?, required? }`. z.toJSONSchema in `tool.ts` already
+      // produces that exact shape.
+      inputSchema: t.inputSchema,
+      annotations: t.annotations,
+    })),
+  }));
 
-  server.setRequestHandler(
-    CallToolRequestSchema,
-    // biome-ignore lint/suspicious/noExplicitAny: SDK's `ServerResult` union resolves to a sampling `Result` here; the actual `CallToolResult` shape is enforced by the SDK's outgoing Zod parser.
-    async (req, extra): Promise<any> => {
-      // Ingress: taken before the tool and every wrapper around it run.
-      const arrivedAt = clock();
-      const tool = registry.get(req.params.name);
-      if (tool === undefined) {
-        // Unknown tool name → emit the canonical `isError` shape directly.
-        // We don't go through `mapErrorToMcpResult` because the closed-set codes
-        // in `src/errors.ts` don't carry a "tool name" concept; the per-tool
-        // handler is the only place that knows whether the tool exists.
-        return {
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                code: "not_found",
-                message: `tool "${req.params.name}" not found`,
-                details: { tool: req.params.name },
-              }),
-            },
-          ],
-        };
-      }
-      // The SDK aborts `extra.signal` on `notifications/cancelled` and on
-      // transport teardown; tools that can stop early (grep) honor it.
-      return tool.call(req.params.arguments ?? {}, { signal: extra.signal, arrivedAt });
-    },
-  );
+  server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    // Ingress: taken before the tool and every wrapper around it run.
+    const arrivedAt = clock();
+    const tool = registry.get(req.params.name);
+    if (tool === undefined) {
+      // Unknown tool name → emit the canonical `isError` shape directly.
+      // We don't go through `mapErrorToMcpResult` because the closed-set codes
+      // in `src/errors.ts` don't carry a "tool name" concept; the per-tool
+      // handler is the only place that knows whether the tool exists.
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              code: "not_found",
+              message: `tool "${req.params.name}" not found`,
+              details: { tool: req.params.name },
+            }),
+          },
+        ],
+      };
+    }
+    // The SDK aborts `extra.signal` on `notifications/cancelled` and on
+    // transport teardown; tools that can stop early (grep) honor it.
+    return tool.call(req.params.arguments ?? {}, { signal: extra.signal, arrivedAt });
+  });
 
-  server.setRequestHandler(
-    ListResourcesRequestSchema,
-    // biome-ignore lint/suspicious/noExplicitAny: same reason as the tools/list handler — the SDK's `ServerResult` union resolves to a different concrete shape; the wire payload is validated by the SDK's outgoing Zod parser.
-    async (req): Promise<any> => resources.list(req.params?.cursor),
+  server.setRequestHandler(ListResourcesRequestSchema, async (req) =>
+    resources.list(req.params?.cursor),
   );
-  server.setRequestHandler(
-    ReadResourceRequestSchema,
-    // biome-ignore lint/suspicious/noExplicitAny: same reason as the tools/list handler — the SDK's `ServerResult` union resolves to a different concrete shape; the wire payload is validated by the SDK's outgoing Zod parser.
-    async (req): Promise<any> => resources.read(req.params.uri),
+  server.setRequestHandler(ReadResourceRequestSchema, async (req) =>
+    resources.read(req.params.uri),
   );
 
   return server;

@@ -24,11 +24,7 @@ test("read_file Markdown parity (utf-8, JSON-shape match)", async () => {
   // the equality check.
   const mcpBody = mcp.body as Record<string, unknown>;
   expect(mcpBody.encoding).toBe("utf-8");
-  const stripped = { ...mcpBody } as Record<string, unknown>;
-  // biome-ignore lint/performance/noDelete: test-only one-off shape normalization
-  delete stripped.encoding;
-  // biome-ignore lint/performance/noDelete: test-only one-off shape normalization
-  delete stripped.contentType;
+  const { encoding: _encoding, contentType: _contentType, ...stripped } = mcpBody;
   expect(stripped).toEqual(rest.body as Record<string, unknown>);
 });
 
@@ -60,9 +56,7 @@ test("read_file PDF text parity (MCP format:text vs REST JSON)", async () => {
   expect(mcpBody.encoding).toBe("utf-8");
   // REST omits the MCP-only `encoding` field; everything else — including the
   // `pdf` metadata and on-disk `size`/`sha256` — must be structurally equal.
-  const stripped = { ...mcpBody } as Record<string, unknown>;
-  // biome-ignore lint/performance/noDelete: test-only one-off shape normalization
-  delete stripped.encoding;
+  const { encoding: _encoding, ...stripped } = mcpBody;
   expect(stripped).toEqual(rest.body as Record<string, unknown>);
 });
 

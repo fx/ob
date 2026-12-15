@@ -313,8 +313,9 @@ describe("buildOpenAIEmbedder", () => {
     // — too long for a unit test. Instead, stub `setTimeout` globally so
     // backoffDelay still computes 1000 but the actual wait is microseconds.
     const realSetTimeout = globalThis.setTimeout;
-    // biome-ignore lint/suspicious/noExplicitAny: stubbing global timer for the duration of the call.
-    (globalThis as any).setTimeout = (cb: () => void): unknown => realSetTimeout(cb, 1);
+    Object.assign(globalThis, {
+      setTimeout: (cb: () => void): unknown => realSetTimeout(cb, 1),
+    });
     try {
       const e = buildOpenAIEmbedder({ apiKey: "k", model: "m" }, { fetch: fakeFetch });
       await e.embed(["x"]);

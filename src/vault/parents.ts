@@ -27,7 +27,6 @@ import { assertNotSymlinkEscape } from "./path.ts";
 
 /** A parent of the destination was removed while this call was creating its parents. */
 export class ParentVanishedError extends Error {
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string) {
     super(message);
   }

@@ -28,9 +28,9 @@ import { InvalidInputError } from "../errors.ts";
 import { mapErrorToMcpResult } from "./errors.ts";
 
 /** Shape an MCP tool result takes on the success path. */
-export interface McpSuccessResult {
+export type McpSuccessResult = {
   readonly content: readonly [{ readonly type: "text"; readonly text: string }];
-}
+};
 
 /** Per-call context the transport supplies alongside the arguments. */
 export interface ToolCallExtra {

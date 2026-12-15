@@ -87,7 +87,6 @@ describe("realSpawner", () => {
   test("synthetic-fail path: non-Error throw stringifies", async () => {
     const sp = buildRealSpawner({
       spawn: () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error branch
         throw "raw error";
       },
     });
@@ -147,8 +146,7 @@ describe("realSpawner", () => {
       await handle.exited;
       expect(out.trim()).toBe("yes");
     } finally {
-      // biome-ignore lint/performance/noDelete: env vars must be removed entirely, not set to "undefined" (printenv would still emit them).
-      if (previous === undefined) delete process.env.OB_INHERITED;
+      if (previous === undefined) Reflect.deleteProperty(process.env, "OB_INHERITED");
       else process.env.OB_INHERITED = previous;
     }
   });

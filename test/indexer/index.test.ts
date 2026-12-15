@@ -458,7 +458,6 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
       scanVault: async () => {
-        // eslint-disable-next-line no-throw-literal -- testing non-Error path
         throw "string scan error";
       },
     });

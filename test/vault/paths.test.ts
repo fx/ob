@@ -608,8 +608,7 @@ describe("deletePath on a file", () => {
       path: "a.md",
     });
     put(fx.root, "b.md");
-    // biome-ignore lint/suspicious/noExplicitAny: deliberate non-Error rejection to exercise coercion.
-    fx.failNextDrop("string-drop" as any);
+    fx.failNextDrop("string-drop");
     await deletePath(fx.deps, fx.slug, "b.md");
     expect(fx.logCalls.warn.find((c) => c.fields?.error === "string-drop")).toBeDefined();
   });
@@ -833,8 +832,7 @@ describe("deletePath on a folder", () => {
       path: "d",
     });
     put(fx.root, "e/n.md");
-    // biome-ignore lint/suspicious/noExplicitAny: deliberate non-Error rejection to exercise coercion.
-    fx.failNextIndexedPaths("string-fail" as any);
+    fx.failNextIndexedPaths("string-fail");
     await deletePath(fx.deps, fx.slug, "e", { recursive: true });
     expect(fx.logCalls.warn.find((c) => c.fields?.error === "string-fail")).toBeDefined();
   });

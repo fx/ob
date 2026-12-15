@@ -202,7 +202,6 @@ describe("ensureAuthToken", () => {
     const fakeFs: BootstrapFs = {
       mkdir: async () => undefined,
       readFile: async () => {
-        // eslint-disable-next-line no-throw-literal -- exercising non-Error branch
         throw "raw fs failure";
       },
       writeFile: async () => undefined,

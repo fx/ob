@@ -36,21 +36,21 @@ export const URI_SCHEME = "obvault://" as const;
 export const MARKDOWN_MIME = "text/markdown" as const;
 
 /** Shape returned by `resources/list` (matches the SDK schema). */
-export interface ResourceListResult {
+export type ResourceListResult = {
   readonly resources: readonly {
     readonly uri: string;
     readonly name: string;
     readonly mimeType: string;
   }[];
   readonly nextCursor?: string;
-}
+};
 
 /** Shape returned by `resources/read` (matches the SDK schema). */
-export interface ResourceReadResult {
+export type ResourceReadResult = {
   readonly contents: readonly [
     { readonly uri: string; readonly mimeType: string; readonly text: string },
   ];
-}
+};
 
 /** Public surface bound onto the per-session `Server`. */
 export interface ResourceHandler {

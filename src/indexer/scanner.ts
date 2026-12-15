@@ -85,7 +85,6 @@ export async function isIndexablePath(root: string, rel: string): Promise<boolea
 
 /** The read found something that is not an indexable regular file. */
 export class NotIndexableReadError extends Error {
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(path: string) {
     super(path);
   }

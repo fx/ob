@@ -44,7 +44,6 @@ export interface PdfExtraction {
  */
 export class PdfExtractionError extends OBError {
   override readonly code = "extraction_failed" as const;
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string, details?: Record<string, unknown>) {
     super(message, details);
   }

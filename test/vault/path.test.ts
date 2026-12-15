@@ -64,8 +64,7 @@ describe("assertNotSymlinkEscape", () => {
     const realLstat = fs.lstat;
     const stub = ((p: string, ...rest: unknown[]) => {
       if (p === target) throw new Error("EACCES (stubbed)");
-      // biome-ignore lint/suspicious/noExplicitAny: forwarding rest args to the original fs.lstat overloads.
-      return realLstat(p as any, ...(rest as []));
+      return realLstat(p, ...(rest as []));
     }) as typeof fs.lstat;
     (fs as unknown as { lstat: typeof fs.lstat }).lstat = stub;
     try {

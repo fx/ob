@@ -74,7 +74,7 @@ One PR. The check, suppression and config tasks land first, in that order; until
 ## Tasks
 
 - [x] Comment check: `@ast-grep/cli` 0.51.4 as an exact devDependency; `no-comments.yml`; `lint:comments` in `package.json`, run by `lint` and `lint:fix`; the two `pages.yml` steps; the README lint paragraph
-- [ ] Suppressions: remove every `biome-ignore`, `eslint-disable` and `@ts-*` comment in `src/` and `test/`; turn `complexity/noUselessConstructor` off in `biome.json`; rewrite the `noExplicitAny`, `noDelete` and `noNonNullAssertion` sites
+- [x] Suppressions: remove every `biome-ignore`, `eslint-disable` and `@ts-*` comment in `src/` and `test/`; turn `complexity/noUselessConstructor` off in `biome.json`; rewrite the `noExplicitAny`, `noDelete` and `noNonNullAssertion` sites
 - [ ] Config files stripped: `Dockerfile` (keeping the line-1 `# syntax=` and the bare `# hadolint ignore=DL3008`), `Makefile`, `.github/workflows/*.yml`, `bunfig.toml`, `mise.toml`, `.coderabbit.yaml` (including its `yaml-language-server` line), and `site/` (`index.css`, `*.tsx`, `vite.config.ts`). Transfers go to [Architecture](../specs/architecture/) (container, CI, toolchain pins) and [Landing Site](../specs/landing-site/) (`site/`, `pages.yml`)
 - [ ] `src/indexer/` and `src/embeddings/` stripped; transfers to [Vault Indexer](../specs/vault-indexer/)
 - [ ] `src/vault/`, `src/http/` and `src/schemas/` stripped; transfers to [REST API](../specs/rest-api/) (`index.md` and `link-rewriting.md`)

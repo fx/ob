@@ -429,8 +429,7 @@ describe("indexer failure is non-fatal post-disk", () => {
 
   test("write: non-Error indexer rejection still logs via String() coercion", async () => {
     const fx = makeVaultFixture();
-    // biome-ignore lint/suspicious/noExplicitAny: deliberate non-Error rejection to exercise coercion.
-    fx.failNextReindex("string-error" as any);
+    fx.failNextReindex("string-error");
     await writeFile(fx.deps, fx.slug, "z.md", { kind: "markdown", content: "x" });
     const warn = fx.logCalls.warn.find((c) => c.msg.startsWith("indexer.reindex"));
     expect(warn?.fields?.error).toBe("string-error");

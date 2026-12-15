@@ -128,7 +128,6 @@ export class DocNotFoundError extends OBError {
  */
 export class InvalidInputError extends OBError {
   override readonly code = "invalid_input" as const;
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string, details?: Record<string, unknown>) {
     super(message, details);
   }
@@ -137,7 +136,6 @@ export class InvalidInputError extends OBError {
 /** Unparseable request envelope (HTTP-specific). */
 export class InvalidBodyError extends OBError {
   override readonly code = "invalid_body" as const;
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string, details?: Record<string, unknown>) {
     super(message, details);
   }
@@ -146,7 +144,6 @@ export class InvalidBodyError extends OBError {
 /** Unknown or malformed query string (HTTP-specific). */
 export class InvalidQueryError extends OBError {
   override readonly code = "invalid_query" as const;
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string, details?: Record<string, unknown>) {
     super(message, details);
   }

@@ -116,8 +116,7 @@ export function buildOpenAIEmbedder(input: OpenAIEmbedderInput, deps: OpenAIDeps
         // input). `out.length === batch.length` therefore guarantees `out[0]`
         // exists, and we can safely read its dim once on the first response.
         if (dim === 0) {
-          // biome-ignore lint/style/noNonNullAssertion: out.length === batch.length > 0 enforced above.
-          dim = out[0]!.length;
+          dim = out[0]?.length ?? 0;
         }
         return out;
       }

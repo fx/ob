@@ -168,6 +168,8 @@ function withoutCode(node: { type: string; value?: string; children?: unknown[] 
   return "";
 }
 
+type MarkdownRoot = Parameters<ReturnType<typeof remark>["stringify"]>[0];
+
 /**
  * Reconstruct the textual body of a section AST node, preserving the original
  * formatting (paragraph breaks, code fences, list markers). We round-trip
@@ -180,8 +182,7 @@ function stringifyChildren(processor: ReturnType<typeof remark>, children: unkno
   // `children`; we wrap the section's children in a synthetic root so the
   // call is well-typed.
   const root = { type: "root" as const, children };
-  // biome-ignore lint/suspicious/noExplicitAny: remark's stringify type is generic over the unified Root; an ad-hoc literal trips inference.
-  const out = processor.stringify(root as any);
+  const out = processor.stringify(root as MarkdownRoot);
   return out.toString().trimEnd();
 }
 
@@ -427,8 +428,7 @@ function flatListPieces(
     // children, and indentation match the source.
     const itemRoot = { type: "root" as const, children: [item] };
     const text = processor
-      // biome-ignore lint/suspicious/noExplicitAny: stringify type fights synthetic Root literals.
-      .stringify(itemRoot as any)
+      .stringify(itemRoot as MarkdownRoot)
       .toString()
       .trimEnd();
     if (text.length > MAX_CHUNK_CHARS) {

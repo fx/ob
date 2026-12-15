@@ -18,10 +18,10 @@ import { EmbedderError } from "../embeddings/index.ts";
 import { type ErrorCode, OBError } from "../errors.ts";
 
 /** Shape returned to the MCP SDK as a tool result on the failure path. */
-export interface McpErrorResult {
+export type McpErrorResult = {
   readonly isError: true;
   readonly content: readonly [{ readonly type: "text"; readonly text: string }];
-}
+};
 
 /**
  * Build the JSON body the MCP client sees for a typed error. Kept private so

@@ -500,7 +500,6 @@ const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /** Thrown when a note's links cannot all be pointed back at their targets. */
 class UnresolvableLinkError extends OBError {
   override readonly code = "invalid_path" as const;
-  // biome-ignore lint/complexity/noUselessConstructor: explicit ctor needed for Bun coverage tracking.
   constructor(message: string) {
     super(message);
   }
