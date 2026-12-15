@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Int32, Int64, List, Schema, Utf8 } from "apache-arrow";
@@ -84,6 +85,7 @@ export interface VaultStore {
   chunkCount(): Promise<number>;
   fingerprint(path: string): Promise<PathFingerprint | undefined>;
   fingerprints(): Promise<Map<string, PathFingerprint>>;
+  storedVectors(path: string): Promise<Map<string, Float32Array>>;
   close(): void;
 }
 
@@ -237,6 +239,11 @@ function ftsScoreToNormalized(score: unknown): number | null {
 function hitFromRowWithScore(row: Record<string, unknown>, score: number): SearchHit {
   const base = hitFromRow(row);
   return { ...base, score };
+}
+
+function toVector(v: unknown): Float32Array | undefined {
+  if (typeof v !== "object" || v === null || !(Symbol.iterator in v)) return undefined;
+  return Float32Array.from(v as Iterable<number>);
 }
 
 function asNumber(v: unknown): number | undefined {
@@ -520,6 +527,20 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       }
       return out;
     },
+    async storedVectors(path: string): Promise<Map<string, Float32Array>> {
+      const rows = (await table
+        .query()
+        .where(`path = ${sqlString(path)}`)
+        .select(["embed_text", "vector"])
+        .toArray()) as { embed_text: unknown; vector: unknown }[];
+      const out = new Map<string, Float32Array>();
+      for (const r of rows) {
+        const vector = toVector(r.vector);
+        if (typeof r.embed_text !== "string" || vector === undefined) continue;
+        out.set(r.embed_text, vector);
+      }
+      return out;
+    },
     close(): void {
       table.close();
       db.close();
@@ -567,21 +588,98 @@ export class PipelineVersionMismatchError extends Error {
   }
 }
 
-export interface ReconcileOptions {
+export interface EmbeddingModelRecord {
+  readonly provider: string;
+  readonly model: string;
+}
+
+export class EmbeddingModelReadError extends Error {
+  readonly file: string;
+  constructor(file: string, cause: string) {
+    super(`embedding-model record ${file} exists but could not be read: ${cause}`);
+    this.name = "EmbeddingModelReadError";
+    this.file = file;
+  }
+}
+
+export function embeddingModelPath(dataDir: string): string {
+  return join(lanceDbDir(dataDir), ".embedding_model");
+}
+
+function isNotFound(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+export function readEmbeddingModel(
+  dataDir: string,
+): EmbeddingModelRecord | "malformed" | undefined {
+  const file = embeddingModelPath(dataDir);
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (e) {
+    if (isNotFound(e)) return undefined;
+    throw new EmbeddingModelReadError(file, e instanceof Error ? e.message : String(e));
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return "malformed";
+  }
+  if (typeof parsed !== "object" || parsed === null) return "malformed";
+  const { provider, model } = parsed as Record<string, unknown>;
+  if (typeof provider !== "string" || typeof model !== "string") return "malformed";
+  return { provider, model };
+}
+
+export function writeEmbeddingModel(dataDir: string, record: EmbeddingModelRecord): void {
+  const dir = lanceDbDir(dataDir);
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `.embedding_model.${randomUUID()}.tmp`);
+  const body = JSON.stringify({ provider: record.provider, model: record.model });
+  writeFileSync(tmp, `${body}\n`, "utf8");
+  renameSync(tmp, embeddingModelPath(dataDir));
+}
+
+function describeModel(record: EmbeddingModelRecord | "malformed"): string {
+  return record === "malformed" ? "unknown" : `${record.provider}/${record.model}`;
+}
+
+export interface ReconcileStoreOptions {
   readonly dataDir: string;
   readonly slugs: readonly string[];
+  readonly dim: number;
+  readonly model: EmbeddingModelRecord;
   readonly binaryVersion?: number;
   readonly logger?: Logger;
   readonly connect?: typeof lancedb.connect;
 }
 
-export async function reconcilePipelineVersion(opts: ReconcileOptions): Promise<void> {
+async function assertTableDim(db: lancedb.Connection, slug: string, dim: number): Promise<void> {
+  const table = await db.openTable(slug);
+  try {
+    const tableDim = getTableDim(await table.schema());
+    if (tableDim !== dim) throw new StoreDimensionMismatchError(tableDim ?? 0, dim);
+  } finally {
+    table.close();
+  }
+}
+
+export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void> {
   const binary = opts.binaryVersion ?? PIPELINE_VERSION;
   const current = readPipelineVersion(opts.dataDir);
-  if (current === binary) return;
   if (current !== undefined && current > binary) {
     throw new PipelineVersionMismatchError(current, binary);
   }
+  const recorded = readEmbeddingModel(opts.dataDir);
+  const versionStale = current !== binary;
+  const modelChanged =
+    recorded !== undefined &&
+    (recorded === "malformed" ||
+      recorded.provider !== opts.model.provider ||
+      recorded.model !== opts.model.model);
+  if (!versionStale && recorded !== undefined && !modelChanged) return;
   const oldVersion = current ?? 1;
   const connect = opts.connect ?? lancedb.connect;
   const dbPath = lanceDbDir(opts.dataDir);
@@ -589,16 +687,33 @@ export async function reconcilePipelineVersion(opts: ReconcileOptions): Promise<
     const db = await connect(dbPath);
     try {
       const existing = new Set(await db.tableNames());
-      for (const slug of opts.slugs) {
-        if (!existing.has(slug)) continue;
-        opts.logger?.info(
-          `pipeline upgrade: rebuilding vault ${slug} (version: ${oldVersion} → ${binary})`,
-        );
-        await db.dropTable(slug);
+      if (recorded !== undefined && modelChanged) {
+        for (const slug of existing) {
+          opts.logger?.info(
+            `embedding model changed: dropping table ${slug} (model: ${describeModel(recorded)} → ${opts.model.provider}/${opts.model.model})`,
+          );
+          await db.dropTable(slug);
+        }
+        existing.clear();
+      } else if (versionStale) {
+        for (const slug of opts.slugs) {
+          if (!existing.has(slug)) continue;
+          opts.logger?.info(
+            `pipeline upgrade: rebuilding vault ${slug} (version: ${oldVersion} → ${binary})`,
+          );
+          await db.dropTable(slug);
+          existing.delete(slug);
+        }
+      }
+      if (recorded === undefined) {
+        for (const slug of opts.slugs) {
+          if (existing.has(slug)) await assertTableDim(db, slug, opts.dim);
+        }
       }
     } finally {
       db.close();
     }
   }
-  writePipelineVersion(opts.dataDir, binary);
+  if (versionStale) writePipelineVersion(opts.dataDir, binary);
+  if (recorded === undefined || modelChanged) writeEmbeddingModel(opts.dataDir, opts.model);
 }

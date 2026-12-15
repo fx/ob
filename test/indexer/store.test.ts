@@ -14,7 +14,7 @@ import {
   openVaultStore,
   pipelineVersionPath,
   readPipelineVersion,
-  reconcilePipelineVersion,
+  reconcileStore,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";
@@ -39,6 +39,8 @@ function row(over: Partial<StoreRow> = {}): StoreRow {
     ...over,
   };
 }
+
+const TEST_MODEL = { dim: 4, model: { provider: "transformers", model: "m" } } as const;
 
 type Row = Record<string, unknown>;
 
@@ -569,8 +571,9 @@ describe("pipeline-version sidecar", () => {
 
   test("reconcile: missing sidecar bumps to current version (no tables to drop)", async () => {
     const dir = tmpDir("pv-fresh");
-    await reconcilePipelineVersion({
+    await reconcileStore({
       dataDir: dir,
+      ...TEST_MODEL,
       slugs: ["v"],
       logger: createLogger({ level: "error", write: () => undefined }),
     });
@@ -581,7 +584,7 @@ describe("pipeline-version sidecar", () => {
     const dir = tmpDir("pv-equal");
     writePipelineVersion(dir, PIPELINE_VERSION);
     const before = readFileSync(pipelineVersionPath(dir), "utf8");
-    await reconcilePipelineVersion({ dataDir: dir, slugs: ["v"] });
+    await reconcileStore({ dataDir: dir, ...TEST_MODEL, slugs: ["v"] });
     const after = readFileSync(pipelineVersionPath(dir), "utf8");
     expect(after).toBe(before);
   });
@@ -601,7 +604,7 @@ describe("pipeline-version sidecar", () => {
         logged.push(msg);
       },
     });
-    await reconcilePipelineVersion({ dataDir: dir, slugs: ["v"], logger: log });
+    await reconcileStore({ dataDir: dir, ...TEST_MODEL, slugs: ["v"], logger: log });
     expect(readPipelineVersion(dir)).toBe(PIPELINE_VERSION);
     expect(logged.some((m) => m.includes("rebuilding vault v"))).toBe(true);
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
@@ -614,7 +617,7 @@ describe("pipeline-version sidecar", () => {
     writePipelineVersion(dir, PIPELINE_VERSION + 5);
     let err: unknown;
     try {
-      await reconcilePipelineVersion({ dataDir: dir, slugs: ["v"] });
+      await reconcileStore({ dataDir: dir, ...TEST_MODEL, slugs: ["v"] });
     } catch (e) {
       err = e;
     }
@@ -629,7 +632,7 @@ describe("pipeline-version sidecar", () => {
   test("reconcile: older sidecar but empty lancedb dir still bumps cleanly", async () => {
     const dir = tmpDir("pv-no-tables");
     writePipelineVersion(dir, 1);
-    await reconcilePipelineVersion({ dataDir: dir, slugs: ["v", "w"] });
+    await reconcileStore({ dataDir: dir, ...TEST_MODEL, slugs: ["v", "w"] });
     expect(readPipelineVersion(dir)).toBe(PIPELINE_VERSION);
   });
 
@@ -639,7 +642,7 @@ describe("pipeline-version sidecar", () => {
     await store.upsert("a.md", [row()]);
     store.close();
     writePipelineVersion(dir, 1);
-    await reconcilePipelineVersion({ dataDir: dir, slugs: ["v", "missing"] });
+    await reconcileStore({ dataDir: dir, ...TEST_MODEL, slugs: ["v", "missing"] });
     expect(readPipelineVersion(dir)).toBe(PIPELINE_VERSION);
   });
 });
@@ -710,8 +713,9 @@ describe("FTS index auto-build (change 0008)", () => {
     store.close();
 
     writePipelineVersion(dir, 1);
-    await reconcilePipelineVersion({
+    await reconcileStore({
       dataDir: dir,
+      ...TEST_MODEL,
       slugs: ["v"],
       logger: createLogger({ level: "error", write: () => undefined }),
     });
@@ -1136,3 +1140,62 @@ function _unused(): void {
   rmSync(join("/tmp", "nonexistent"), { recursive: true, force: true });
 }
 void _unused;
+
+describe("storedVectors", () => {
+  test("returns one path's embed_text and vector, excluding other paths", async () => {
+    const store = await openVaultStore({ dataDir: tmpDir("store-vectors"), slug: "v", dim: 4 });
+    await store.upsert("a.md", [
+      row({
+        path: "a.md",
+        chunkIndex: 0,
+        embedText: "a.md\n\none",
+        vector: Float32Array.from([0.1, 0.2, 0.3, 0.4]),
+      }),
+      row({
+        path: "a.md",
+        chunkIndex: 1,
+        embedText: "a.md\n\ntwo",
+        vector: Float32Array.from([1, 2, 3, 4]),
+      }),
+    ]);
+    await store.upsert("b.md", [row({ path: "b.md", embedText: "b.md\n\none" })]);
+    const got = await store.storedVectors("a.md");
+    expect([...got.keys()].sort()).toEqual(["a.md\n\none", "a.md\n\ntwo"]);
+    expect(Array.from(got.get("a.md\n\none") as Float32Array)).toEqual(
+      Array.from(Float32Array.from([0.1, 0.2, 0.3, 0.4])),
+    );
+    expect(got.get("a.md\n\ntwo")).toBeInstanceOf(Float32Array);
+    expect((await store.storedVectors("missing.md")).size).toBe(0);
+    store.close();
+  });
+
+  test("a path containing a quote is matched literally", async () => {
+    const store = await openVaultStore({ dataDir: tmpDir("store-vectors-q"), slug: "v", dim: 4 });
+    await store.upsert("it's.md", [row({ path: "it's.md", embedText: "it's.md\n\nx" })]);
+    await store.upsert("its.md", [row({ path: "its.md", embedText: "its.md\n\nx" })]);
+    expect([...(await store.storedVectors("it's.md")).keys()]).toEqual(["it's.md\n\nx"]);
+    store.close();
+  });
+
+  test("rows without a usable vector or embed_text are left out", async () => {
+    const store = await openVaultStore({
+      dataDir: tmpDir("store-vectors-bad"),
+      slug: "v",
+      dim: 4,
+      connect: decoratingConnect(
+        rewritingRows((r, i) => {
+          if (!("vector" in r)) return;
+          if (i === 0) r.vector = null;
+          if (i === 1) r.embed_text = 7;
+        }),
+      ),
+    });
+    await store.upsert("a.md", [
+      row({ chunkIndex: 0, embedText: "a.md\n\none" }),
+      row({ chunkIndex: 1, embedText: "a.md\n\ntwo" }),
+      row({ chunkIndex: 2, embedText: "a.md\n\nthree" }),
+    ]);
+    expect((await store.storedVectors("a.md")).size).toBe(1);
+    store.close();
+  });
+});
