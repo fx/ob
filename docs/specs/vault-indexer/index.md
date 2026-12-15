@@ -29,6 +29,8 @@ One predicate, `isIndexablePath`, decides what the index may hold, and the initi
 
 A path that fails the rule is never embedded or stored, whichever route it arrived by, and a reindex of such a path drops any rows it has rather than indexing it.
 
+The check and the read are one sequence. The rule is checked, the file is opened without following a leaf link and without blocking, and the open file must be a regular file, so a FIFO or device at a note's path never stalls the indexer while it holds the path's lock. The rule is then checked again and the open file's identity compared with the path's; a mismatch means a parent was swapped after the first check, and the path is treated as not indexable. A parent swapped and swapped back inside the instant between the last check and the open is outside the [threat model](../rest-api/index.md#path-operations). A filesystem error during the check (the path vanished, a parent became a file, permission denied) also means not indexable, so a failure always errs toward dropping rows, never toward keeping content that is not there.
+
 The rule gates only what is *added* to the index. Drops are never gated by it — a path that has just been moved away or deleted fails its filesystem half by definition, and dropping a path that has no rows is a no-op — and are guarded only by whether an indexable note exists at the path at drop time:
 
 - **Drop guard.** A removed path's rows are kept only if what exists at that path when the drop runs is indexable (`isIndexablePath` is true): a note recreated in the meantime, whose rows are kept pending the writer's or the watcher's reindex (eventually consistent). In every other case — nothing there, or something non-indexable such as a symlink, a folder, or a file under a now-hidden name — the rows are dropped, because nothing will ever reindex them. For ob's own operations the check and the drop happen under the path's write lock. This applies to every removed path, and to no other drop: a deleted file, each indexed path under a deleted folder, each old path of a moved file or folder, and every path the watcher reports as unlinked.
@@ -85,7 +87,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 - **GIVEN** a store holding rows for `notes/ref.md`, which on disk is a symlink to a Markdown file outside the vault (rows written by an earlier version whose watcher followed symlinks)
 - **WHEN** the indexer starts
 - **THEN** before the vault is reported ready, the rows for `notes/ref.md` are gone and no embedding call is made for it
-- The scan MUST compare each file's `mtime_ms` and `sha256` against the latest indexed row for that path. Files whose `sha256` matches MUST be skipped (no embedding call).
+- The scan MUST compare each file's `mtime_ms` and `sha256` against the latest indexed row for that path. Files whose `sha256` matches MUST be skipped (no embedding call). A file whose `mtime_ms` equals the stored one is skipped without being read, so a restart with no changes neither reads nor hashes the vault; only a file whose `mtime_ms` differs is read and its `sha256` compared.
 - The scan MUST run with bounded concurrency (default 4 files in flight) to avoid swamping the embedder.
 - The scan MUST mark `/readyz` as ready for that vault only after the initial scan completes.
 
@@ -101,9 +103,9 @@ The watcher follows the same split. It prunes directories while traversing — a
 - The chunker MUST split a Markdown note into chunks rooted at headings.
 - Each chunk MUST contain: the heading-path (e.g. `["H1 Title","H2 Subsection"]`), the chunk body text, and the chunk index within the file.
 - A chunk's text MUST NOT exceed 1500 characters. If a heading section exceeds the limit, the section MUST be split into multiple chunks at paragraph boundaries.
-- A section whose root-level children are ≥ 70% top-level list items of a single list MUST be treated as a **flat-list section**. For flat-list sections, each top-level list item (together with its nested children) MUST become its own chunk rather than being packed with sibling bullets into a single ≤1500-char chunk. A single top-level item that itself exceeds 1500 chars MUST fall back to the paragraph-boundary splitter. This rule prevents per-bullet signal dilution in task-list / inbox / daily-log files where unrelated bullets share a heading.
-- Frontmatter (YAML between `---` fences at the top) MUST be parsed out and stored on each chunk as `frontmatter` (object), but MUST NOT be embedded.
-- Wikilink targets (`[[Note Name]]`) and inline tags (`#tag`) MUST be extracted and stored on each chunk for filtered search.
+- A section whose root-level children are ≥ 70% top-level list items of a single list MUST be treated as a **flat-list section**. For flat-list sections, each top-level list item (together with its nested children) MUST become its own chunk rather than being packed with sibling bullets into a single ≤1500-char chunk. A single top-level item that itself exceeds 1500 chars MUST fall back to the paragraph-boundary splitter. A section with more than one top-level list is never a flat-list section. This rule prevents per-bullet signal dilution in task-list / inbox / daily-log files where unrelated bullets share a heading.
+- Frontmatter (YAML between `---` fences at the top) MUST be parsed out and stored on each chunk as `frontmatter` (object), but MUST NOT be embedded. YAML dates are stored as ISO 8601 strings.
+- Wikilink targets (`[[Note Name]]`) and inline tags (`#tag`) MUST be extracted and stored on each chunk for filtered search. A wikilink's target is its text before any `|` or `#`, trimmed (`[[Name#Section|alias]]` targets `Name`); an empty target is not a link. An inline tag is a `#` at the start of a line or after whitespace, followed by a letter or digit and then any letters, digits, `_`, `-` or `/`; nothing inside inline or fenced code is a tag, and a `#` inside a URL is not one.
 - Each chunk MUST carry an `embedText` field — the text that is sent to the embedder AND indexed for full-text search. `embedText` MUST be composed as `<path>\n<headingPath joined by " > ">\n\n<text>` (heading-path line omitted when empty). The plain `text` field MUST remain the body alone so search hits return clean snippets. `embedText` is what the FTS index in [Search relevance](#search-relevance) tokenizes, so path tokens (e.g. `Alice` in `entities/Alice Example.md`) and heading tokens (e.g. `Tasks > Work`) become first-class lexical signal.
 
 ### Embedder
@@ -135,7 +137,7 @@ vector        fixed_size_list<float32, DIM>
 ```
 
 - `DIM` MUST be a constant per-provider (384 for default). Switching providers requires recreating the table; the indexer MUST detect a dimension mismatch on open and error out with a clear message naming both dims.
-- The chunker pipeline is versioned. The indexer MUST persist a `pipeline_version` integer alongside the LanceDB store (sidecar file `<DATA_DIR>/lancedb/.pipeline_version` is RECOMMENDED). On open, a mismatch between the on-disk version and the code's current version MUST trigger a full re-chunk + re-embed of every vault — drop the per-vault tables and rebuild from the working tree. This is how a chunker change ships safely without manual operator intervention.
+- The chunker pipeline is versioned. The indexer MUST persist a `pipeline_version` integer alongside the LanceDB store (sidecar file `<DATA_DIR>/lancedb/.pipeline_version` is RECOMMENDED). On open, a mismatch between the on-disk version and the code's current version MUST trigger a full re-chunk + re-embed of every vault — drop the per-vault tables and rebuild from the working tree. This is how a chunker change ships safely without manual operator intervention. A missing sidecar, or one that does not hold a plain integer, triggers the rebuild too. An on-disk version newer than the code's is the exception: startup MUST fail with an error naming both versions before any table is dropped or row touched, because an older binary rebuilding a newer index would destroy it.
 - A vector index MUST be created on `vector` once a vault has ≥ 256 rows.
 - A full-text index MUST be created on `embed_text` once a vault has ≥ 256 rows. The tokenizer MUST be `simple` with `lowercase`, English `stem`, and `removeStopWords` enabled. See [Search relevance](#search-relevance) below.
 - Updates to a path MUST be performed as: `DELETE WHERE path = ?` then `INSERT` the new chunks. Updates MUST be transactional from the perspective of search (no partial result visible).
@@ -175,6 +177,10 @@ The indexer MUST address these via four cooperating mechanisms.
 - `Indexer.search` MUST accept `opts.threshold` (range `[0, 1]`). Hits with `score < threshold` MUST be dropped from the returned list.
 - The default threshold MUST be `0` (no filtering). Callers wanting confident-only results pass an explicit value.
 - The threshold MUST apply AFTER fusion and MMR (so it gates the final ordering, not raw arm scores).
+
+Scores are absolute: none is normalised by the best hit of the current query, which would score the top hit of every non-empty query `1` and make `threshold` filter nothing on a weak query. A `vector` hit scores `1 / (1 + distance)`; an `fts` hit scores `s / (1 + s)` of its full-text relevance `s`, or `r / (1 + r)` with `r = 1 / (k + rank)` when the engine reports no usable relevance; a `hybrid` hit scores its RRF sum divided by the largest sum the arms run could give (`arms / (k + 1)`).
+
+Ordering is deterministic. Each arm is ranked by its own score, never by the order rows come back in: an un-indexed full-text search (below 256 rows) returns rows in storage order, which varies with write concurrency. Every tie, within an arm or after fusion, breaks on `path#chunk_index` in code-unit order, so the same index and query always give the same order.
 
 #### Scenario: Verbatim query lands on the verbatim chunk
 
@@ -310,6 +316,28 @@ fs change ──▶ debounce ──▶ read+hash ──▶ unchanged? skip
 fs unlink ─────────────────────────────────────────────────────────▶ store.delete
 ```
 
+The initial scan and the watcher share one embed batcher per vault, which also flushes as soon as 32 chunks are queued. A section's text is sliced from the note's source rather than re-serialised from the parse tree, because re-serialising escapes `[[`; links and tags are always extracted from the source slice.
+
+### Concurrency
+
+Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. After embedding, a reindex re-reads the path's stored fingerprint and does not commit when the store already holds a different `sha256` with a newer `mtime_ms`, so a slow write of older content (a scan racing a watcher event) cannot overwrite fresher rows.
+
+### Store writes
+
+- A drop first asks the store whether the path has any rows, and skips the delete when it has none: a LanceDB delete commits a new table version even when it matches nothing, and the watcher drops on every non-indexable event, such as each attachment write. The question goes to the store, not to in-memory counters, so rows another version wrote are still found. If the question fails, the delete runs.
+- The vector and full-text indexes are built inside the write that crosses 256 rows, one build at a time per table, because LanceDB rejects two index creations committed against the same table version even on different columns. A failed build fails that write, which the store retry repeats. Whether an index exists is read from the table on open. The full-text index keeps token positions (LanceDB's default), so phrase queries work.
+
+### Embedding providers
+
+- The OpenAI provider retries a network failure on the same schedule as a 429 or 5xx. It learns the vector dimension from its first response rather than from a per-model table, because the model catalogue changes and a request can set its own dimensions.
+- The Transformers.js provider sets the cache directory through the library option and through `TRANSFORMERS_CACHE` and `HF_HOME` (each only if unset), because the variable the library reads has changed between versions. A failed model load is not remembered: the next call retries it, so a network failure during the first download does not disable embedding for the life of the process.
+
+### Startup and shutdown
+
+The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version sidecar is reconciled. Reconciliation drops tables and rewrites the sidecar; if it ran first and the embedder then failed, the data directory would already carry the new version and the previous binary could no longer be rolled back to. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` and `/metrics` report real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
+
+Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight writes so no store closes mid-write, then closes the stores; the whole sequence is bounded by 10 s.
+
 ### Error handling
 
 - A single bad file (parse error, embedder error after retries) MUST NOT halt the watcher. It MUST be logged, counted in `IndexerStatus.errors`, and the pipeline MUST continue.
@@ -344,3 +372,4 @@ fs unlink ───────────────────────�
 | 2026-11-09 | New "Tag listing" section and `Indexer.tags()`: stored inline tags with distinct-document counts, no parent roll-up, ordered by count then tag, optional path prefix. | [Change 0021](../../changes/0021-list-tags.md) |
 | 2026-11-09 | New "Indexable paths" section: one `isIndexablePath` rule (Markdown, no hidden or `node_modules` segment, regular file not reached through a symlink) and the drop guard, introduced with the deletes that use them, then adopted by the scan, the watcher (which stops following symlinks), the pipeline, and every direct reindex; `reindex` now rejects when the index could not be updated, so `indexed` reports failures. | [Change 0019](../../changes/0019-unified-list-and-delete.md), [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-11-09 | Startup reconciliation: before a vault is ready, rows whose path fails `isIndexablePath` (gone, symlinked, hidden, `node_modules`) are dropped, clearing rows indexed through symlinks by earlier versions and rows orphaned while ob was stopped. | [Change 0020](../../changes/0020-move-and-copy.md) |
+| 2026-12-15 | Knowledge moved out of code comments: the checked read sequence and fail-toward-drop rule, the scan's mtime gate, tag and wikilink grammar, frontmatter dates, multi-list sections, refusal of a newer pipeline-version sidecar, absolute scores and deterministic tie-breaks; new Design notes on batching, per-path locking, store writes and index builds, embedding providers, and startup and shutdown order. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
