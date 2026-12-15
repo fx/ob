@@ -392,6 +392,49 @@ describe("startIndexer with the embedding-model record", () => {
     expect(await rowCount(dataDir, "v")).toBe(1);
   });
 
+  test("scenario: same model id, new dimension fails before a new vault listed first gets a table", async () => {
+    const dataDir = tmpDataDir("idx-dim-first");
+    mkdirSync(join(dataDir, "vaults", "old"), { recursive: true });
+    mkdirSync(join(dataDir, "vaults", "fresh"), { recursive: true });
+    writeFileSync(join(dataDir, "vaults", "fresh", "note.md"), "# Fresh\n\nnew vault body");
+    await seedTable(dataDir, "old", 4);
+    writePipelineVersion(dataDir, PIPELINE_VERSION);
+    writeEmbeddingModel(dataDir, MODEL_A);
+    const versionBefore = readFileSync(pipelineVersionPath(dataDir), "utf8");
+    const modelBefore = readFileSync(embeddingModelPath(dataDir), "utf8");
+    const inner = buildHashEmbedder(8);
+    const noteTexts: string[] = [];
+    const embedder: Embedder = {
+      dim: inner.dim,
+      async embed(texts) {
+        noteTexts.push(...texts.filter((t) => t.startsWith("note.md\n")));
+        return inner.embed(texts);
+      },
+    };
+    const cfg = makeConfig({
+      dataDir,
+      vaults: [
+        { name: "fresh", slug: "fresh" },
+        { name: "old", slug: "old" },
+      ],
+    });
+    let err: unknown;
+    try {
+      const idx = await startIndexer(cfg, { logger: silent(), embedder });
+      cleanup.push(async () => idx.stop());
+    } catch (e) {
+      err = e;
+    }
+    await new Promise<void>((r) => setTimeout(r, 300));
+    expect(err).toBeInstanceOf(StoreDimensionMismatchError);
+    expect((err as Error).message).toContain("table=4 provider=8");
+    expect(await tableNames(dataDir)).toEqual(["old"]);
+    expect(noteTexts).toEqual([]);
+    expect(readFileSync(pipelineVersionPath(dataDir), "utf8")).toBe(versionBefore);
+    expect(readFileSync(embeddingModelPath(dataDir), "utf8")).toBe(modelBefore);
+    expect(await rowCount(dataDir, "old")).toBe(1);
+  });
+
   test("a failed embedder probe leaves both sidecars untouched", async () => {
     const dataDir = tmpDataDir("idx-probe");
     mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });

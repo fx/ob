@@ -679,7 +679,6 @@ export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void>
     (recorded === "malformed" ||
       recorded.provider !== opts.model.provider ||
       recorded.model !== opts.model.model);
-  if (!versionStale && recorded !== undefined && !modelChanged) return;
   const oldVersion = current ?? 1;
   const connect = opts.connect ?? lancedb.connect;
   const dbPath = lanceDbDir(opts.dataDir);
@@ -705,10 +704,8 @@ export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void>
           existing.delete(slug);
         }
       }
-      if (recorded === undefined) {
-        for (const slug of opts.slugs) {
-          if (existing.has(slug)) await assertTableDim(db, slug, opts.dim);
-        }
+      for (const slug of opts.slugs) {
+        if (existing.has(slug)) await assertTableDim(db, slug, opts.dim);
       }
     } finally {
       db.close();
