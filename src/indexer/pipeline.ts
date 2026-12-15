@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
-import type { Embedder } from "../embeddings/index.ts";
+import { type Embedder, EmbedderError } from "../embeddings/index.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
 import {
@@ -151,6 +151,11 @@ export class EmbedBatcher {
         for (const c of item.chunks) allTexts.push(c.embedText);
       }
       const vectors = await this.embedder.embed(allTexts);
+      if (vectors.length !== allTexts.length) {
+        throw new EmbedderError(
+          `embedder returned ${vectors.length} vectors for ${allTexts.length} texts`,
+        );
+      }
       let cursor = 0;
       for (const item of batch) {
         const slice = vectors.slice(cursor, cursor + item.chunks.length);
@@ -307,7 +312,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       tags: c.tags,
       mtimeMs,
       sha256: sha,
-      vector: vectors[i] ?? new Float32Array(deps.embedder.dim),
+      vector: vectors[i] as Float32Array,
     }));
     try {
       await withStoreRetry(() => deps.store.upsert(relPath, rows), sleep);
