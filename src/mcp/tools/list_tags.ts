@@ -1,7 +1,3 @@
-/**
- * MCP tool: `list_tags`. Mirrors `GET /v1/vaults/:slug/tags`.
- */
-
 import { ListTagsInput } from "../../schemas/index.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { listTags } from "../../vault/tags.ts";

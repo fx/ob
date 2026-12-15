@@ -1,7 +1,3 @@
-/**
- * MCP tool: `append_file`. Mirrors `POST /v1/vaults/:slug/files/*path:append`.
- */
-
 import { z } from "zod";
 import { type VaultServiceDeps, appendFile } from "../../vault/files.ts";
 import { type ToolDefinition, tool } from "../tool.ts";

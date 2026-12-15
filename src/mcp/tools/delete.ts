@@ -1,7 +1,3 @@
-/**
- * MCP tool: `delete` (`rm` / `rm -r`). Mirrors `DELETE /v1/vaults/:slug/paths/*path`.
- */
-
 import { DeletePathInput } from "../../schemas/index.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { deletePath } from "../../vault/paths.ts";

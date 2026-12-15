@@ -1,12 +1,3 @@
-/**
- * MCP tool: `patch_file`. Mirrors `PATCH /v1/vaults/:slug/files/*path`.
- *
- * Description per spec: tells the agent when to prefer `patch_file` over
- * `write_file` (small targeted edits). Atomicity, ambiguous-edit
- * `patch_ambiguous`, and binary rejection (`unsupported_media_type`) all
- * come from the service core.
- */
-
 import { z } from "zod";
 import { type VaultServiceDeps, patchFile } from "../../vault/files.ts";
 import { type ToolDefinition, tool } from "../tool.ts";

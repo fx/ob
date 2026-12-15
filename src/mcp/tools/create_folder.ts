@@ -1,7 +1,3 @@
-/**
- * MCP tool: `create_folder`. Mirrors `PUT /v1/vaults/:slug/folders/*path`.
- */
-
 import { CreateFolderInput } from "../../schemas/index.ts";
 import type { VaultServiceDeps } from "../../vault/files.ts";
 import { createFolder } from "../../vault/folders.ts";
