@@ -70,3 +70,28 @@ test("list input validation is adapter-specific", async () => {
   expect(code(mcp.body)).toBe("invalid_input");
   expect(code(rest.body)).toBe("invalid_query");
 });
+
+test("an invented cursor is invalid_query on REST and MCP, and an internal error on resources/list", async () => {
+  const fx = await makeParityFixture({ label: "p-ls-cursor" });
+  cleanup.push(fx.stop);
+  writeFileSync(join(fx.vaultRoot, "a.md"), "# a");
+  for (const cursor of ["not-a-cursor", Buffer.from("../x.md").toString("base64")]) {
+    const rest = await callRestJson(
+      fx,
+      "GET",
+      `/v1/vaults/v/paths?cursor=${encodeURIComponent(cursor)}`,
+    );
+    const mcp = await callMcp(fx, "list", { vault: "v", cursor });
+    expect(rest.status).toBe(400);
+    expect(code(rest.body)).toBe("invalid_query");
+    expect(mcp.isError).toBe(true);
+    expect(code(mcp.body)).toBe("invalid_query");
+  }
+  const forged = Buffer.from("v\0not-a-cursor", "utf8").toString("base64");
+  const failed = await fx.resources.list(forged).then(
+    () => null,
+    (e: unknown) => e as { code: number; message: string },
+  );
+  expect(failed?.code).toBe(-32603);
+  expect(failed?.message).toContain("internal server error");
+});

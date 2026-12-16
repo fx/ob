@@ -8,6 +8,7 @@ import {
   DocNotFoundError,
   FolderNotEmptyError,
   InvalidPathError,
+  InvalidQueryError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
@@ -19,6 +20,7 @@ import {
   decodeCursor,
   deletePath,
   encodeCursor,
+  failListing,
   listPaths,
   lstatOrNull,
   walkVaultEntries,
@@ -72,6 +74,8 @@ describe("cursor encoding", () => {
   });
 });
 
+const STRICT = { onReadError: failListing };
+
 describe("walkVaultEntries", () => {
   test("a starting folder that is a symlink, a file, or missing yields nothing", async () => {
     const fx = makeVaultFixture();
@@ -80,7 +84,8 @@ describe("walkVaultEntries", () => {
     put(fx.root, "file.md");
     for (const sub of ["link", "file.md", "missing"]) {
       const seen: string[] = [];
-      for await (const e of walkVaultEntries(guardAt(fx.root), sub)) seen.push(e.rel);
+      for await (const e of walkVaultEntries(guardAt(fx.root), sub, undefined, STRICT))
+        seen.push(e.rel);
       expect(seen).toEqual([]);
     }
   });
@@ -90,7 +95,8 @@ describe("walkVaultEntries", () => {
     put(fx.root, "a/b/c.md");
     put(fx.root, "a/z.md");
     const seen: string[] = [];
-    for await (const e of walkVaultEntries(guardAt(fx.root), "a")) seen.push(`${e.type}:${e.rel}`);
+    for await (const e of walkVaultEntries(guardAt(fx.root), "a", undefined, STRICT))
+      seen.push(`${e.type}:${e.rel}`);
     expect(seen).toEqual(["folder:a/b", "file:a/b/c.md", "file:a/z.md"]);
   });
 });
@@ -249,8 +255,26 @@ describe("listPaths", () => {
     const inside = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("a") });
     expect(inside.items[0]?.path).toBe("a/x.md");
     expect((await listPaths(fx.deps, fx.slug, { cursor: "" })).items).toHaveLength(5);
-    const garbage = await listPaths(fx.deps, fx.slug, { cursor: "!!!not base64" });
-    expect(garbage.items.length).toBeLessThanOrEqual(5);
+  });
+
+  test("a cursor no page produced is invalid_query", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    const invented = [
+      "!!!not base64",
+      "YQ",
+      encodeCursor("/abs.md"),
+      encodeCursor("a//b.md"),
+      encodeCursor("../up.md"),
+      encodeCursor(".hidden/x.md"),
+      Buffer.from([0xff, 0xfe]).toString("base64"),
+    ];
+    for (const cursor of invented) {
+      await expect(listPaths(fx.deps, fx.slug, { cursor })).rejects.toBeInstanceOf(
+        InvalidQueryError,
+      );
+    }
+    expect(decodeCursor(encodeCursor("a.md"))).toBe("a.md");
   });
 
   test("orders mixed-case and astral names by raw code point", async () => {
@@ -361,7 +385,7 @@ describe("listPaths", () => {
     expect((await listPaths(deps, fx.slug)).items.map((i) => i.path)).toEqual(["z.md"]);
   });
 
-  test("an operational read failure mid-walk fails the listing", async () => {
+  test("an operational read failure mid-walk skips the entry with a warning", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "f.md");
     const server = createServer();
@@ -376,7 +400,8 @@ describe("listPaths", () => {
           });
         },
       });
-      await expect(listPaths(deps, fx.slug)).rejects.toMatchObject({ code: "ENXIO" });
+      expect((await listPaths(deps, fx.slug)).items).toEqual([]);
+      expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["f.md"]);
     } finally {
       server.close();
     }

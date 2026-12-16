@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -1208,5 +1209,52 @@ describe("grep — real worker", () => {
     await failed;
     expect(posted).toHaveLength(1);
     expect(posted[0]?.type).toBe("error");
+  });
+});
+
+describe.each(MODES)("grep — unreadable entries (%s)", (_mode, spawn) => {
+  const run = inMode(spawn);
+
+  test.skipIf(process.getuid?.() === 0)(
+    "an unreadable file is skipped and counted, an unreadable folder is skipped, each logged",
+    async () => {
+      const fx = makeVaultFixture();
+      put(fx.root, "a.md", "N\n");
+      put(fx.root, "locked.md", "N\n");
+      put(fx.root, "lockeddir/x.md", "N\n");
+      put(fx.root, "z.md", "N\n");
+      chmodSync(join(fx.root, "locked.md"), 0o000);
+      chmodSync(join(fx.root, "lockeddir"), 0o000);
+      try {
+        const r = await run(fx.deps, "v", { pattern: "N" });
+        expect(at(r.matches)).toEqual(["a.md:1:1", "z.md:1:1"]);
+        expect(r).toMatchObject({ filesScanned: 2, filesSkipped: 1, truncated: false });
+        expect(fx.logCalls.warn.map((c) => c.fields)).toEqual([
+          { vault: "v", path: "locked.md" },
+          { vault: "v", path: "lockeddir" },
+        ]);
+      } finally {
+        chmodSync(join(fx.root, "lockeddir"), 0o755);
+        chmodSync(join(fx.root, "locked.md"), 0o644);
+      }
+    },
+  );
+
+  test("a folder whose parent became a symlink is skipped without a warning", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "p/a.md", "N\n");
+    put(fx.root, "p/q/b.md", "N\n");
+    const outside = mkdtempSync(join(tmpdir(), "ob-grep-outside-"));
+    put(outside, "q/secret.md", "N\n");
+    const fake = inProcess({
+      beforeRead: async (path) => {
+        if (path !== "p/a.md") return;
+        renameSync(join(fx.root, "p"), join(fx.root, "p-real"));
+        symlinkSync(outside, join(fx.root, "p"));
+      },
+    });
+    const r = await grep(fx.deps, "v", { pattern: "N" }, { spawn: fake.spawn });
+    expect(r.matches.map((m) => m.path)).not.toContain("p/q/secret.md");
+    expect(fx.logCalls.warn).toEqual([]);
   });
 });

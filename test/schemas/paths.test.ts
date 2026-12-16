@@ -6,9 +6,37 @@ import {
   ListPathsInput,
   ListPathsQuery,
   ListPathsResponse,
+  ListTagsQuery,
   MAX_PREFIX_BYTES,
   PathEntry,
 } from "../../src/schemas/index.ts";
+
+describe("one limit schema for /paths and /tags", () => {
+  test("both accept and reject exactly the same limit strings", () => {
+    const values = [
+      "1",
+      "007",
+      "1000",
+      "0",
+      "1001",
+      "1.5",
+      "abc",
+      "-1",
+      "",
+      " 5",
+      "0x10",
+      "1e2",
+      "+5",
+    ];
+    for (const limit of values) {
+      const paths = ListPathsQuery.safeParse({ limit });
+      const tags = ListTagsQuery.safeParse({ limit });
+      expect({ limit, paths: paths.success }).toEqual({ limit, paths: tags.success });
+      if (paths.success && tags.success) expect(paths.data.limit).toBe(tags.data.limit);
+    }
+    expect(ListPathsQuery.safeParse({ limit: "1e2" }).success).toBe(false);
+  });
+});
 
 describe("ListPathsQuery", () => {
   test("applies the default limit and leaves the rest unset", () => {

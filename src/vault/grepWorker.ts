@@ -3,7 +3,7 @@ import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
 import { type GuardContext, OversizeReadError, guardedRead } from "./guarded.ts";
 import type { VaultPath } from "./path.ts";
-import { walkVaultEntries } from "./paths.ts";
+import { isUnreadable, walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
 
@@ -35,6 +35,7 @@ export interface Checkpoint {
   readonly matches: GrepMatch[];
   readonly filesScanned: number;
   readonly filesSkipped: number;
+  readonly unreadable?: string[];
   readonly done?: { readonly reason: ScanReason };
 }
 
@@ -84,6 +85,7 @@ interface ScanState {
   bytes: number;
   found: number;
   pending: GrepMatch[];
+  unreadable: string[];
 }
 
 interface OpenMatch {
@@ -97,24 +99,39 @@ export async function scan(
   hooks: ScanHooks = {},
 ): Promise<void> {
   const re = new RegExp(p.source, p.flags);
-  const st: ScanState = { scanned: 0, skipped: 0, bytes: 0, found: 0, pending: [] };
+  const st: ScanState = {
+    scanned: 0,
+    skipped: 0,
+    bytes: 0,
+    found: 0,
+    pending: [],
+    unreadable: [],
+  };
   const checkpoint = (reason?: ScanReason): void => {
     const matches = st.pending;
+    const unreadable = st.unreadable;
     st.pending = [];
+    st.unreadable = [];
     post({
       type: "checkpoint",
       matches,
       filesScanned: st.scanned,
       filesSkipped: st.skipped,
+      ...(unreadable.length > 0 && { unreadable }),
       ...(reason !== undefined && { done: { reason } }),
     });
+  };
+  const onReadError = (rel: string, error: unknown): void => {
+    if (error instanceof InvalidPathError) return;
+    if (!isUnreadable(error)) throw error;
+    st.unreadable.push(rel);
   };
   const descend = (dir: string): boolean => {
     const d = `${dir}/`;
     return p.prefix.startsWith(d) || d.startsWith(p.prefix);
   };
 
-  for await (const ent of walkVaultEntries(p.boundary, "", descend)) {
+  for await (const ent of walkVaultEntries(p.boundary, "", descend, { onReadError })) {
     if (ent.type !== "file" || !ent.rel.startsWith(p.prefix) || !isTextPath(ent.rel)) continue;
     const bytes = await readForScan(p, st, ent.rel, hooks);
     if (bytes === null) continue;
@@ -170,7 +187,9 @@ async function readForScan(
     if (e instanceof ByteBudgetExceeded) return "bytes";
     if (e instanceof DocNotFoundError) return null;
     if (e instanceof InvalidPathError || e instanceof OversizeReadError) return "skip";
-    throw e;
+    if (!isUnreadable(e)) throw e;
+    st.unreadable.push(rel);
+    return "skip";
   }
 }
 

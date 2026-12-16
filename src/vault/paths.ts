@@ -5,6 +5,8 @@ import {
   DocNotFoundError,
   FolderNotEmptyError,
   InvalidPathError,
+  InvalidQueryError,
+  assertSafeRelativePath,
 } from "../errors.ts";
 import { detectContentType } from "./contentType.ts";
 import {
@@ -30,7 +32,13 @@ import {
 import { type LinksReport, type ReindexOutcome, buildFileIndex, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
-import { type VaultPath, checkContainedDirectory, safeJoin, vaultPath } from "./path.ts";
+import {
+  type VaultPath,
+  checkContainedDirectory,
+  isCanonicalPath,
+  safeJoin,
+  vaultPath,
+} from "./path.ts";
 import {
   PostPublicationError,
   collision,
@@ -79,8 +87,27 @@ function isGone(e: unknown): boolean {
 
 export type WalkHooks = Pick<PathOpHooks, "beforeReadDir"> & {
   readonly onSkip?: (rel: string) => void;
-  readonly onReadError?: (rel: string, error: unknown) => void;
+  readonly onReadError: (rel: string, error: unknown) => void;
 };
+
+export function isUnreadable(error: unknown): boolean {
+  return typeof (error as NodeJS.ErrnoException | null)?.syscall === "string";
+}
+
+export function warnUnreadable(
+  deps: VaultServiceDeps,
+  slug: string,
+): (rel: string, error: unknown) => void {
+  return (rel, error) => {
+    if (error instanceof InvalidPathError) return;
+    if (!isUnreadable(error)) throw error;
+    deps.logger?.warn("skipped an entry that could not be read", {
+      vault: slug,
+      path: rel,
+      error: (error as Error).message,
+    });
+  };
+}
 
 export type WalkEntry =
   | { readonly type: "file"; readonly rel: VaultPath }
@@ -90,7 +117,18 @@ export { comparePaths } from "./order.ts";
 
 export function decodeCursor(cursor: string | undefined): string | undefined {
   if (cursor === undefined || cursor === "") return undefined;
-  return Buffer.from(cursor, "base64").toString("utf8");
+  const path = Buffer.from(cursor, "base64").toString("utf8");
+  if (encodeCursor(path) !== cursor || !isCanonicalPath(path)) throw invalidCursor();
+  try {
+    assertSafeRelativePath(path);
+  } catch {
+    throw invalidCursor();
+  }
+  return path;
+}
+
+function invalidCursor(): InvalidQueryError {
+  return new InvalidQueryError("cursor was not produced by a listing");
 }
 
 export function encodeCursor(path: string): string {
@@ -99,20 +137,24 @@ export function encodeCursor(path: string): string {
 
 export async function* walkVaultEntries(
   g: GuardContext,
-  sub = "",
-  descend: (rel: string) => boolean = () => true,
-  hooks: WalkHooks = {},
+  sub: string,
+  descend: ((rel: string) => boolean) | undefined,
+  hooks: WalkHooks,
 ): AsyncIterable<WalkEntry> {
   if (!(await scopeRootContained(g, hooks))) return;
   if (sub !== "" && (await containedDirectory(g, sub, hooks)) === null) return;
   const entries = await readDirChecked(g.base, sub, hooks);
-  if (entries !== null) yield* walkEntries(g, sub, entries, descend, hooks);
+  if (entries !== null) yield* walkEntries(g, sub, entries, descend ?? descendAll, hooks);
+}
+
+function descendAll(): boolean {
+  return true;
 }
 
 async function scopeRootContained(g: GuardContext, hooks: WalkHooks): Promise<boolean> {
   if (resolve(g.base) === resolve(g.root)) return true;
   const check = await checkContainedDirectory(g.base, g.root, g.base);
-  if (check.kind === "error") hooks.onReadError?.("", check.error);
+  if (check.kind === "error") hooks.onReadError("", check.error);
   return check.kind === "dir";
 }
 
@@ -123,7 +165,7 @@ async function containedDirectory(
 ): Promise<import("node:fs").Stats | null> {
   const check = await checkContainedDirectory(join(g.base, rel), g.root, g.base);
   if (check.kind === "dir") return check.stat;
-  if (check.kind === "error") hooks.onReadError?.(rel, check.error);
+  if (check.kind === "error") hooks.onReadError(rel, check.error);
   return null;
 }
 
@@ -135,7 +177,6 @@ async function readDirChecked(
   try {
     return await readDirSorted(root, sub);
   } catch (e) {
-    if (hooks.onReadError === undefined) throw e;
     hooks.onReadError(sub, e);
     return null;
   }
@@ -188,6 +229,7 @@ async function readEntry(
   deps: VaultServiceDeps,
   g: GuardContext,
   ent: WalkEntry,
+  onReadError: (rel: string, error: unknown) => void,
 ): Promise<PathEntry | null> {
   if (ent.type === "folder") return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
   await deps.hooks?.beforeListRead?.(ent.rel);
@@ -196,7 +238,8 @@ async function readEntry(
     read = await guardedRead(g, ent.rel);
   } catch (e) {
     if (e instanceof DocNotFoundError || e instanceof InvalidPathError) return null;
-    throw e;
+    onReadError(ent.rel, e);
+    return null;
   }
   return {
     type: "file",
@@ -229,15 +272,20 @@ export async function listPaths(
     return cursor === undefined || comparePaths(dir, cursor) >= 0 || cursor.startsWith(d);
   };
 
+  const onReadError = warnUnreadable(deps, slug);
+  const hooks: WalkHooks = {
+    onReadError,
+    ...(deps.hooks?.beforeReadDir !== undefined && { beforeReadDir: deps.hooks.beforeReadDir }),
+  };
   const items: PathEntry[] = [];
-  for await (const ent of walkVaultEntries(g, "", descend, deps.hooks)) {
+  for await (const ent of walkVaultEntries(g, "", descend, hooks)) {
     if (cursor !== undefined && comparePaths(ent.rel, cursor) <= 0) continue;
     if (!matches(ent.rel)) continue;
     if (opts.type !== undefined && ent.type !== opts.type) continue;
     if (items.length >= limit) {
       return { items, nextCursor: encodeCursor((items[items.length - 1] as PathEntry).path) };
     }
-    const item = await readEntry(deps, g, ent);
+    const item = await readEntry(deps, g, ent, onReadError);
     if (item !== null) items.push(item);
   }
   return { items, nextCursor: null };
@@ -353,12 +401,11 @@ export async function lstatOrNull(abs: string): Promise<import("node:fs").Stats 
 
 export async function listFiles(
   g: GuardContext,
-  sub = "",
-  onReadError?: (rel: string, error: unknown) => void,
+  sub: string,
+  onReadError: (rel: string, error: unknown) => void,
 ): Promise<VaultPath[]> {
   const out: VaultPath[] = [];
-  const hooks: WalkHooks = onReadError === undefined ? {} : { onReadError };
-  for await (const ent of walkVaultEntries(g, sub, undefined, hooks)) {
+  for await (const ent of walkVaultEntries(g, sub, undefined, { onReadError })) {
     if (ent.type === "file") out.push(ent.rel);
   }
   return out;

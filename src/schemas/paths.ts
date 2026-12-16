@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { QueryLimit } from "./query.ts";
 
 export const MAX_PREFIX_BYTES = 1024;
 
@@ -16,7 +17,7 @@ const queryBoolean = z.enum(["true", "false"]).transform((v) => v === "true");
 export const ListPathsQuery = z
   .object({
     prefix: prefix.optional(),
-    limit: z.coerce.number().pipe(limit).default(100),
+    limit: QueryLimit,
     cursor: cursor.optional(),
     type: pathType.optional(),
     recursive: queryBoolean.optional(),
