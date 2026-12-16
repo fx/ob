@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -37,7 +36,7 @@ import {
   splitLines,
   windowLine,
 } from "../../src/vault/grepWorker.ts";
-import { guardAt, makeVaultFixture } from "./helpers.ts";
+import { guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
 
 function put(root: string, rel: string, content: string | Uint8Array): void {
   const abs = join(root, rel);
@@ -1212,33 +1211,29 @@ describe("grep — real worker", () => {
   });
 });
 
-describe.each(MODES)("grep — unreadable entries (%s)", (_mode, spawn) => {
-  const run = inMode(spawn);
-
-  test.skipIf(process.getuid?.() === 0)(
-    "an unreadable file is skipped and counted, an unreadable folder is skipped, each logged",
-    async () => {
-      const fx = makeVaultFixture();
-      put(fx.root, "a.md", "N\n");
-      put(fx.root, "locked.md", "N\n");
-      put(fx.root, "lockeddir/x.md", "N\n");
-      put(fx.root, "z.md", "N\n");
-      chmodSync(join(fx.root, "locked.md"), 0o000);
-      chmodSync(join(fx.root, "lockeddir"), 0o000);
-      try {
-        const r = await run(fx.deps, "v", { pattern: "N" });
-        expect(at(r.matches)).toEqual(["a.md:1:1", "z.md:1:1"]);
-        expect(r).toMatchObject({ filesScanned: 2, filesSkipped: 1, truncated: false });
-        expect(fx.logCalls.warn.map((c) => c.fields)).toEqual([
-          { vault: "v", path: "locked.md" },
-          { vault: "v", path: "lockeddir" },
-        ]);
-      } finally {
-        chmodSync(join(fx.root, "lockeddir"), 0o755);
-        chmodSync(join(fx.root, "locked.md"), 0o644);
-      }
-    },
-  );
+describe("grep — unreadable entries", () => {
+  test("an unreadable file is skipped and counted, an unreadable folder is skipped, each logged", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md", "N\n");
+    put(fx.root, "locked.md", "N\n");
+    put(fx.root, "lockeddir/x.md", "N\n");
+    put(fx.root, "z.md", "N\n");
+    const locked = inProcess({
+      beforeRead: async (path) => {
+        if (path === "locked.md") throw permissionDenied(path);
+      },
+      beforeReadDir: async (path) => {
+        if (path === "lockeddir") throw permissionDenied(path, "scandir");
+      },
+    });
+    const r = await grep(fx.deps, "v", { pattern: "N" }, { spawn: locked.spawn });
+    expect(at(r.matches)).toEqual(["a.md:1:1", "z.md:1:1"]);
+    expect(r).toMatchObject({ filesScanned: 2, filesSkipped: 1, truncated: false });
+    expect(fx.logCalls.warn.map((c) => c.fields)).toEqual([
+      { vault: "v", path: "locked.md" },
+      { vault: "v", path: "lockeddir" },
+    ]);
+  });
 
   test("a folder whose parent became a symlink is skipped without a warning", async () => {
     const fx = makeVaultFixture();

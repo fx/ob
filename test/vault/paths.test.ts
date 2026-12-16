@@ -24,7 +24,7 @@ import {
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
-import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
+import { type VaultFixture, guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);
@@ -456,6 +456,69 @@ describe("listPaths", () => {
     } finally {
       server.close();
     }
+  });
+
+  test("an unreadable entry never makes another page: the last readable page ends the listing", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "z.md");
+    const deps = withHooks(fx, {
+      beforeListRead: async (p) => {
+        if (p === "z.md") throw permissionDenied(join(fx.root, p));
+      },
+    });
+    expect(await listPaths(deps, fx.slug, { limit: 1 })).toEqual({
+      items: [expect.objectContaining({ path: "a.md" })],
+      nextCursor: null,
+    });
+    expect(fx.logCalls.warn.map((c) => c.fields)).toEqual([
+      { vault: "v", path: "z.md", error: expect.stringContaining("EACCES") },
+    ]);
+  });
+
+  test("an unreadable folder is skipped with one warning, recursive or not", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "locked/x.md");
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p === "locked") throw permissionDenied(join(fx.root, p), "scandir");
+      },
+    });
+    for (const recursive of [true, false]) {
+      fx.logCalls.warn.length = 0;
+      expect(await listPaths(deps, fx.slug, { recursive, limit: 1 })).toEqual({
+        items: [expect.objectContaining({ path: "a.md" })],
+        nextCursor: null,
+      });
+      expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["locked"]);
+    }
+  });
+
+  test("recursive=false lists a readable folder and skips one removed before its check", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "gone/x.md");
+    put(fx.root, "kept/y.md");
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p === "gone") rmSync(join(fx.root, p), { recursive: true });
+      },
+    });
+    expect(tags((await listPaths(deps, fx.slug, { recursive: false })).items)).toEqual([
+      "folder:kept",
+    ]);
+    expect(fx.logCalls.warn).toEqual([]);
+  });
+
+  test("a read failure that is not a filesystem error still fails the listing", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    const deps = withHooks(fx, {
+      beforeListRead: async () => {
+        throw new Error("not a filesystem error");
+      },
+    });
+    await expect(listPaths(deps, fx.slug)).rejects.toThrow("not a filesystem error");
   });
 
   test("a folder swapped for an outside symlink before its descent is skipped", async () => {

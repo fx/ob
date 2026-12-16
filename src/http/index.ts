@@ -5,7 +5,12 @@ import type { Indexer, IndexerStatus } from "../indexer/index.ts";
 import { type Logger, createLogger } from "../log.ts";
 import { buildMcpRoutes } from "../mcp/index.ts";
 import { type Supervisor, isAllRunning, unhealthyVaults } from "../obsidian/index.ts";
-import { type VaultDescriptor, type VaultServiceDeps, monotonicNow } from "../vault/files.ts";
+import {
+  type PathOpHooks,
+  type VaultDescriptor,
+  type VaultServiceDeps,
+  monotonicNow,
+} from "../vault/files.ts";
 import { startingIndexerStatus } from "../vault/status.ts";
 import { mapErrorToHttp } from "./errors.ts";
 import { arrivalMiddleware } from "./middleware/arrival.ts";
@@ -28,6 +33,7 @@ export interface HttpAppDeps {
   readonly logger?: Logger;
   readonly clock?: () => number;
   readonly mcpKeepAliveMs?: number;
+  readonly hooks?: PathOpHooks;
 }
 
 export interface HttpService {
@@ -90,6 +96,7 @@ export function buildHttpService(deps: HttpAppDeps = {}): HttpService {
       indexer,
       logger,
       ...(deps.clock !== undefined && { clock: deps.clock }),
+      ...(deps.hooks !== undefined && { hooks: deps.hooks }),
     };
     const routeDeps: RouteDeps = { ...serviceDeps, supervisor, indexer };
     mountVaultRoutes(app, routeDeps);

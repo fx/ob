@@ -3,7 +3,7 @@ import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
 import { type GuardContext, OversizeReadError, guardedRead } from "./guarded.ts";
 import type { VaultPath } from "./path.ts";
-import { isUnreadable, walkVaultEntries } from "./paths.ts";
+import { type WalkHooks, isUnreadable, walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
 
@@ -47,6 +47,7 @@ export interface ScanFailure {
 export type WorkerMessage = Checkpoint | ScanFailure;
 
 export interface ScanHooks {
+  readonly beforeReadDir?: (path: string) => Promise<void>;
   readonly beforeRead?: (path: string) => Promise<void>;
   readonly afterStat?: (path: string) => Promise<void>;
   readonly onRead?: (path: string, bytesRead: number) => void;
@@ -131,7 +132,11 @@ export async function scan(
     return p.prefix.startsWith(d) || d.startsWith(p.prefix);
   };
 
-  for await (const ent of walkVaultEntries(p.boundary, "", descend, { onReadError })) {
+  const walkHooks: WalkHooks = {
+    onReadError,
+    ...(hooks.beforeReadDir !== undefined && { beforeReadDir: hooks.beforeReadDir }),
+  };
+  for await (const ent of walkVaultEntries(p.boundary, "", descend, walkHooks)) {
     if (ent.type !== "file" || !ent.rel.startsWith(p.prefix) || !isTextPath(ent.rel)) continue;
     const bytes = await readForScan(p, st, ent.rel, hooks);
     if (bytes === null) continue;
@@ -162,10 +167,10 @@ async function readForScan(
   rel: VaultPath,
   hooks: ScanHooks,
 ): Promise<Uint8Array | "skip" | "bytes" | null> {
-  await hooks.beforeRead?.(rel);
   const { afterStat, onRead } = hooks;
   let limit = 0;
   try {
+    await hooks.beforeRead?.(rel);
     const read = await guardedRead(p.boundary, rel, {
       maxBytes: p.maxFileBytes,
       readLimit: (stat) => {

@@ -10,6 +10,7 @@ import {
 } from "../../src/mcp/resources.ts";
 import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import { listPaths } from "../../src/vault/paths.ts";
+import { permissionDenied } from "../vault/helpers.ts";
 import { makeMcpFixture, waitFor } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -232,6 +233,39 @@ describe("resources/list", () => {
     expect(err).toBeInstanceOf(McpError);
     expect((err as McpError).code).toBe(-32603);
     expect((err as McpError).message).not.toContain(fx.dataDir);
+  });
+
+  test("an unreadable note never makes another page, and is skipped with one warning", async () => {
+    const fx = await makeMcpFixture({ label: "res-unreadable" });
+    cleanup.push(fx.stop);
+    writeFileSync(join(fx.vaultRoot, "a.md"), "# a");
+    writeFileSync(join(fx.vaultRoot, "z.md"), "# z");
+    const warned: unknown[] = [];
+    const noop = (): void => {};
+    const deps: VaultServiceDeps = {
+      ...fx.serviceDeps,
+      logger: {
+        trace: noop,
+        debug: noop,
+        info: noop,
+        error: noop,
+        warn: (_m, f) => {
+          warned.push(f);
+        },
+      },
+      hooks: {
+        beforeListRead: async (p: string): Promise<void> => {
+          if (p === "z.md") throw permissionDenied(join(fx.vaultRoot, p));
+        },
+      },
+    };
+    const page = await buildResourceHandler(deps, () => ["v"], 1).list(undefined);
+    expect(page).toEqual({
+      resources: [{ uri: "obvault://v/a.md", name: "a.md", mimeType: "text/markdown" }],
+    });
+    expect(warned).toEqual([
+      { vault: "v", path: "z.md", error: expect.stringContaining("EACCES") },
+    ]);
   });
 });
 

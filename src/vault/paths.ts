@@ -104,7 +104,12 @@ export function warnUnreadable(
 
 export type WalkEntry =
   | { readonly type: "file"; readonly rel: VaultPath }
-  | { readonly type: "folder"; readonly rel: VaultPath; readonly mtimeMs: number };
+  | {
+      readonly type: "folder";
+      readonly rel: VaultPath;
+      readonly mtimeMs: number;
+      readonly descended: boolean;
+    };
 
 export { comparePaths } from "./order.ts";
 
@@ -162,8 +167,10 @@ async function readDirChecked(
   root: string,
   sub: string,
   hooks: WalkHooks,
+  before?: () => Promise<void>,
 ): Promise<Dirent[] | null> {
   try {
+    await before?.();
     return await readDirSorted(root, sub);
   } catch (e) {
     hooks.onReadError(sub, e);
@@ -198,15 +205,19 @@ async function* walkEntries(
     if (ent.isDirectory()) {
       const st = await containedDirectory(g, rel, hooks);
       if (st === null) continue;
-      const folder: WalkEntry = { type: "folder", rel, mtimeMs: st.mtimeMs };
       if (!descend(rel)) {
-        yield folder;
+        yield { type: "folder", rel, mtimeMs: st.mtimeMs, descended: false };
         continue;
       }
-      await hooks.beforeReadDir?.(rel);
-      const children = await readDirChecked(g.base, rel, hooks);
+      const before = hooks.beforeReadDir;
+      const children = await readDirChecked(
+        g.base,
+        rel,
+        hooks,
+        before === undefined ? undefined : () => before(rel),
+      );
       if (children === null) continue;
-      yield folder;
+      yield { type: "folder", rel, mtimeMs: st.mtimeMs, descended: true };
       yield* walkEntries(g, rel, children, descend, hooks);
     } else if (ent.isFile()) {
       yield { type: "file", rel };
@@ -220,10 +231,13 @@ async function readEntry(
   ent: WalkEntry,
   onReadError: (rel: string, error: unknown) => void,
 ): Promise<PathEntry | null> {
-  if (ent.type === "folder") return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
-  await deps.hooks?.beforeListRead?.(ent.rel);
+  if (ent.type === "folder") {
+    if (!ent.descended && !(await folderListable(deps, g, ent.rel, onReadError))) return null;
+    return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
+  }
   let read: Awaited<ReturnType<typeof guardedRead>>;
   try {
+    await deps.hooks?.beforeListRead?.(ent.rel);
     read = await guardedRead(g, ent.rel);
   } catch (e) {
     if (e instanceof DocNotFoundError || e instanceof InvalidPathError) return null;
@@ -238,6 +252,24 @@ async function readEntry(
     sha256: sha256(read.bytes),
     contentType: detectContentType(ent.rel),
   };
+}
+
+async function folderListable(
+  deps: VaultServiceDeps,
+  g: GuardContext,
+  rel: VaultPath,
+  onReadError: (rel: string, error: unknown) => void,
+): Promise<boolean> {
+  try {
+    await deps.hooks?.beforeReadDir?.(rel);
+    const dir = await fs.opendir(join(g.base, rel));
+    await dir.close();
+    return true;
+  } catch (e) {
+    if (isGone(e)) return false;
+    onReadError(rel, e);
+    return false;
+  }
 }
 
 export async function listPaths(
@@ -264,23 +296,21 @@ export async function listPaths(
   };
 
   const onReadError = warnUnreadable(deps, slug);
-  const hooks: WalkHooks = {
-    onReadError,
-    ...(deps.hooks?.beforeReadDir !== undefined && { beforeReadDir: deps.hooks.beforeReadDir }),
-  };
+  const hooks = walkHooks(deps, onReadError);
   const items: PathEntry[] = [];
   for await (const ent of walkVaultEntries(g, "", descend, hooks)) {
     if (cursor !== undefined && comparePaths(ent.rel, cursor) <= 0) continue;
     if (!matches(ent.rel)) continue;
     if (opts.type !== undefined && ent.type !== opts.type) continue;
+    const item = await readEntry(deps, g, ent, onReadError);
+    if (item === null) continue;
     if (items.length >= limit) {
       return {
         items,
         nextCursor: sealCursor(context, (items[items.length - 1] as PathEntry).path),
       };
     }
-    const item = await readEntry(deps, g, ent, onReadError);
-    if (item !== null) items.push(item);
+    items.push(item);
   }
   return { items, nextCursor: null };
 }
@@ -393,13 +423,21 @@ export async function lstatOrNull(abs: string): Promise<import("node:fs").Stats 
   }
 }
 
+export function walkHooks(
+  deps: VaultServiceDeps,
+  onReadError: (rel: string, error: unknown) => void,
+): WalkHooks {
+  const beforeReadDir = deps.hooks?.beforeReadDir;
+  return { onReadError, ...(beforeReadDir !== undefined && { beforeReadDir }) };
+}
+
 export async function listFiles(
   g: GuardContext,
   sub: string,
-  onReadError: (rel: string, error: unknown) => void,
+  hooks: WalkHooks,
 ): Promise<VaultPath[]> {
   const out: VaultPath[] = [];
-  for await (const ent of walkVaultEntries(g, sub, undefined, { onReadError })) {
+  for await (const ent of walkVaultEntries(g, sub, undefined, hooks)) {
     if (ent.type === "file") out.push(ent.rel);
   }
   return out;
@@ -500,7 +538,9 @@ export async function movePath(
           completion = dstSt.dev === sst.dev && dstSt.ino === sst.ino;
         }
         const overwritten = dstSt !== null && !completion;
-        const before = updateLinks ? await listFiles(vaultWide(g), "", failListing) : null;
+        const before = updateLinks
+          ? await listFiles(vaultWide(g), "", walkHooks(deps, failListing))
+          : null;
         await publishWithParents(g, dstAbs, dst, async () => {
           if (completion) return removeSourceIfSame(g, srcAbs, dstAbs);
           if (type === "folder" || overwritten || opts.overwrite === true) {
@@ -536,7 +576,7 @@ export async function movePath(
         const pairs: [VaultPath, VaultPath][] =
           type === "file"
             ? [[src, dst]]
-            : (await listFiles(g, dst, skipUnlisted)).map((p) => [
+            : (await listFiles(g, dst, walkHooks(deps, skipUnlisted))).map((p) => [
                 vaultPath(`${src}${p.slice(dst.length)}`),
                 p,
               ]);
@@ -545,7 +585,9 @@ export async function movePath(
         if (type === "file") dropsOk = await dropUnlessIndexable(deps, slug, src);
         if (overwritten) dropsOk = (await tryDrop(deps, slug, dst)) && dropsOk;
         const listedBefore = unlisted;
-        const after = updateLinks ? await listFiles(vaultWide(g), "", skipUnlisted) : null;
+        const after = updateLinks
+          ? await listFiles(vaultWide(g), "", walkHooks(deps, skipUnlisted))
+          : null;
         const afterComplete = unlisted === listedBefore;
         return { type, overwritten, pairs, before, after, dropsOk, pairsComplete, afterComplete };
       },

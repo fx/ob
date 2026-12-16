@@ -195,3 +195,12 @@ export function guardAt(root: string, hooks?: PathOpHooks): GuardContext {
   };
   return guardContext(deps, "g");
 }
+
+export function permissionDenied(path: string, syscall = "open"): NodeJS.ErrnoException {
+  return Object.assign(new Error(`EACCES: permission denied, ${syscall} '${path}'`), {
+    code: "EACCES",
+    errno: -13,
+    syscall,
+    path,
+  });
+}
