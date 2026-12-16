@@ -5,7 +5,7 @@
 Index all of a note's text under the right headings. Today text beside a list can be missing from search, and headings can be nested under their siblings.
 
 **Spec:** [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0025
 
 ## Motivation
@@ -61,12 +61,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] The three fixes in `src/indexer/chunker.ts`, the version, and the drop of all tables on a rebuild.
-  - [ ] Property tests with fast-check (5 s; all three fail today): every word of a random note is in some chunk; a chunk's heading path equals the enclosing headings computed by a simple reference; no chunk contains half a character.
-  - [ ] Cases: text before, between and after two lists; nested lists; skipped levels; CRLF; a paragraph of 5000 characters without a space.
-  - [ ] Rebuild: a store at version 2 with a table for a vault no longer configured has no table left but the configured ones afterwards.
-  - [ ] `test/relevance/` runs before and after, with both results in the pull request.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] The three fixes in `src/indexer/chunker.ts`, the version, and the drop of all tables on a rebuild.
+  - [x] Property tests with fast-check (5 s; all three fail today): every word of a random note is in some chunk; a chunk's heading path equals the enclosing headings computed by a simple reference; no chunk contains half a character.
+  - [x] Cases: text before, between and after two lists; nested lists; skipped levels; CRLF; a paragraph of 5000 characters without a space.
+  - [x] Rebuild: a store at version 2 with a table for a vault no longer configured has no table left but the configured ones afterwards.
+  - [x] `test/relevance/` runs before and after, with both results in the pull request.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

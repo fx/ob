@@ -278,7 +278,7 @@ changes:
     path: changes/0036-chunker-completeness.md
     description: No text of a note is left out of its chunks, heading paths follow heading levels, and splits never cut a character; rebuilds the index once.
     spec: vault-indexer
-    status: draft
+    status: complete
     depends_on: ["0025"]
   - id: "0037"
     name: process-lifecycle
