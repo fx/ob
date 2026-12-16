@@ -1,5 +1,7 @@
 id: vault-fs-unguarded-call
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: A mutating filesystem call in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call with no await in its arguments, on a path the guard names. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -66,6 +68,8 @@ rule:
 ---
 id: vault-fs-unguarded-second-path
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: A filesystem call that touches two paths in src/vault must be the whole operation of guarded, an arrow whose body is that one call with no await in its arguments, with both paths named. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -114,6 +118,8 @@ rule:
 ---
 id: vault-fs-unguarded-handle-write
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: A write through a file handle in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call with no await in its arguments. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -161,6 +167,8 @@ rule:
 ---
 id: vault-fs-alias
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: fs in src/vault is used only as the object of a direct call, never aliased, passed, or indexed. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -181,6 +189,8 @@ rule:
 ---
 id: vault-fs-import
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: src/vault imports node:fs only as `promises as fs`, `constants`, and types. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -215,6 +225,8 @@ rule:
 ---
 id: vault-fs-sync
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: src/vault makes no synchronous filesystem call. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -225,6 +237,8 @@ rule:
 ---
 id: vault-fs-dynamic-load
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: src/vault loads no module with require or a dynamic import. See docs/specs/rest-api/index.md#path-operations
 rule:
@@ -244,6 +258,8 @@ rule:
 ---
 id: vault-fs-bun-file
 language: TypeScript
+files:
+  - src/vault/**
 severity: error
 message: src/vault reaches files only through node:fs, never through Bun's file or process API. See docs/specs/rest-api/index.md#path-operations
 rule:

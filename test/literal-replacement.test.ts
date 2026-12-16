@@ -5,7 +5,7 @@ import { astGrep } from "./helpers/astGrep.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const RULE = join(ROOT, "literal-replacement.yml");
+const RULE = join(ROOT, "rules", "literal-replacement.yml");
 
 const dirs: string[] = [];
 afterEach(() => {

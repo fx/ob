@@ -1,5 +1,7 @@
 id: fetch-signal
 language: TypeScript
+files:
+  - src/**
 severity: error
 message: A fetch must pass a signal in an options object literal, so a request that never answers ends. See docs/specs/architecture/index.md#testing--lint
 rule:

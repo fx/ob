@@ -1,5 +1,7 @@
 id: no-comments-typescript
 language: TypeScript
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
@@ -7,6 +9,8 @@ rule:
 ---
 id: no-comments-tsx
 language: Tsx
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
@@ -14,6 +18,8 @@ rule:
 ---
 id: no-comments-javascript
 language: JavaScript
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
@@ -21,6 +27,8 @@ rule:
 ---
 id: no-comments-css
 language: Css
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
@@ -28,6 +36,8 @@ rule:
 ---
 id: no-comments-html
 language: Html
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
@@ -35,6 +45,8 @@ rule:
 ---
 id: no-comments-yaml
 language: Yaml
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
@@ -42,6 +54,8 @@ rule:
 ---
 id: no-comments-bash
 language: Bash
+ignores:
+  - docs/**
 severity: error
 message: Comments are not allowed. See docs/specs/architecture/index.md#code-comments
 rule:
