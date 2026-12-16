@@ -19,6 +19,7 @@ import {
   WriteFileResponse,
 } from "../../src/schemas/index.ts";
 import { type McpFixture, makeMcpFixture } from "../mcp/helpers.ts";
+import { own } from "./helpers.ts";
 
 interface RestCall {
   readonly method: string;
@@ -119,7 +120,9 @@ function unknownKeys(parsed: unknown, value: unknown, at: string): string[] {
   const kept =
     typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
   return Object.entries(value).flatMap(([k, v]) =>
-    k in kept ? unknownKeys(kept[k], v, `${at}.${k}`) : [`${at}.${k} is not in the schema`],
+    Object.hasOwn(kept, k)
+      ? unknownKeys(kept[k], v, `${at}.${k}`)
+      : [`${at}.${k} is not in the schema`],
   );
 }
 
@@ -159,7 +162,7 @@ describe("live response bodies against the response schemas", () => {
     }
     tools = fx.registry.list().map((t) => t.name);
     for (const name of tools) {
-      const sample = MCP_SAMPLES[name];
+      const sample = own(MCP_SAMPLES, name);
       if (sample === undefined) continue;
       const [args, schema] = sample;
       const r = await fx.callTool(name, args);
@@ -174,7 +177,7 @@ describe("live response bodies against the response schemas", () => {
 
   test("every registered tool has a sample call and a response schema, and no other", () => {
     expect(tools.length).toBeGreaterThan(0);
-    expect(tools.filter((name) => MCP_SAMPLES[name] === undefined)).toEqual([]);
+    expect(tools.filter((name) => own(MCP_SAMPLES, name) === undefined)).toEqual([]);
     expect(Object.keys(MCP_SAMPLES).filter((name) => !tools.includes(name))).toEqual([]);
   });
 
@@ -190,6 +193,16 @@ describe("live response bodies against the response schemas", () => {
     value.indexer.planted = 1;
     expect(strictProblems({ ...status, value })).toEqual([
       "GET /v1/vaults/v.indexer.planted is not in the schema",
+    ]);
+  });
+
+  test("a key named like an Object property is still unknown", () => {
+    const write = bodies.find((b) => b.label === `PUT ${NOTE}`);
+    if (write === undefined) throw new Error("no write body");
+    const value = { ...(write.value as Record<string, unknown>), constructor: 1, toString: 2 };
+    expect(strictProblems({ ...write, value })).toEqual([
+      `PUT ${NOTE}.constructor is not in the schema`,
+      `PUT ${NOTE}.toString is not in the schema`,
     ]);
   });
 

@@ -115,3 +115,11 @@ export function normalizeRoute(path: string): string {
     (_m, name: string, verb: string | undefined) => `*${name}${verb ?? ""}`,
   );
 }
+
+export function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+export function duplicates(values: readonly string[]): string[] {
+  return [...new Set(values.filter((v, i) => values.indexOf(v) !== i))];
+}

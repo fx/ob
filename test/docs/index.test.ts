@@ -3,6 +3,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   column,
+  duplicates,
+  own,
   plant,
   ROOT,
   readRepoFile,
@@ -79,7 +81,7 @@ function rowsByFirstColumn(table: Table | undefined): Map<string, Record<string,
   for (const row of table?.rows ?? []) {
     const record: Record<string, string> = {};
     for (const name of table?.header ?? []) record[name] = row[column(table as Table, name)] ?? "";
-    out.set(row[0] ?? "", record);
+    if (!out.has(row[0] ?? "")) out.set(row[0] ?? "", record);
   }
   return out;
 }
@@ -87,14 +89,25 @@ function rowsByFirstColumn(table: Table | undefined): Map<string, Record<string,
 function specProblems(index: Index, src: Sources): string[] {
   const problems: string[] = [];
   const listed = index.specs ?? [];
-  const rows = rowsByFirstColumn(tableWithHeader(section(src.indexMd, "## Specs"), "Spec"));
-  const byPath = new Map([...rows.values()].map((r) => [linkTarget(r.Spec ?? ""), r]));
+  const table = tableWithHeader(section(src.indexMd, "## Specs"), "Spec");
+  const paths = (table?.rows ?? []).map((r) => linkTarget(r[0] ?? ""));
+  const rows = rowsByFirstColumn(table);
+  const byPath = new Map<string, Record<string, string>>();
+  for (const r of rows.values()) {
+    const path = linkTarget(r.Spec ?? "");
+    if (!byPath.has(path)) byPath.set(path, r);
+  }
+  for (const path of duplicates(listed.map((e) => String(e.path)))) {
+    problems.push(`index.yml: spec ${path} is listed more than once`);
+  }
+  for (const path of duplicates(paths))
+    problems.push(`index.md: spec ${path} has more than one row`);
   for (const entry of listed) {
     const path = String(entry.path);
     const dir = /^specs\/([^/]+)\/$/.exec(path)?.[1];
-    if (dir === undefined || src.specs[dir] === undefined)
-      problems.push(`index.yml: spec ${path} does not exist`);
-    else if (src.specs[dir] === "") problems.push(`index.yml: spec ${path} has no index.md`);
+    const spec = dir === undefined ? undefined : own(src.specs, dir);
+    if (spec === undefined) problems.push(`index.yml: spec ${path} does not exist`);
+    else if (spec === "") problems.push(`index.yml: spec ${path} has no index.md`);
     const row = byPath.get(path);
     if (row === undefined) problems.push(`index.md: spec ${path} is not listed`);
     else if (row.Status !== entry.status)
@@ -121,12 +134,22 @@ function dependsCell(entry: ChangeEntry): string {
 function changeProblems(index: Index, src: Sources): string[] {
   const problems: string[] = [];
   const listed = index.changes ?? [];
-  const rows = rowsByFirstColumn(tableWithHeader(section(src.indexMd, "## Changes"), "#"));
+  const table = tableWithHeader(section(src.indexMd, "## Changes"), "#");
+  const rows = rowsByFirstColumn(table);
+  for (const id of duplicates(listed.map((e) => String(e.id)))) {
+    problems.push(`index.yml: change ${id} is listed more than once`);
+  }
+  for (const path of duplicates(listed.map((e) => String(e.path)))) {
+    problems.push(`index.yml: ${path} is listed more than once`);
+  }
+  for (const id of duplicates((table?.rows ?? []).map((r) => r[0] ?? ""))) {
+    problems.push(`index.md: change ${id} has more than one row`);
+  }
   for (const entry of listed) {
     const id = String(entry.id);
     const path = String(entry.path);
     const file = /^changes\/(.+)$/.exec(path)?.[1] ?? "";
-    const doc = src.changes[file];
+    const doc = own(src.changes, file);
     if (doc === undefined) {
       problems.push(`index.yml: change ${id} points at ${path}, which does not exist`);
       continue;
@@ -235,6 +258,52 @@ describe("docs/index.yml and docs/index.md", () => {
     const row = src.indexMd.split("\n").find((line) => line.startsWith("| 0041 |")) ?? "";
     const indexMd = plant(src.indexMd, `${row}\n`, "");
     expect(indexProblems({ ...src, indexMd })).toEqual(["index.md: change 0041 is not listed"]);
+  });
+
+  test("a second, conflicting row for a change in index.md fails", () => {
+    const src = sources();
+    const row = src.indexMd.split("\n").find((line) => line.startsWith("| 0041 |")) ?? "";
+    const indexMd = plant(
+      src.indexMd,
+      `${row}\n`,
+      `${row}\n${row.replace("| complete |", () => "| draft |")}\n`,
+    );
+    expect(indexProblems({ ...src, indexMd })).toEqual([
+      "index.md: change 0041 has more than one row",
+    ]);
+  });
+
+  test("a second row for a spec in index.md fails", () => {
+    const src = sources();
+    const row = src.indexMd.split("\n").find((line) => line.startsWith("| [rest-api]")) ?? "";
+    const indexMd = plant(
+      src.indexMd,
+      `${row}\n`,
+      `${row}\n${row.replace("| active |", () => "| draft |")}\n`,
+    );
+    expect(indexProblems({ ...src, indexMd })).toEqual([
+      "index.md: spec specs/rest-api/ has more than one row",
+    ]);
+  });
+
+  test("a change listed twice in index.yml fails", () => {
+    const src = sources();
+    const start = src.indexYml.indexOf('  - id: "0041"');
+    const end = src.indexYml.indexOf("  - id:", start + 1);
+    expect(start).toBeGreaterThan(-1);
+    const indexYml = `${src.indexYml}${src.indexYml.slice(start, end)}`;
+    expect(indexProblems({ ...src, indexYml })).toEqual([
+      "index.yml: change 0041 is listed more than once",
+      "index.yml: changes/0041-search-results.md is listed more than once",
+    ]);
+  });
+
+  test("a change file named like an Object property is not found", () => {
+    const src = sources();
+    const indexYml = `${src.indexYml}  - id: "9999"\n    name: x\n    path: changes/constructor\n    spec: architecture\n    status: draft\n    depends_on: []\n`;
+    expect(indexProblems({ ...src, indexYml })).toEqual([
+      "index.yml: change 9999 points at changes/constructor, which does not exist",
+    ]);
   });
 
   test("a marker for a complete change fails", () => {

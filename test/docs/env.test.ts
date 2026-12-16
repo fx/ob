@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { loadConfig } from "../../src/config/index.ts";
-import { codeSpans, column, plant, readRepoFile, section, tableWithHeader } from "./helpers.ts";
+import {
+  codeSpans,
+  column,
+  own,
+  plant,
+  readRepoFile,
+  section,
+  tableWithHeader,
+} from "./helpers.ts";
 
 type Env = Readonly<Record<string, string>>;
 
@@ -114,7 +122,7 @@ function withProvider(env: Env): string {
 
 function firstChange(bases: readonly Env[], name: string, value: string): Env | undefined {
   return bases.find((providerEnv) => {
-    if (name in providerEnv) return false;
+    if (Object.hasOwn(providerEnv, name)) return false;
     const base = { ...REQUIRED, ...providerEnv };
     return !sameOutcome(base, { ...base, [name]: value });
   });
@@ -122,7 +130,7 @@ function firstChange(bases: readonly Env[], name: string, value: string): Env | 
 
 function checkDefaults(row: Row): string[] {
   return documentedDefaults(row.description).flatMap((d) => {
-    const providerEnv = d.provider === undefined ? undefined : PROVIDERS[d.provider];
+    const providerEnv = d.provider === undefined ? undefined : own(PROVIDERS, d.provider);
     if (d.provider !== undefined && providerEnv === undefined)
       return [`${row.where}: ${row.name} names unknown provider ${d.provider}`];
     const bases = providerEnv === undefined ? BASES : [providerEnv];
