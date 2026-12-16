@@ -123,11 +123,18 @@ interface Session {
   readonly transport: WebStandardStreamableHTTPServerTransport;
   readonly server: Server;
   readonly scopeKey: string | undefined;
-  readonly ended: Promise<Response>;
-  readonly end: () => void;
+  readonly waiters: Set<(answer: Response) => void>;
   lastActive: number;
   running: number;
   streams: number;
+}
+
+interface Admission {
+  readonly transport: WebStandardStreamableHTTPServerTransport;
+  readonly server: Server;
+  readonly answer: (answer: Response) => void;
+  readonly answered: Promise<Response>;
+  session: Session | undefined;
 }
 
 function jsonRpcError(status: number, code: number, message: string): Response {
@@ -189,6 +196,14 @@ function rejectUnavailable(message: string): Response {
   return jsonRpcError(503, -32000, `Service Unavailable: ${message}`);
 }
 
+function rejectShuttingDown(): Response {
+  return rejectUnavailable("server is shutting down");
+}
+
+function rejectTooMany(): Response {
+  return rejectUnavailable("too many MCP sessions");
+}
+
 function rejectInvalidScope(c: Context): Response {
   return c.json(
     {
@@ -222,8 +237,8 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
   const now = deps.sessionClock ?? ((): number => performance.now());
   const keepAliveMs = deps.keepAliveMs ?? MCP_SSE_KEEP_ALIVE_MS;
   const schedule = deps.sweepScheduler ?? unrefSweepScheduler;
+  const admissions = new Set<Admission>();
   let stopSweep: (() => void) | undefined;
-  let admitting = 0;
   let closed = false;
 
   function resolveScope(c: Context): ResolvedScope | Response {
@@ -310,7 +325,8 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     const session = sessions.get(id);
     if (session === undefined) return Promise.resolve();
     sessions.delete(id);
-    session.end();
+    for (const answer of session.waiters) answer(unknownSession());
+    session.waiters.clear();
     if (sessions.size === 0 && stopSweep !== undefined) {
       stopSweep();
       stopSweep = undefined;
@@ -325,51 +341,61 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     }
   }
 
-  function register(
-    id: string,
-    transport: WebStandardStreamableHTTPServerTransport,
-    server: Server,
-    key: string | undefined,
-  ): void {
-    const { promise: ended, resolve } = Promise.withResolvers<Response>();
-    const end = (): void => resolve(unknownSession());
-    sessions.set(id, {
-      id,
-      transport,
-      server,
-      scopeKey: key,
-      ended,
-      end,
-      lastActive: now(),
-      running: 0,
-      streams: 0,
-    });
-    if (stopSweep === undefined) stopSweep = schedule(sweep, MCP_SESSION_SWEEP_MS);
-  }
-
-  function admit(): boolean {
-    if (sessions.size + admitting < MCP_MAX_SESSIONS) return true;
+  function longestIdle(): Session | undefined {
     let oldest: Session | undefined;
     for (const session of sessions.values()) {
       if (!idle(session)) continue;
       if (oldest === undefined || session.lastActive < oldest.lastActive) oldest = session;
     }
-    if (oldest === undefined) return false;
-    void release(oldest.id);
-    return true;
+    return oldest;
   }
 
-  async function createPair(
-    resolved: ResolvedScope | undefined,
-    key: string | undefined,
-  ): Promise<WebStandardStreamableHTTPServerTransport> {
+  function hasRoom(): boolean {
+    return sessions.size < MCP_MAX_SESSIONS || longestIdle() !== undefined;
+  }
+
+  function refuse(admission: Admission, answer: Response): void {
+    admission.answer(answer);
+    void disposeServer(admission.server);
+  }
+
+  function register(id: string, admission: Admission, key: string | undefined): void {
+    if (closed) {
+      refuse(admission, rejectShuttingDown());
+      return;
+    }
+    if (sessions.size >= MCP_MAX_SESSIONS) {
+      const victim = longestIdle();
+      if (victim === undefined) {
+        refuse(admission, rejectTooMany());
+        return;
+      }
+      void release(victim.id);
+    }
+    const session: Session = {
+      id,
+      transport: admission.transport,
+      server: admission.server,
+      scopeKey: key,
+      waiters: new Set([admission.answer]),
+      lastActive: now(),
+      running: 1,
+      streams: 0,
+    };
+    sessions.set(id, session);
+    admission.session = session;
+    if (stopSweep === undefined) stopSweep = schedule(sweep, MCP_SESSION_SWEEP_MS);
+  }
+
+  function admit(resolved: ResolvedScope | undefined, key: string | undefined): Admission {
     const surface = resolved === undefined ? unscopedSurface : scopedSurface(resolved);
+    const { promise: answered, resolve: answer } = Promise.withResolvers<Response>();
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: newSessionId,
       enableJsonResponse: true,
       keepAliveMs,
       onsessioninitialized: (id: string): void => {
-        register(id, transport, server, key);
+        register(id, admission, key);
       },
       onsessionclosed: (id: string): void => {
         void release(id);
@@ -388,8 +414,18 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
       surface.instructions,
       deps.clock,
     );
-    await server.connect(transport);
-    return transport;
+    const admission: Admission = { transport, server, answer, answered, session: undefined };
+    admissions.add(admission);
+    return admission;
+  }
+
+  function settle(admission: Admission): void {
+    admissions.delete(admission);
+    const session = admission.session;
+    if (session === undefined) return;
+    session.waiters.delete(admission.answer);
+    session.running--;
+    session.lastActive = now();
   }
 
   function sessionFor(sid: string, key: string | undefined): Session | undefined {
@@ -413,6 +449,16 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     });
   }
 
+  async function untilEnded(session: Session, handled: Promise<Response>): Promise<Response> {
+    const { promise: ended, resolve } = Promise.withResolvers<Response>();
+    session.waiters.add(resolve);
+    try {
+      return await Promise.race([ended, handled]);
+    } finally {
+      session.waiters.delete(resolve);
+    }
+  }
+
   async function forward(session: Session, req: Request): Promise<Response> {
     session.running++;
     session.lastActive = now();
@@ -426,8 +472,7 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     req.signal.addEventListener("abort", finish, { once: true });
     try {
       const handled = session.transport.handleRequest(req);
-      const res =
-        req.method === "POST" ? await Promise.race([handled, session.ended]) : await handled;
+      const res = req.method === "POST" ? await untilEnded(session, handled) : await handled;
       return withStreamTracked(session, res);
     } finally {
       req.signal.removeEventListener("abort", finish);
@@ -443,7 +488,7 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
       if (session === undefined) return unknownSession();
       return forward(session, c.req.raw);
     }
-    if (closed) return rejectUnavailable("server is shutting down");
+    if (closed) return rejectShuttingDown();
     if (resolved !== undefined) {
       try {
         await assertScopeRootSafe(
@@ -454,14 +499,15 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
       } catch {
         return rejectInvalidScope(c);
       }
+      if (closed) return rejectShuttingDown();
     }
-    if (!admit()) return rejectUnavailable("too many MCP sessions");
-    admitting++;
+    if (!hasRoom()) return rejectTooMany();
+    const admission = admit(resolved, key);
     try {
-      const transport = await createPair(resolved, key);
-      return await transport.handleRequest(c.req.raw);
+      await admission.server.connect(admission.transport);
+      return await Promise.race([admission.answered, admission.transport.handleRequest(c.req.raw)]);
     } finally {
-      admitting--;
+      settle(admission);
     }
   }
 
@@ -498,7 +544,12 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
 
   async function close(): Promise<void> {
     closed = true;
-    await Promise.all([...sessions.keys()].map(release));
+    const pending = [...admissions].filter((admission) => admission.session === undefined);
+    for (const admission of pending) admission.answer(rejectShuttingDown());
+    await Promise.all([
+      ...pending.map((admission) => disposeServer(admission.server)),
+      ...[...sessions.keys()].map(release),
+    ]);
   }
 
   return { routes: app, close };

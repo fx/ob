@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono } from "hono";
 import type { Indexer, SearchHit } from "../../src/indexer/index.ts";
 import {
@@ -26,6 +27,7 @@ interface Harness {
   readonly sweep: () => void;
   readonly sweeping: () => boolean;
   readonly uuids: () => number;
+  readonly lastUuid: () => string;
   readonly releaseSearch: () => void;
   readonly searchEntered: () => number;
   advance(ms: number): void;
@@ -39,6 +41,7 @@ async function harness(label: string): Promise<Harness> {
   let schedules = 0;
   let stops = 0;
   let uuidCount = 0;
+  let lastUuid = "";
   let entered = 0;
   let open: (() => void) | undefined;
   let gate = Promise.resolve();
@@ -63,7 +66,8 @@ async function harness(label: string): Promise<Harness> {
     sessionClock: () => now,
     randomUUID: () => {
       uuidCount++;
-      return crypto.randomUUID();
+      lastUuid = crypto.randomUUID();
+      return lastUuid;
     },
     sweepScheduler: (fn, intervalMs) => {
       expect(intervalMs).toBe(MCP_SESSION_SWEEP_MS);
@@ -83,6 +87,7 @@ async function harness(label: string): Promise<Harness> {
     sweep: (): void => sweepFn?.(),
     sweeping: (): boolean => schedules > stops,
     uuids: (): number => uuidCount,
+    lastUuid: (): string => lastUuid,
     releaseSearch: (): void => {
       open?.();
       closeGate();
@@ -94,21 +99,64 @@ async function harness(label: string): Promise<Harness> {
   };
 }
 
-async function initialize(app: Hono): Promise<Response> {
-  return app.request("/mcp", {
+const INITIALIZE = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-03-26",
+    capabilities: {},
+    clientInfo: { name: "t", version: "0" },
+  },
+});
+
+async function initialize(app: Hono, path = "/mcp"): Promise<Response> {
+  return app.request(path, {
     method: "POST",
     headers: { accept: ACCEPT, "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-03-26",
-        capabilities: {},
-        clientInfo: { name: "t", version: "0" },
-      },
-    }),
+    body: INITIALIZE,
   });
+}
+
+interface HeldInitialize {
+  readonly response: Promise<Response>;
+  readonly reading: Promise<void>;
+  finish(): void;
+}
+
+function heldInitialize(app: Hono): HeldInitialize {
+  let push: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let pulled = (): void => undefined;
+  const reading = new Promise<void>((resolve) => {
+    pulled = resolve;
+  });
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller): void {
+        push = controller;
+      },
+      pull(): void {
+        pulled();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const response = Promise.resolve(
+    app.request("/mcp", {
+      method: "POST",
+      headers: { accept: ACCEPT, "content-type": "application/json" },
+      body,
+      duplex: "half",
+    } as RequestInit),
+  );
+  return {
+    response,
+    reading,
+    finish: (): void => {
+      push?.enqueue(new TextEncoder().encode(INITIALIZE));
+      push?.close();
+    },
+  };
 }
 
 async function open(app: Hono): Promise<string> {
@@ -264,6 +312,100 @@ describe("MCP session cap", () => {
   }, 60_000);
 });
 
+describe("MCP cap admission", () => {
+  async function fill(h: Harness): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < MCP_MAX_SESSIONS; i++) {
+      ids.push(await open(h.app));
+      h.advance(1);
+    }
+    return ids;
+  }
+
+  test("at the cap, a POST that is not a well-formed initialize evicts nothing", async () => {
+    const h = await harness("life-cap-junk");
+    const [oldest] = (await fill(h)) as [string];
+    const junk: [RequestInit, number][] = [
+      [{ headers: { accept: ACCEPT, "content-type": "application/json" }, body: "not json" }, 400],
+      [{ headers: { accept: ACCEPT, "content-type": "text/plain" }, body: INITIALIZE }, 415],
+      [
+        {
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: INITIALIZE,
+        },
+        406,
+      ],
+      [
+        {
+          headers: { accept: ACCEPT, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+        },
+        400,
+      ],
+      [
+        {
+          headers: { accept: ACCEPT, "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+        },
+        400,
+      ],
+    ];
+    for (const [init, expected] of junk) {
+      const res = await h.app.request("/mcp", { method: "POST", ...init });
+      expect(res.status).toBe(expected);
+      await res.text();
+      expect(await status(h.app, oldest)).toBe(200);
+      h.advance(MCP_MAX_SESSIONS);
+    }
+  }, 60_000);
+
+  test("an initialize that finds no idle session left when it registers is refused with 503", async () => {
+    const h = await harness("life-cap-late");
+    const ids = await fill(h);
+    const streams: Response[] = [];
+    for (const sid of ids.slice(1)) streams.push(await stream(h.app, sid));
+    const held = heldInitialize(h.app);
+    await held.reading;
+    streams.push(await stream(h.app, ids[0] ?? ""));
+    held.finish();
+    const res = await held.response;
+    expect(res.status).toBe(503);
+    expect((await errorOf(res)).code).toBe(-32000);
+    expect(await status(h.app, h.lastUuid())).toBe(404);
+    for (const sid of ids) expect(await status(h.app, sid)).toBe(200);
+    for (const s of streams) await s.body?.cancel();
+  }, 60_000);
+});
+
+describe("MCP request bookkeeping", () => {
+  test("completed requests leave nothing attached to their session", async () => {
+    const h = await harness("life-retain");
+    const sid = await open(h.app);
+    const handle = spyOn(
+      WebStandardStreamableHTTPServerTransport.prototype,
+      "handleRequest",
+    ).mockImplementation(async () => Response.json({ jsonrpc: "2.0", id: 2, result: {} }));
+    const refs: WeakRef<Response>[] = [];
+    try {
+      const ping = async (): Promise<void> => {
+        const res = await call(h.app, sid, "ping", {});
+        expect(res.status).toBe(200);
+        await res.text();
+        refs.push(new WeakRef(res));
+      };
+      for (let i = 0; i < 50; i++) await ping();
+    } finally {
+      handle.mockRestore();
+    }
+    await Bun.sleep(0);
+    Bun.gc(true);
+    await Bun.sleep(0);
+    Bun.gc(true);
+    expect(refs.filter((r) => r.deref() !== undefined).length).toBeLessThan(5);
+    expect(await status(h.app, sid)).toBe(200);
+  });
+});
+
 describe("MCP session release", () => {
   type Ender = (h: Harness, sid: string) => Promise<void>;
   const reasons: [string, boolean, Ender][] = [
@@ -340,6 +482,46 @@ describe("MCP session release", () => {
 });
 
 describe("MCP shutdown", () => {
+  test("an initialize whose body is still arriving at shutdown is refused and registers nothing", async () => {
+    const h = await harness("life-close-body");
+    const held = heldInitialize(h.app);
+    await held.reading;
+    await h.mcp.close();
+    held.finish();
+    const res = await held.response;
+    expect(res.status).toBe(503);
+    const sid = h.lastUuid();
+    const get = await stream(h.app, sid);
+    expect(get.status).toBe(404);
+    expect(h.sweeping()).toBe(false);
+  });
+
+  test("an initialize still checking its scope root at shutdown is refused", async () => {
+    const h = await harness("life-close-scope");
+    const pending = initialize(h.app, "/mcp/v");
+    await h.mcp.close();
+    const res = await pending;
+    expect(res.status).toBe(503);
+    expect(h.uuids()).toBe(0);
+    expect(h.sweeping()).toBe(false);
+  });
+
+  test("shutdown refuses a registration whose transport outlived close()", async () => {
+    const h = await harness("life-close-register");
+    const held = heldInitialize(h.app);
+    await held.reading;
+    const closes = spyOn(Server.prototype, "close").mockImplementation(() => Promise.resolve());
+    try {
+      await h.mcp.close();
+    } finally {
+      closes.mockRestore();
+    }
+    held.finish();
+    expect((await held.response).status).toBe(503);
+    expect(await status(h.app, h.lastUuid())).toBe(404);
+    expect(h.sweeping()).toBe(false);
+  });
+
   test("close() answers running calls, ends streams, and refuses new sessions", async () => {
     const h = await harness("life-close");
     const sid = await open(h.app);
