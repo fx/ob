@@ -1,5 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import {
+  promises as fs,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -33,6 +40,7 @@ import { vaultStatusTool } from "../../src/mcp/tools/vault_status.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
 import { readFile, writeFile } from "../../src/vault/files.ts";
 import type { VaultDescriptor } from "../../src/vault/files.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, listPaths } from "../../src/vault/paths.ts";
 import { type StatusDeps, listVaults, vaultStatus } from "../../src/vault/status.ts";
 import { makeVaultStatus } from "../helpers/vaultStatus.ts";
@@ -191,7 +199,18 @@ function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
 
 const hasV = (s: string): boolean => s === "v";
 
-const LONG_SEGMENT = "a".repeat(300);
+const SCOPE_SEGMENT = "memory-scope";
+
+async function failingLstat<T>(run: () => Promise<T>): Promise<T> {
+  const spy = spyOn(fs, "lstat").mockRejectedValue(
+    Object.assign(new Error("EIO: injected"), { code: "EIO" }),
+  );
+  try {
+    return await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
 
 function expectOk(result: ReturnType<typeof parseScope>): McpScope {
   if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.rejection)}`);
@@ -407,7 +426,7 @@ describe("assertScopeRootSafe", () => {
   test("surfaces an operational failure as an internal error, not invalid_path", async () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
-    const err = await assertScopeRootSafe(join(root, LONG_SEGMENT), root).then(
+    const err = await failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)).then(
       () => null,
       (e: unknown) => e,
     );
@@ -416,7 +435,7 @@ describe("assertScopeRootSafe", () => {
     const typed = err as Error;
     expect(typed.message).toBe("scope root check failed");
     expect(typed.message).not.toContain(root);
-    expect(typed.message).not.toContain(LONG_SEGMENT);
+    expect(typed.message).not.toContain(SCOPE_SEGMENT);
   });
 
   test("logs the original operational failure when a logger is supplied", async () => {
@@ -433,10 +452,10 @@ describe("assertScopeRootSafe", () => {
       },
     };
     await expect(
-      assertScopeRootSafe(join(root, LONG_SEGMENT), root, logger),
+      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root, logger)),
     ).rejects.toBeInstanceOf(Error);
     expect(logged.length).toBe(1);
-    expect(String(logged[0]?.fields?.err)).toContain("ENAMETOOLONG");
+    expect(String(logged[0]?.fields?.err)).toContain("EIO");
   });
 
   test("does not log a containment rejection as an operational failure", async () => {
@@ -526,7 +545,7 @@ describe("guardToolDefinition", () => {
     const root = fx.root("v");
     const seen: unknown[] = [];
     const wrapped = guardToolDefinition(echoTool(seen), () =>
-      assertScopeRootSafe(join(root, LONG_SEGMENT), root),
+      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)),
     );
     const result = (await wrapped.call({ path: "memory.md" })) as {
       isError?: boolean;
@@ -660,7 +679,7 @@ describe("guardResourceHandler", () => {
     const root = fx.root("v");
     const inner = recordingResources();
     const wrapped = guardResourceHandler(inner, () =>
-      assertScopeRootSafe(join(root, LONG_SEGMENT), root),
+      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)),
     );
     const err = await wrapped.read("obvault://v/note.md").then(
       () => null,
@@ -750,6 +769,22 @@ describe("scopeDeps vault lookup", () => {
   });
 });
 
+describe("scoped aliases", () => {
+  test("a scoped write canonicalises before it prefixes", async () => {
+    const fx = makeScopeFixture();
+    const scoped = scopeDeps(fx.deps, { slug: "v", prefix: "agents/new" });
+    for (const alias of ["./sub//memory.md", "sub/./memory.md/", "sub/memory.md"]) {
+      const result = await writeFile(scoped, "v", alias, { kind: "markdown", content: "x" });
+      expect(result.path).toBe("sub/memory.md");
+    }
+    expect(fx.calls.reindex.map((c) => c.path)).toEqual([
+      "agents/new/sub/memory.md",
+      "agents/new/sub/memory.md",
+      "agents/new/sub/memory.md",
+    ]);
+  });
+});
+
 describe("scopeDeps indexer", () => {
   test("delegates status / list / stop unchanged", async () => {
     const fx = makeScopeFixture(["v", "w"]);
@@ -765,9 +800,9 @@ describe("scopeDeps indexer", () => {
   test("prepends the prefix to reindex, drop, and dropHidden", async () => {
     const fx = makeScopeFixture();
     const scoped = scopeDeps(fx.deps, AGENTS_A);
-    expect(await scoped.indexer.reindex("v", "memory.md")).toEqual({ indexed: true });
-    await scoped.indexer.drop("v", "sub/old.md");
-    await scoped.indexer.dropHidden("v", "sub/.d/x.md");
+    expect(await scoped.indexer.reindex("v", vaultPath("memory.md"))).toEqual({ indexed: true });
+    await scoped.indexer.drop("v", vaultPath("sub/old.md"));
+    await scoped.indexer.dropHidden("v", vaultPath("sub/.d/x.md"));
     expect(fx.calls.reindex).toEqual([{ slug: "v", path: "agents/a/memory.md" }]);
     expect(fx.calls.drop).toEqual([
       { slug: "v", path: "agents/a/sub/old.md" },
@@ -778,8 +813,8 @@ describe("scopeDeps indexer", () => {
   test("the vault-root scope prepends nothing", async () => {
     const fx = makeScopeFixture();
     const scoped = scopeDeps(fx.deps, ROOT_SCOPE);
-    await scoped.indexer.reindex("v", "memory.md");
-    await scoped.indexer.drop("v", "memory.md");
+    await scoped.indexer.reindex("v", vaultPath("memory.md"));
+    await scoped.indexer.drop("v", vaultPath("memory.md"));
     expect(fx.calls.reindex).toEqual([{ slug: "v", path: "memory.md" }]);
     expect(fx.calls.drop).toEqual([{ slug: "v", path: "memory.md" }]);
   });
@@ -789,7 +824,7 @@ describe("scopeDeps indexer", () => {
     mkdirSync(join(fx.root("v"), "agents", "a"), { recursive: true });
     writeFileSync(join(fx.root("v"), "agents", "a", "note.md"), "x");
     const scoped = scopeDeps(fx.deps, AGENTS_A);
-    expect(await scoped.indexer.isIndexable("v", "note.md")).toBe(true);
+    expect(await scoped.indexer.isIndexable("v", vaultPath("note.md"))).toBe(true);
     expect(fx.calls.isIndexable).toEqual([{ slug: "v", path: "agents/a/note.md" }]);
   });
 

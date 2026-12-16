@@ -5,7 +5,7 @@
 Give `PUT`, `PATCH`, `:append` and folder creation the same guarded, canonical, self-cleaning write path that move and copy already have, and replace the regex test that was meant to enforce it with a lint rule over all of `src/vault/`.
 
 **Spec:** [REST API](../specs/rest-api/), [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0026
 
 ## Motivation
@@ -68,16 +68,16 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Guarded publish for every write.
-  - [ ] `src/vault/publish.ts`, used by `files.ts`, `copy.ts` and `links.ts`; folder creation in `folders.ts` through `guarded`.
-  - [ ] Tests: a parent swapped for a symlink while `PUT`, `PATCH`, `:append` and folder creation each wait for the lock; a failure injected at each step leaves the folder listing unchanged; a 255-byte name can be written, copied and link-rewritten; a file deleted during the reindex still gives a 200 with the published bytes' metadata.
-  - [ ] Folder in place of a file and a segment over 255 bytes are `invalid_path` on every file operation, REST and MCP. A FIFO at the path does not hang a read.
-  - [ ] `vault-fs.yml` in `bun run lint`; a test runs it over the 17 recorded bypasses and one correct call; delete `test/vault/containment-lint.test.ts`.
-- [ ] Canonical paths everywhere.
-  - [ ] `VaultPath` returned by one function and required by `safeJoin`, `pathLockKey` and the `Indexer` interface; scoped sessions canonicalise before they prefix.
-  - [ ] `isIndexablePath` refuses a path that is not canonical.
-  - [ ] Parity test: every operation on `a/x.md`, `./a/x.md` and `a//x.md` answers with `a/x.md` and leaves one set of rows. Startup test: alias rows in an existing store are gone before the vault is ready; a note that also has canonical rows makes no embedding call, and a note with only alias rows is embedded once under its canonical path.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Guarded publish for every write.
+  - [x] `src/vault/publish.ts`, used by `files.ts`, `copy.ts` and `links.ts`; folder creation in `folders.ts` through `guarded`.
+  - [x] Tests: a parent swapped for a symlink while `PUT`, `PATCH`, `:append` and folder creation each wait for the lock; a failure injected at each step leaves the folder listing unchanged; a 255-byte name can be written, copied and link-rewritten; a file deleted during the reindex still gives a 200 with the published bytes' metadata.
+  - [x] Folder in place of a file and a segment over 255 bytes are `invalid_path` on every file operation, REST and MCP. A FIFO at the path does not hang a read.
+  - [x] `vault-fs.yml` in `bun run lint`; a test runs it over the 17 recorded bypasses and one correct call; delete `test/vault/containment-lint.test.ts`.
+- [x] Canonical paths everywhere.
+  - [x] `VaultPath` returned by one function and required by `safeJoin`, `pathLockKey` and the `Indexer` interface; scoped sessions canonicalise before they prefix.
+  - [x] `isIndexablePath` refuses a path that is not canonical.
+  - [x] Parity test: every operation on `a/x.md`, `./a/x.md` and `a//x.md` answers with `a/x.md` and leaves one set of rows. Startup test: alias rows in an existing store are gone before the vault is ready; a note that also has canonical rows makes no embedding call, and a note with only alias rows is embedded once under its canonical path.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

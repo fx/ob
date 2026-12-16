@@ -25,7 +25,9 @@ import {
 import { type VaultServiceDeps, patchFile, writeFile } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
-import { PostPublicationError, movePath } from "../../src/vault/paths.ts";
+import { vaultPath } from "../../src/vault/path.ts";
+import { movePath } from "../../src/vault/paths.ts";
+import { PostPublicationError } from "../../src/vault/publish.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -270,25 +272,14 @@ describe("movePath: error matrix", () => {
 
   test("a source that is neither a file nor a folder is invalid_path", async () => {
     const fx = makeVaultFixture();
-    const out = outsideDir();
-    put(fx.root, "a.md");
-    const deps: VaultServiceDeps = {
-      ...fx.deps,
-      vault: (s) => fx.deps.vault(s),
-      indexer: fx.deps.indexer,
-    };
-    const p = movePath(
-      {
-        ...deps,
-        hooks: {},
-      },
-      fx.slug,
-      "a.md",
-      { destination: "b.md" },
+    expect(Bun.spawnSync(["mkfifo", join(fx.root, "a.md")]).exitCode).toBe(0);
+    const err = await movePath(fx.deps, fx.slug, "a.md", { destination: "b.md" }).then(
+      () => null,
+      (e: unknown) => e,
     );
-    rmSync(join(fx.root, "a.md"));
-    symlinkSync(join(out, "keep.md"), join(fx.root, "a.md"));
-    await expect(p).rejects.toBeInstanceOf(InvalidPathError);
+    expect(err).toBeInstanceOf(InvalidPathError);
+    expect((err as InvalidPathError).message).toContain("not a regular file or folder");
+    expect(existsSync(join(fx.root, "b.md"))).toBe(false);
   });
 
   test("an unknown vault is vault_not_found", async () => {
@@ -759,11 +750,11 @@ describe("movePath: links", () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md", "A");
     put(fx.root, "n.md", "[[a]]");
-    put(fx.root, ".n.md.fixed.tmp", "THEIRS");
+    put(fx.root, ".fixed.tmp", "THEIRS");
     const deps: VaultServiceDeps = { ...fx.deps, randomUUID: () => "fixed" };
     const res = await movePath(deps, fx.slug, "a.md", { destination: "b.md" });
     expect(res.links?.failed.map((f) => f.path)).toEqual(["n.md"]);
-    expect(read(fx.root, ".n.md.fixed.tmp")).toBe("THEIRS");
+    expect(read(fx.root, ".fixed.tmp")).toBe("THEIRS");
     expect(read(fx.root, "n.md")).toBe("[[a]]");
   });
 
@@ -1124,6 +1115,17 @@ describe("movePath: concurrency", () => {
     expect(existsSync(join(fx.root, "b.md"))).toBe(false);
   });
 
+  test("moves run in the order they were called, however long each takes to validate", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "d1/d2/d3/d4/d5/d6/a.md", "A");
+    const settled = await Promise.allSettled([
+      movePath(fx.deps, fx.slug, "d1/d2/d3/d4/d5/d6/a.md", { destination: "b.md" }),
+      movePath(fx.deps, fx.slug, "b.md", { destination: "c.md" }),
+    ]);
+    expect(settled.map((s) => s.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(read(fx.root, "c.md")).toBe("A");
+  });
+
   test("a → b and b → a started together both settle without deadlock", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md", "A");
@@ -1188,7 +1190,7 @@ describe("movePath: concurrency", () => {
     put(fx.root, "a.md", "A");
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "a.md"),
+      pathLockKey(fx.root, vaultPath("a.md")),
       () =>
         new Promise<void>((r) => {
           release = r;

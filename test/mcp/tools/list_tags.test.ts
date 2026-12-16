@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../../src/vault/path.ts";
 import { type McpFixture, makeMcpFixture, waitFor } from "../helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -23,7 +24,7 @@ async function seed(fx: McpFixture): Promise<void> {
   writeFileSync(join(fx.vaultRoot, "a.md"), "# One\n\nfirst #todo\n\n# Two\n\nsecond #todo\n");
   writeFileSync(join(fx.vaultRoot, "work/b.md"), "# B\n\n#todo and #project/alpha\n");
   writeFileSync(join(fx.vaultRoot, "c.md"), "# C\n\n#project here\n");
-  for (const p of ["a.md", "work/b.md", "c.md"]) await fx.indexer.reindex("v", p);
+  for (const p of ["a.md", "work/b.md", "c.md"]) await fx.indexer.reindex("v", vaultPath(p));
 }
 
 function code(parsed: unknown): string {

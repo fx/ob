@@ -496,24 +496,24 @@ describe("copyPath: owned temp and staging names", () => {
   test("a temp name that collides with an existing file fails the copy and never removes that file", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md", "A");
-    put(fx.root, ".b.md.fixed.tmp", "THEIRS");
+    put(fx.root, ".fixed.tmp", "THEIRS");
     const deps: VaultServiceDeps = { ...fx.deps, randomUUID: () => "fixed" };
     const err = await copyPath(deps, fx.slug, "a.md", { destination: "b.md" }).catch((e) => e);
     expect((err as NodeJS.ErrnoException).code).toBe("EEXIST");
-    expect(read(fx.root, ".b.md.fixed.tmp")).toBe("THEIRS");
+    expect(read(fx.root, ".fixed.tmp")).toBe("THEIRS");
     expect(existsSync(join(fx.root, "b.md"))).toBe(false);
   });
 
   test("a staging name that collides with an existing folder fails the copy and never removes it", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "d/x.md", "X");
-    put(fx.root, ".e.fixed.copy/theirs.md", "THEIRS");
+    put(fx.root, ".fixed.copy/theirs.md", "THEIRS");
     const deps: VaultServiceDeps = { ...fx.deps, randomUUID: () => "fixed" };
     const err = await copyPath(deps, fx.slug, "d", { destination: "e", recursive: true }).catch(
       (e) => e,
     );
     expect((err as NodeJS.ErrnoException).code).toBe("EEXIST");
-    expect(read(fx.root, ".e.fixed.copy/theirs.md")).toBe("THEIRS");
+    expect(read(fx.root, ".fixed.copy/theirs.md")).toBe("THEIRS");
     expect(existsSync(join(fx.root, "e"))).toBe(false);
   });
 });
@@ -633,7 +633,7 @@ describe("copyPath: containment", () => {
     expect(readdirSync(out)).toEqual(["keep.md"]);
     const left = readdirSync(join(fx.root, "dst-real")).sort();
     expect(left.length).toBe(2);
-    expect(left[0]).toMatch(/^\.b\.md\..+\.tmp$/);
+    expect(left[0]).toMatch(/^\.[0-9a-f-]+\.tmp$/);
     expect(left[1]).toBe("b.md");
   });
 });

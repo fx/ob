@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { lstat, open, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { assertSafeRelativePath } from "../errors.ts";
+import { isCanonicalPath } from "../vault/path.ts";
 
 const MARKDOWN_RE = /\.(?:md|markdown)$/i;
 
@@ -27,8 +28,8 @@ export async function isIndexablePath(root: string, rel: string): Promise<boolea
   } catch {
     return false;
   }
-  if (shouldIgnorePath(rel) || !isMarkdownFile(rel)) return false;
-  const segments = rel.split("/").filter((seg) => seg !== "" && seg !== ".");
+  if (!isCanonicalPath(rel) || shouldIgnorePath(rel) || !isMarkdownFile(rel)) return false;
+  const segments = rel.split("/");
   let current = root;
   try {
     for (let i = 0; i < segments.length; i++) {

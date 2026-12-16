@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SearchMode } from "../../src/indexer/store.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { callMcp, callRestJson, makeParityFixture, waitFor } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -34,9 +35,9 @@ async function assertParity(
     join(fx.vaultRoot, "gamma.md"),
     "# Gamma file about coffee brewing and pour over methods.",
   );
-  await fx.indexer.reindex("v", "alpha.md");
-  await fx.indexer.reindex("v", "beta.md");
-  await fx.indexer.reindex("v", "gamma.md");
+  await fx.indexer.reindex("v", vaultPath("alpha.md"));
+  await fx.indexer.reindex("v", vaultPath("beta.md"));
+  await fx.indexer.reindex("v", vaultPath("gamma.md"));
   await waitFor(() => fx.indexer.status("v")?.pending === 0);
 
   const mcp = await callMcp(fx, "search", { vault: "v", ...envelope });

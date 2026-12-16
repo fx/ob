@@ -4,7 +4,7 @@ import { resolve, sep } from "node:path";
 import { DocNotFoundError, InvalidPathError, assertSafeRelativePath } from "../errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, resolveVault } from "./files.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
-import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { type VaultPath, assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
 
 export class OversizeReadError extends Error {
   readonly path: string;
@@ -18,6 +18,8 @@ export class OversizeReadError extends Error {
 }
 
 const NOT_REACHED = "path traverses a symbolic link or non-directory";
+
+const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 export interface GuardedReadOptions {
   readonly maxBytes?: number;
@@ -34,16 +36,15 @@ export interface GuardedReadResult {
 }
 
 export async function guardedRead(
-  root: string,
-  rel: string,
+  boundary: GuardContext,
+  rel: VaultPath,
   opts: GuardedReadOptions = {},
 ): Promise<GuardedReadResult> {
-  const abs = safeJoin(root, rel);
-  await assertNotSymlinkEscape(abs, root);
-  await opts.beforeOpen?.();
+  const abs = safeJoin(boundary.base, rel);
   let handle: fs.FileHandle;
   try {
-    handle = await fs.open(abs, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const g: GuardContext = { ...boundary, hooks: undefined, afterCheck: opts.beforeOpen };
+    handle = await guarded(g, "read.open", [abs], () => fs.open(abs, READ_FLAGS));
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") throw new DocNotFoundError(rel);
@@ -97,7 +98,7 @@ async function readBounded(
 export async function dropUnlessIndexable(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<boolean> {
   try {
     await deps.indexer.drop(slug, path, { unlessIndexable: true });
@@ -111,7 +112,7 @@ export async function dropUnlessIndexable(
 export async function tryDrop(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<boolean> {
   try {
     await deps.indexer.drop(slug, path);
@@ -133,7 +134,7 @@ function logDropFailure(deps: VaultServiceDeps, slug: string, path: string, e: u
 export async function dropGuarded(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<boolean> {
   try {
     assertSafeRelativePath(path);
@@ -156,7 +157,7 @@ function hasHiddenSegment(path: string): boolean {
 export async function dropIndexedUnder(
   deps: VaultServiceDeps,
   slug: string,
-  folder: string,
+  folder: VaultPath,
 ): Promise<boolean> {
   let paths: string[];
   try {
@@ -171,7 +172,8 @@ export async function dropIndexedUnder(
   }
   let ok = true;
   const root = resolveVault(deps, slug).root;
-  for (const p of paths) {
+  for (const stored of paths) {
+    const p = vaultPath(stored);
     if (!hasHiddenSegment(p)) {
       ok = (await dropGuarded(deps, slug, p)) && ok;
       continue;
@@ -190,7 +192,14 @@ export async function dropIndexedUnder(
   return ok;
 }
 
+export type PublishSite = "write" | "copy" | "rewrite";
+
+export type PublishStep = "openTmp" | "writeTmp" | "statTmp" | "rename" | "link" | "unlinkTmp";
+
 export type GuardSite =
+  | "read.open"
+  | "folder.mkdir"
+  | "write.read"
   | "parents.mkdir"
   | "parents.rmdir"
   | "delete.remove"
@@ -200,24 +209,35 @@ export type GuardSite =
   | "move.unlinkSource"
   | "move.afterPublish"
   | "copy.read"
-  | "copy.openTmp"
-  | "copy.writeTmp"
-  | "copy.link"
-  | "copy.rename"
-  | "copy.unlinkTmp"
   | "copy.mkdirStaging"
   | "copy.entry"
   | "copy.renameStaging"
   | "copy.rmStaging"
   | "rewrite.read"
-  | "rewrite.openTmp"
-  | "rewrite.writeTmp"
-  | "rewrite.rename"
-  | "rewrite.unlinkTmp";
+  | `${PublishSite}.${PublishStep}`;
+
+declare const guardBrand: unique symbol;
 
 export interface GuardContext {
   readonly root: string;
+  readonly base: string;
   readonly hooks?: PathOpHooks | undefined;
+  readonly afterCheck?: (() => Promise<void>) | undefined;
+  readonly [guardBrand]: true;
+}
+
+export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext {
+  const base = resolveVault(deps, slug).root;
+  const root = deps.linkScope?.(slug)?.root ?? base;
+  return { root, base, hooks: deps.hooks } as GuardContext;
+}
+
+export function vaultWide(g: GuardContext): GuardContext {
+  return { ...g, base: g.root };
+}
+
+export function assertContained(g: GuardContext, abs: string): Promise<void> {
+  return assertNotSymlinkEscape(abs, g.root, g.base);
 }
 
 export async function atStep(
@@ -235,7 +255,8 @@ export async function guarded<T>(
   op: () => Promise<T>,
 ): Promise<T> {
   await atStep(g, site, paths);
-  for (const p of paths) await assertNotSymlinkEscape(p, g.root);
+  for (const p of paths) await assertContained(g, p);
+  await g.afterCheck?.();
   return op();
 }
 

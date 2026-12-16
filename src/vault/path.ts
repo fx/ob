@@ -8,17 +8,32 @@ function toPosixRelative(absRoot: string, absPath: string): string {
   return relative(absRoot, absPath).split(sep).join("/");
 }
 
-export function safeJoin(root: string, rel: string): string {
-  assertSafeRelativePath(rel);
-  const abs = resolve(root, rel);
-  if (abs === resolve(root)) {
-    throw new InvalidPathError(rel, "resolves to the vault root");
-  }
-  return abs;
+declare const vaultPathBrand: unique symbol;
+
+export type VaultPath = string & { readonly [vaultPathBrand]: true };
+
+export function vaultPath(path: string): VaultPath {
+  const lead = path.startsWith("/") ? "/" : "";
+  const segments = path.split("/").filter((seg) => seg !== "" && seg !== ".");
+  return `${lead}${segments.join("/")}` as VaultPath;
 }
 
-export async function assertNotSymlinkEscape(absPath: string, root: string): Promise<void> {
+export function isCanonicalPath(path: string): boolean {
+  return path !== "" && !path.startsWith("/") && vaultPath(path) === path;
+}
+
+export function safeJoin(root: string, rel: VaultPath): string {
+  assertSafeRelativePath(rel);
+  return resolve(root, rel);
+}
+
+export async function assertNotSymlinkEscape(
+  absPath: string,
+  root: string,
+  reportFrom: string = root,
+): Promise<void> {
   const absRoot = resolve(root);
+  const reported = toPosixRelative(resolve(reportFrom), absPath);
   let current = absPath;
   while (current.length >= absRoot.length && current !== absRoot) {
     let stat: import("node:fs").Stats;
@@ -31,18 +46,15 @@ export async function assertNotSymlinkEscape(absPath: string, root: string): Pro
         continue;
       }
       if (err.code === "ENOTDIR") {
-        throw new InvalidPathError(
-          toPosixRelative(absRoot, absPath),
-          "path traverses a non-directory",
-        );
+        throw new InvalidPathError(reported, "path traverses a non-directory");
+      }
+      if (err.code === "ENAMETOOLONG") {
+        throw new InvalidPathError(reported, "name too long");
       }
       throw e;
     }
     if (stat.isSymbolicLink()) {
-      throw new InvalidPathError(
-        toPosixRelative(absRoot, absPath),
-        "path traverses a symbolic link",
-      );
+      throw new InvalidPathError(reported, "path traverses a symbolic link");
     }
     current = dirname(current);
   }
@@ -56,6 +68,7 @@ export type DirectoryCheck =
 export async function checkContainedDirectory(
   absDir: string,
   root: string,
+  reportFrom: string = root,
 ): Promise<DirectoryCheck> {
   const absRoot = resolve(root);
   const dir = resolve(absDir);
@@ -77,7 +90,7 @@ export async function checkContainedDirectory(
       return {
         kind: "error",
         error: new InvalidPathError(
-          toPosixRelative(absRoot, dir),
+          toPosixRelative(resolve(reportFrom), dir),
           "path traverses a symbolic link or non-directory",
         ),
       };

@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chunkMarkdown } from "../../src/indexer/chunker.ts";
 import type { SearchMode } from "../../src/indexer/store.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import type { McpFixture } from "../mcp/helpers.ts";
 import { callMcp, callRestJson, makeParityFixture, waitFor } from "./helpers.ts";
 
@@ -26,10 +27,10 @@ beforeAll(async () => {
   fx = await makeParityFixture({ label: "p-search-results" });
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
   writeFileSync(join(fx.vaultRoot, "tea.md"), "# Tea\n\nSteeping times for green tea.");
-  await fx.indexer.reindex("v", "tea.md");
+  await fx.indexer.reindex("v", vaultPath("tea.md"));
   mkdirSync(join(fx.vaultRoot, "notes"), { recursive: true });
   writeFileSync(join(fx.vaultRoot, NOTE_PATH), NOTE);
-  await fx.indexer.reindex("v", NOTE_PATH);
+  await fx.indexer.reindex("v", vaultPath(NOTE_PATH));
 });
 
 afterAll(async () => {

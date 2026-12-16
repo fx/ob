@@ -4,51 +4,80 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
-import { assertNotSymlinkEscape, checkContainedDirectory, safeJoin } from "../../src/vault/path.ts";
+import {
+  assertNotSymlinkEscape,
+  checkContainedDirectory,
+  isCanonicalPath,
+  safeJoin,
+  vaultPath,
+} from "../../src/vault/path.ts";
+
+describe("vaultPath", () => {
+  test("strips trailing slashes and drops empty and dot segments", () => {
+    expect(vaultPath("notes/")).toBe(vaultPath("notes"));
+    expect(String(vaultPath("./a.md"))).toBe("a.md");
+    expect(String(vaultPath("notes//b.md/"))).toBe("notes/b.md");
+    expect(String(vaultPath("./"))).toBe("");
+  });
+
+  test("keeps a leading slash and `..` so validation still rejects them", () => {
+    expect(String(vaultPath("/etc/passwd"))).toBe("/etc/passwd");
+    expect(String(vaultPath("a/../b"))).toBe("a/../b");
+  });
+});
+
+describe("isCanonicalPath", () => {
+  test("is true only for the form vaultPath returns, without a leading slash", () => {
+    expect(isCanonicalPath("a/x.md")).toBe(true);
+    for (const alias of ["a//x.md", "./a/x.md", "a/./x.md", "a/x.md/", "/a/x.md", ""]) {
+      expect(isCanonicalPath(alias)).toBe(false);
+    }
+  });
+});
 
 describe("safeJoin", () => {
   const root = resolve("/tmp/ob-test-root");
 
   test("resolves a normal relative path beneath the root", () => {
-    expect(safeJoin(root, "notes/foo.md")).toBe(join(root, "notes/foo.md"));
+    expect(safeJoin(root, vaultPath("notes/foo.md"))).toBe(join(root, "notes/foo.md"));
   });
 
   test("rejects `..` segments before resolution", () => {
-    expect(() => safeJoin(root, "../etc/passwd")).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("../etc/passwd"))).toThrow(InvalidPathError);
   });
 
   test("rejects leading slash (absolute path)", () => {
-    expect(() => safeJoin(root, "/etc/passwd")).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("/etc/passwd"))).toThrow(InvalidPathError);
   });
 
   test("rejects NUL byte", () => {
-    expect(() => safeJoin(root, "a\0b")).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("a\0b"))).toThrow(InvalidPathError);
   });
 
   test("rejects paths over 1024 bytes", () => {
-    expect(() => safeJoin(root, "x".repeat(2000))).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("x".repeat(2000)))).toThrow(InvalidPathError);
   });
 
   test("rejects hidden segments at any depth", () => {
-    expect(() => safeJoin(root, ".obsidian/workspace.json")).toThrow(InvalidPathError);
-    expect(() => safeJoin(root, "notes/.git/config")).toThrow(InvalidPathError);
-    expect(() => safeJoin(root, ".trash/old.md")).toThrow(InvalidPathError);
-    expect(() => safeJoin(root, ".DS_Store")).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath(".obsidian/workspace.json"))).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("notes/.git/config"))).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath(".trash/old.md"))).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath(".DS_Store"))).toThrow(InvalidPathError);
   });
 
   test("rejects a path that resolves to the vault root itself", () => {
-    expect(() => safeJoin(root, "./")).toThrow(InvalidPathError);
-    expect(() => safeJoin(root, ".")).toThrow(InvalidPathError);
-    expect(() => safeJoin(root, "./.")).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("./"))).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("."))).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath("./."))).toThrow(InvalidPathError);
   });
 
   test("rejects the empty string", () => {
-    expect(() => safeJoin(root, "")).toThrow(InvalidPathError);
+    expect(() => safeJoin(root, vaultPath(""))).toThrow(InvalidPathError);
   });
 
   test("normalises a non-absolute root before joining", () => {
     const rel = "tmp/relative-root";
-    const result = safeJoin(rel, "notes/x.md");
+    const result = safeJoin(rel, vaultPath("notes/x.md"));
     expect(result).toBe(resolve(rel, "notes/x.md"));
   });
 });

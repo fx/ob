@@ -1,7 +1,8 @@
 import type { Stats } from "node:fs";
 import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
-import { OversizeReadError, guardedRead } from "./guarded.ts";
+import { type GuardContext, OversizeReadError, guardedRead } from "./guarded.ts";
+import type { VaultPath } from "./path.ts";
 import { walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
@@ -9,7 +10,7 @@ export const MAX_LINE_CHARS = 1000;
 export type ScanReason = "limit" | "bytes" | null;
 
 export interface ScanParams {
-  readonly root: string;
+  readonly boundary: GuardContext;
   readonly prefix: string;
   readonly source: string;
   readonly flags: string;
@@ -113,7 +114,7 @@ export async function scan(
     return p.prefix.startsWith(d) || d.startsWith(p.prefix);
   };
 
-  for await (const ent of walkVaultEntries(p.root, "", descend)) {
+  for await (const ent of walkVaultEntries(p.boundary, "", descend)) {
     if (ent.type !== "file" || !ent.rel.startsWith(p.prefix) || !isTextPath(ent.rel)) continue;
     const bytes = await readForScan(p, st, ent.rel, hooks);
     if (bytes === null) continue;
@@ -141,14 +142,14 @@ class ByteBudgetExceeded extends Error {
 async function readForScan(
   p: ScanParams,
   st: ScanState,
-  rel: string,
+  rel: VaultPath,
   hooks: ScanHooks,
 ): Promise<Uint8Array | "skip" | "bytes" | null> {
   await hooks.beforeRead?.(rel);
   const { afterStat, onRead } = hooks;
   let limit = 0;
   try {
-    const read = await guardedRead(p.root, rel, {
+    const read = await guardedRead(p.boundary, rel, {
       maxBytes: p.maxFileBytes,
       readLimit: (stat) => {
         const remaining = p.byteBudget - st.bytes;

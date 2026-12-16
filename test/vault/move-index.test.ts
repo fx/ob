@@ -10,6 +10,7 @@ import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";
 import { copyPath } from "../../src/vault/copy.ts";
 import { type VaultServiceDeps, appendFile, patchFile, writeFile } from "../../src/vault/files.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
@@ -125,7 +126,7 @@ describe("reindex failures reach every response's indexed", () => {
     fx.put("n.md", "# N\n\nnote");
     fx.embedder.fail = true;
     const before = fx.indexer.status("v")?.errors ?? 0;
-    await expect(fx.indexer.reindex("v", "a.md")).rejects.toThrow("embedder down");
+    await expect(fx.indexer.reindex("v", vaultPath("a.md"))).rejects.toThrow("embedder down");
     const w = await writeFile(fx.deps, "v", "w.md", { kind: "markdown", content: "# W\n\nw" });
     const p = await patchFile(fx.deps, "v", "n.md", { edits: [{ old: "note", new: "NOTE" }] });
     const a = await appendFile(fx.deps, "v", "n.md", new TextEncoder().encode("\nmore"));
@@ -158,7 +159,7 @@ describe("reindex failures reach every response's indexed", () => {
     fx.put("a.md", "# A\n\nalpha");
     fx.put("n.md", "# N\n\nnote");
     fail = true;
-    await expect(fx.indexer.reindex("v", "a.md")).rejects.toThrow("store down");
+    await expect(fx.indexer.reindex("v", vaultPath("a.md"))).rejects.toThrow("store down");
     const w = await writeFile(fx.deps, "v", "w.md", { kind: "markdown", content: "# W\n\nw" });
     const p = await patchFile(fx.deps, "v", "n.md", { edits: [{ old: "note", new: "NOTE" }] });
     const a = await appendFile(fx.deps, "v", "n.md", new TextEncoder().encode("\nmore"));
@@ -204,7 +205,7 @@ describe("move indexing against the real index", () => {
   test("scenario: a moved note is re-embedded under its new path", async () => {
     const fx = await fixture("reembed");
     fx.put("inbox/idea.md", "# Idea\n\nbody");
-    await fx.indexer.reindex("v", "inbox/idea.md");
+    await fx.indexer.reindex("v", vaultPath("inbox/idea.md"));
     fx.embedder.texts.length = 0;
     await movePath(fx.deps, "v", "inbox/idea.md", { destination: "projects/idea.md" });
     expect(await fx.indexer.indexedPaths("v", "inbox/")).toEqual([]);
@@ -215,7 +216,7 @@ describe("move indexing against the real index", () => {
   test("an outside writer recreating the old path after the rename is reconciled by the watcher", async () => {
     const fx = await fixture("recreate");
     fx.put("a.md", "# A\n\nOLD-CONTENT");
-    await fx.indexer.reindex("v", "a.md");
+    await fx.indexer.reindex("v", vaultPath("a.md"));
     const deps: VaultServiceDeps = {
       ...fx.deps,
       hooks: {

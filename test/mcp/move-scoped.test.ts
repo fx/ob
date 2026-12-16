@@ -7,6 +7,7 @@ import { scopeDeps } from "../../src/mcp/scope.ts";
 import { copyPath } from "../../src/vault/copy.ts";
 import { appendFile, patchFile, writeFile } from "../../src/vault/files.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { type VaultFixture, makeVaultFixture } from "../vault/helpers.ts";
 
@@ -106,7 +107,7 @@ describe("one lock per file, scoped or not", () => {
     const deps = scoped(fx, "agents/a");
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "agents/a/x.md"),
+      pathLockKey(fx.root, vaultPath("agents/a/x.md")),
       () =>
         new Promise<void>((r) => {
           release = r;
@@ -124,7 +125,7 @@ describe("one lock per file, scoped or not", () => {
     await Promise.all([held, patch]);
     let release2!: () => void;
     const held2 = withPathLock(
-      pathLockKey(join(fx.root, "agents", "a"), "x.md"),
+      pathLockKey(join(fx.root, "agents", "a"), vaultPath("x.md")),
       () =>
         new Promise<void>((r) => {
           release2 = r;

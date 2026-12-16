@@ -1,5 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { promises as fs, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import {
+  promises as fs,
+  existsSync,
+  mkdirSync,
+  rmdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import { createFolder } from "../../src/vault/folders.ts";
@@ -83,6 +90,65 @@ describe("createFolder", () => {
     expect(await fs.readFile(join(fx.root, "notes"), "utf8")).toBe("i am a file");
   });
 
+  test("a folder created by someone else after the check is reported as existing", async () => {
+    const fx = makeVaultFixture();
+    const deps = {
+      ...fx.deps,
+      hooks: {
+        beforeStep: async (site: string, paths: readonly string[]) => {
+          if (site === "folder.mkdir") await fs.mkdir(paths[0] as string);
+        },
+      },
+    };
+    const result = await createFolder(deps, fx.slug, "late");
+    expect(result.created).toBe(false);
+  });
+
+  test("a file created by someone else after the check is invalid_path", async () => {
+    const fx = makeVaultFixture();
+    const deps = {
+      ...fx.deps,
+      hooks: {
+        beforeStep: async (site: string, paths: readonly string[]) => {
+          if (site === "folder.mkdir") writeFileSync(paths[0] as string, "x");
+        },
+      },
+    };
+    await expect(createFolder(deps, fx.slug, "late")).rejects.toBeInstanceOf(InvalidPathError);
+    expect(await fs.readFile(join(fx.root, "late"), "utf8")).toBe("x");
+  });
+
+  test("a folder removed right after this call created it is still reported as created", async () => {
+    const fx = makeVaultFixture();
+    const abs = join(fx.root, "brief");
+    const deps = { ...fx.deps, now: () => 1234 };
+    const result = await removedOnNextProbe(abs, () => createFolder(deps, fx.slug, "brief"));
+    expect(result).toEqual({ path: "brief", mtimeMs: 1234, created: true });
+    expect(await folderExists(abs)).toBe(false);
+  });
+
+  test("a folder that appears and vanishes before creation is created on one retry", async () => {
+    const fx = makeVaultFixture();
+    const abs = join(fx.root, "flicker");
+    const { result, mkdirs } = await mkdirSaysExists(abs, 1, () =>
+      createFolder(fx.deps, fx.slug, "flicker"),
+    );
+    expect(mkdirs).toBe(2);
+    expect((await result).created).toBe(true);
+    expect(await folderExists(abs)).toBe(true);
+  });
+
+  test("a folder that keeps vanishing is refused after one retry", async () => {
+    const fx = makeVaultFixture();
+    const abs = join(fx.root, "ghost");
+    const { result, mkdirs } = await mkdirSaysExists(abs, 2, () =>
+      createFolder(fx.deps, fx.slug, "ghost"),
+    );
+    expect(mkdirs).toBe(2);
+    await expect(result).rejects.toBeInstanceOf(InvalidPathError);
+    expect(await folderExists(abs)).toBe(false);
+  });
+
   test("non-ENOENT lstat error on the probe propagates", async () => {
     const fx = makeVaultFixture();
     await withLstatFailingOnSecondCall(join(fx.root, "probe"), async () => {
@@ -90,6 +156,45 @@ describe("createFolder", () => {
     });
   });
 });
+
+async function removedOnNextProbe<T>(abs: string, run: () => Promise<T>): Promise<T> {
+  const realLstat = fs.lstat.bind(fs);
+  let removed = false;
+  const spy = spyOn(fs, "lstat").mockImplementation((async (p: string) => {
+    if (p === abs && !removed && existsSync(abs)) {
+      removed = true;
+      rmdirSync(abs);
+    }
+    return realLstat(p);
+  }) as typeof fs.lstat);
+  try {
+    return await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+async function mkdirSaysExists<T>(
+  abs: string,
+  times: number,
+  run: () => Promise<T>,
+): Promise<{ result: Promise<T>; mkdirs: number }> {
+  const realMkdir = fs.mkdir.bind(fs);
+  let mkdirs = 0;
+  const spy = spyOn(fs, "mkdir").mockImplementation((async (p: string) => {
+    if (p !== abs) return realMkdir(p);
+    mkdirs++;
+    if (mkdirs <= times) throw Object.assign(new Error("EEXIST: injected"), { code: "EEXIST" });
+    return realMkdir(p);
+  }) as typeof fs.mkdir);
+  const result = run();
+  try {
+    await result.catch(() => undefined);
+  } finally {
+    spy.mockRestore();
+  }
+  return { result, mkdirs };
+}
 
 async function folderExists(abs: string): Promise<boolean> {
   try {

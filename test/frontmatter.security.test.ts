@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../src/vault/path.ts";
 import { makeMcpFixture, waitFor } from "./mcp/helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -20,7 +21,7 @@ test("a ---js note sets nothing when indexed, read as JSON, or read through MCP"
   const text = `---js\n(globalThis.${PROBE} = "evaluated", {})\n---\n# Evil\n\nexecutable payload\n`;
   writeFileSync(join(fx.vaultRoot, "evil.md"), text);
 
-  expect(await fx.indexer.reindex("v", "evil.md")).toEqual({ indexed: true });
+  expect(await fx.indexer.reindex("v", vaultPath("evil.md"))).toEqual({ indexed: true });
   const hits = await fx.indexer.search("v", "executable payload", { mode: "fts" });
   expect(hits.some((h) => h.path === "evil.md")).toBe(true);
   for (const hit of hits) expect(hit.frontmatter).toEqual({});

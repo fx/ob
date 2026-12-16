@@ -12,19 +12,19 @@ import {
 } from "../../src/errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import {
   type PathEntry,
-  canonicalPath,
   comparePaths,
   decodeCursor,
   deletePath,
   encodeCursor,
   listPaths,
-  lstatDestination,
   lstatOrNull,
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
-import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
+import { lstatDestination } from "../../src/vault/publish.ts";
+import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);
@@ -72,20 +72,6 @@ describe("cursor encoding", () => {
   });
 });
 
-describe("canonicalPath", () => {
-  test("strips trailing slashes and drops empty and dot segments", () => {
-    expect(canonicalPath("notes/")).toBe("notes");
-    expect(canonicalPath("./a.md")).toBe("a.md");
-    expect(canonicalPath("notes//b.md/")).toBe("notes/b.md");
-    expect(canonicalPath("./")).toBe("");
-  });
-
-  test("keeps a leading slash and `..` so validation still rejects them", () => {
-    expect(canonicalPath("/etc/passwd")).toBe("/etc/passwd");
-    expect(canonicalPath("a/../b")).toBe("a/../b");
-  });
-});
-
 describe("walkVaultEntries", () => {
   test("a starting folder that is a symlink, a file, or missing yields nothing", async () => {
     const fx = makeVaultFixture();
@@ -94,7 +80,7 @@ describe("walkVaultEntries", () => {
     put(fx.root, "file.md");
     for (const sub of ["link", "file.md", "missing"]) {
       const seen: string[] = [];
-      for await (const e of walkVaultEntries(fx.root, sub)) seen.push(e.rel);
+      for await (const e of walkVaultEntries(guardAt(fx.root), sub)) seen.push(e.rel);
       expect(seen).toEqual([]);
     }
   });
@@ -104,7 +90,7 @@ describe("walkVaultEntries", () => {
     put(fx.root, "a/b/c.md");
     put(fx.root, "a/z.md");
     const seen: string[] = [];
-    for await (const e of walkVaultEntries(fx.root, "a")) seen.push(`${e.type}:${e.rel}`);
+    for await (const e of walkVaultEntries(guardAt(fx.root), "a")) seen.push(`${e.type}:${e.rel}`);
     expect(seen).toEqual(["folder:a/b", "file:a/b/c.md", "file:a/z.md"]);
   });
 });
@@ -738,7 +724,7 @@ describe("deletePath on a folder", () => {
     put(outside, "e/keep.md", "OUTSIDE");
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "a/e"),
+      pathLockKey(fx.root, vaultPath("a/e")),
       () =>
         new Promise<void>((r) => {
           release = r;
@@ -859,7 +845,7 @@ describe("canonical lock keys", () => {
     const fx = makeVaultFixture();
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "notes/x.md"),
+      pathLockKey(fx.root, vaultPath("notes/x.md")),
       () =>
         new Promise<void>((r) => {
           release = r;

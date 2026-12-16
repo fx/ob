@@ -1,7 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 
 describe("withPathLock", () => {
+  test("nextWaiter resolves when a caller queues behind a held lock, not when one takes it free", async () => {
+    const key = "nextWaiter-k";
+    let fired = false;
+    const waiting = nextWaiter(key).then(() => {
+      fired = true;
+    });
+    let release!: () => void;
+    const held = withPathLock(
+      key,
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+        }),
+    );
+    await Promise.resolve();
+    expect(fired).toBe(false);
+    let ran = false;
+    const queued = withPathLock(key, async () => {
+      ran = true;
+    });
+    await waiting;
+    expect({ fired, ran }).toEqual({ fired: true, ran: false });
+    release();
+    await Promise.all([held, queued]);
+    expect(ran).toBe(true);
+  });
+
   test("serialises calls on the same key", async () => {
     const order: number[] = [];
     const tasks = Array.from({ length: 5 }, (_v, i) =>
@@ -52,17 +80,17 @@ describe("withPathLock", () => {
 
 describe("pathLockKey", () => {
   test("aliases of one vault path share one key; different files do not", () => {
-    const key = pathLockKey("/data/vaults/v", "notes/x.md");
+    const key = pathLockKey("/data/vaults/v", vaultPath("notes/x.md"));
     for (const alias of ["notes//x.md", "./notes/x.md", "notes/x.md/", "notes/./x.md"]) {
-      expect(pathLockKey("/data/vaults/v", alias)).toBe(key);
+      expect(pathLockKey("/data/vaults/v", vaultPath(alias))).toBe(key);
     }
-    expect(pathLockKey("/data/vaults/v", "notes/y.md")).not.toBe(key);
-    expect(pathLockKey("/data/vaults/w", "notes/x.md")).not.toBe(key);
+    expect(pathLockKey("/data/vaults/v", vaultPath("notes/y.md"))).not.toBe(key);
+    expect(pathLockKey("/data/vaults/w", vaultPath("notes/x.md"))).not.toBe(key);
   });
 
   test("a scope-relative path keys the same as its vault-relative path", () => {
-    expect(pathLockKey("/data/vaults/v/agents/a", "x.md")).toBe(
-      pathLockKey("/data/vaults/v", "agents/a/x.md"),
+    expect(pathLockKey("/data/vaults/v/agents/a", vaultPath("x.md"))).toBe(
+      pathLockKey("/data/vaults/v", vaultPath("agents/a/x.md")),
     );
   });
 });
@@ -123,7 +151,7 @@ describe("withMoveMutex", () => {
     const other = withMoveMutex("w", async () => {
       order.push("w");
     });
-    const path = withPathLock(pathLockKey("/r", "v"), async () => {
+    const path = withPathLock(pathLockKey("/r", vaultPath("v")), async () => {
       order.push("path");
     });
     await Promise.all([other, path]);

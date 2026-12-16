@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { SearchHit, TagListing, TagListingOptions } from "../../src/indexer/index.ts";
 import { isIndexablePath } from "../../src/indexer/scanner.ts";
 import type { LogFields, Logger } from "../../src/log.ts";
-import type { VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
+import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
+import { type GuardContext, guardContext } from "../../src/vault/guarded.ts";
 
 export interface FakeIndexerCalls {
   readonly reindex: { slug: string; path: string }[];
@@ -183,4 +184,14 @@ export function makeVaultFixture(): VaultFixture {
     indexed,
     events,
   };
+}
+
+export function guardAt(root: string, hooks?: PathOpHooks): GuardContext {
+  const descriptor: VaultDescriptor = { slug: "g", name: "g", root };
+  const deps: VaultServiceDeps = {
+    vault: (s) => (s === "g" ? descriptor : null),
+    indexer: makeVaultFixture().deps.indexer,
+    ...(hooks !== undefined ? { hooks } : {}),
+  };
+  return guardContext(deps, "g");
 }

@@ -3,6 +3,7 @@ import type { Config, VaultConfig } from "../config/index.ts";
 import { type Embedder, buildEmbedder } from "../embeddings/index.ts";
 import { InvalidPathError, assertSafeRelativePath } from "../errors.ts";
 import type { Logger } from "../log.ts";
+import type { VaultPath } from "../vault/path.ts";
 import { type DropOptions, type Pipeline, buildPipeline } from "./pipeline.ts";
 import {
   DEFAULT_LAMBDA,
@@ -59,12 +60,12 @@ export interface Indexer {
   status(slug: string): IndexerStatus | null;
   list(): IndexerStatus[];
   search(slug: string, query: string, opts?: SearchOptions): Promise<SearchHit[]>;
-  reindex(slug: string, path: string): Promise<{ indexed: boolean }>;
-  drop(slug: string, path: string, opts?: DropOptions): Promise<void>;
-  dropHidden(slug: string, path: string): Promise<void>;
+  reindex(slug: string, path: VaultPath): Promise<{ indexed: boolean }>;
+  drop(slug: string, path: VaultPath, opts?: DropOptions): Promise<void>;
+  dropHidden(slug: string, path: VaultPath): Promise<void>;
   tags(slug: string, opts?: TagListingOptions): Promise<TagListing>;
   indexedPaths(slug: string, prefix: string): Promise<string[]>;
-  isIndexable(slug: string, path: string): Promise<boolean>;
+  isIndexable(slug: string, path: VaultPath): Promise<boolean>;
   stop(): Promise<void>;
 }
 
