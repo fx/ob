@@ -76,6 +76,9 @@ export const DeletePathInput = z
   .strict();
 export type DeletePathInput = z.infer<typeof DeletePathInput>;
 
+export const DeletePathResponse = z.object({ deleted: z.literal(true) });
+export type DeletePathResponse = z.infer<typeof DeletePathResponse>;
+
 export const MoveBody = z
   .object({
     destination: z.string().min(1),

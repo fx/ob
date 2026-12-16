@@ -29,7 +29,7 @@
 - A change to the site merged to `main` MUST be published without manual steps.
 - A change that touches only the site MUST NOT publish a container image, run the server's tests, or cut a release.
 - A site that fails to build MUST NOT replace the published site.
-- The site's code MUST pass the same formatter, linter, and compiler strictness as the server's, checked on every pull request that touches it. (**Planned:** [Change 0034](../../changes/0034-site-gates.md).)
+- The site's code MUST pass the same formatter, linter, and compiler strictness as the server's, checked on every pull request that touches it.
 
 #### Scenario: Site-only merge
 
@@ -49,16 +49,22 @@
 The site is one page. It MUST contain:
 
 - the project name and a one-sentence description of what `ob` is;
-- the canonical `docker run` invocation against the published `ghcr.io/fx/ob` image, which can be copied in one action (**planned:** while the image stays private, how to build it from source and run it instead: [Change 0034](../../changes/0034-site-gates.md#open-questions));
+- how to run `ob`, which can be copied in one action: while the `ghcr.io/fx/ob` image is private, how to build it from source and run it, in place of the canonical `docker run` against the published image ([Change 0034](../../changes/0034-site-gates.md#open-questions));
 - a short list of core capabilities: Obsidian Sync, natural-language search, REST and MCP access, and a single container;
 - how to point an MCP client at a running server;
 - path-scoped MCP sessions — a URL that confines a session to one vault folder and presents it as the root — featured prominently, with the note that scoping is not an authentication boundary;
-- a brief list of the MCP tools, naming exactly the tools the server on `main` registers (**planned** check and correction: [Change 0034](../../changes/0034-site-gates.md));
+- a brief list of the MCP tools, naming exactly the tools the server on `main` registers, and how many there are;
 - a plain statement that the server has no built-in authentication and belongs on a private network or behind an authenticating proxy;
 - the license (MIT);
 - links to the GitHub repository (README), releases, and issues.
 
 The page MUST NOT restate the configuration reference, env-var table, or operator guidance. It links to the README, which owns them. Anything beyond the list above SHOULD be left out.
+
+#### Scenario: The tool list follows the server
+
+- **GIVEN** a pull request that registers a new MCP tool, or removes one, and leaves the page alone
+- **WHEN** CI runs
+- **THEN** the static checks fail, naming the difference between the page's list and the server's
 
 #### Scenario: Copying the run command
 
@@ -102,10 +108,12 @@ The page MUST NOT restate the configuration reference, env-var table, or operato
 - Tailwind scans `@fx/ui`'s compiled `dist` as a source, because its components ship pre-compiled and Tailwind only generates the utilities it sees.
 - The Vite dev server listens on all interfaces and accepts only hosts under `.ts.net`, so it is reachable over a Tailscale tailnet with Vite's DNS-rebinding protection still on.
 - An inline script in `index.html` applies the stored or system theme before the first paint.
+- The page describes `main`, which is what it deploys from, not the latest release. The MCP tool names live in `site/src/tools.ts`, grouped as the page shows them, and the page states the number of tools from that file, so no count is written in its text. `test/site/tools.test.ts` opens an unscoped and a scoped MCP session on the server and fails unless the file names exactly the tools each `tools/list` answer names, each once. It runs under `bun run test:static`, so the `static` job runs it on every pull request, site-only ones included, and a pull request that changes the tools must change the page with them.
+- Biome formats and lints `site/src/` and `site/vite.config.ts` with the root's `biome.json`, from the root and without the site's dependencies, so the `static` job needs no GitHub Packages token for it. `site/tsconfig.json` sets every strict flag the root `tsconfig.json` sets, which `test/site/strictness.test.ts` checks, and `tsc --noEmit` runs in the site's `build`, which the `site` job runs on every pull request that changes `site/`. oxlint's type-aware rules do not cover the site: they need the site's types, which only its install, and so the token, provides (see [Architecture › Testing & Lint](../architecture/index.md#testing--lint)).
 
 ### Content Shape
 
-Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence description, the copyable run command, and links to the README. A four-cell capability grid. A prominent path-scoped sessions section directly after the grid: the three MCP URL shapes, the per-agent-folder pitch, and a "Connect an agent" client config using a scoped URL, next to the not-an-access-control note and the no-auth statement. A brief MCP tool list, grouped. Footer links. [Change 0016](../../changes/0016-landing-site.md#decisions) records the exact copy.
+Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence description, the copyable run command, and links to the README. A four-cell capability grid. A prominent path-scoped sessions section directly after the grid: the three MCP URL shapes, the per-agent-folder pitch, and a "Connect an agent" client config using a scoped URL, next to the not-an-access-control note and the no-auth statement. A brief MCP tool list, grouped. Footer links. [Change 0016](../../changes/0016-landing-site.md#decisions) records the original copy; [Change 0034](../../changes/0034-site-gates.md) replaced its run command with a build from source and its tool list with `site/src/tools.ts`.
 
 ## Constraints
 
@@ -115,7 +123,7 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 
 ## Open Questions
 
-- **Image tag on the page.** **Default:** `:latest`, with the README's pinning table linked for anyone who wants an exact version.
+- **Image tag on the page.** **Default:** `:latest`, with the README's pinning table linked for anyone who wants an exact version. Moot while the image is private: the page builds a local `ob` image and names no tag ([Change 0034](../../changes/0034-site-gates.md#open-questions)).
 
 ## References
 
@@ -135,3 +143,4 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 | 2026-12-16 | Planned: a push to `main` deploys the site only after its `gate` passed. | [0032-merge-gate](../../changes/0032-merge-gate.md) |
 | 2026-12-16 | Planned: while the image stays private, the page shows how to build it from source in place of the `docker run` against the published image. | [0034-site-gates](../../changes/0034-site-gates.md) |
 | 2026-12-16 | Landed: the site is built by the `site` job of the CI workflow and deployed by its `deploy-site` job, on a push to `main` and only after `gate` passed; the `Pages` workflow is gone. | [0032-merge-gate](../../changes/0032-merge-gate.md) |
+| 2026-12-16 | Landed: Biome checks the site and its `tsconfig.json` takes the root's strict flags; the tool list is data in `site/src/tools.ts` that a static test holds to the server's `tools/list`, and the page states its count from it; the run command builds the image from source while the image is private. | [0034-site-gates](../../changes/0034-site-gates.md) |

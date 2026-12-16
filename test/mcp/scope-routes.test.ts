@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { routePath } from "hono/route";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
@@ -283,7 +284,7 @@ describe("raw request-target accessor", () => {
         reqPath: c.req.path,
         urlPathname: new URL(c.req.url).pathname,
         paramPrefix: c.req.param("prefix"),
-        routePath: c.req.routePath,
+        routePath: routePath(c),
       });
       return c.json({ ok: true });
     });

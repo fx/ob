@@ -27,6 +27,8 @@ The REST API exposes vault-scoped CRUD over arbitrary files (Markdown, images, P
 
 `GET /healthz` is the liveness probe and `GET /readyz` is both the readiness probe and the aggregate status surface for every critical long-lived component. The split, and the rule that liveness reflects only persistent sync failure, are owned by [Architecture › Observability](../architecture/index.md#observability).
 
+#### `GET /healthz`
+
 - `GET /healthz` MUST return `200 {"ok":true}` once the process has bound the port, unless a vault's sync is down. A vault's sync is down when, with `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD` (default `3`) greater than 0, either:
   - its supervisor state is `failed` (reason `failed`) — an opt-in restart ceiling, a permanent `sync-setup` / `sync-config` failure, or a failure to create its directory; or
   - its `consecutiveFailures` is at least the threshold (reason `failed_attempts`) — that many supervised attempts in a row ended without one recovering in between. `consecutiveFailures` is owned by [Obsidian Sync › Sync supervision](../obsidian-sync/index.md#sync-supervision).
@@ -47,6 +49,8 @@ The REST API exposes vault-scoped CRUD over arbitrary files (Markdown, images, P
 - The 200 body MUST stay exactly `{"ok":true}`. `/healthz` MUST NOT read indexer state, MUST NOT read state that can block — it reads the supervisor's synchronous in-memory `list()`, the same input as `/readyz` — and MUST return 200 when no supervisor is wired: unlike readiness, liveness MUST NOT fail before a supervisor exists.
 - A vault starting up, or retrying below the threshold, MUST NOT fail `/healthz`. Only persistent failure does: liveness restarts the whole process, API and healthy vaults included, so it is the backstop for a sync that in-process retries have not brought back, not a reaction to a single reconnect.
 - Sync health MUST NOT gate request handling. Every REST route and MCP call MUST keep serving reads and writes for a vault whose sync is down, whatever `/healthz` reports.
+#### `GET /readyz`
+
 - `GET /readyz` MUST return the following body on both the 200 and the 503 path:
 
   ```jsonc
@@ -100,10 +104,15 @@ The REST API exposes vault-scoped CRUD over arbitrary files (Markdown, images, P
 
 ### Vault listing & status
 
-- `GET /v1/vaults` MUST return `200` with `[{ slug, name, sync, indexer }]` where:
+#### `GET /v1/vaults`
+
+- MUST return `200` with `[{ slug, name, sync, indexer }]` where:
   - `sync` is the supervisor's `VaultStatus`
   - `indexer` is the indexer's `IndexerStatus`
-- `GET /v1/vaults/:slug` MUST return the same object for a single vault, or `404`.
+
+#### `GET /v1/vaults/:slug`
+
+- MUST return the same object for a single vault, or `404`.
 
 #### Scenario: List vaults during boot
 
@@ -664,7 +673,9 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 ### Search
 
-- `POST /v1/vaults/:slug/search` body:
+#### `POST /v1/vaults/:slug/search`
+
+- Request body:
 
   ```ts
   {
@@ -807,3 +818,4 @@ Each grep's scan runs in a worker, so a runaway regular expression never evaluat
 | 2026-12-16 | Design: a `recursive=false` listing opens a folder through the guard without following a final link and accepts it only if it is the directory the walk checked. | [0028](../../changes/0028-error-contract.md) |
 | 2026-12-16 | Design: grep reports a skipped folder at once and charges the bytes of a failed read to its budget, and a `recursive=false` folder whose opened handle cannot be inspected or closed is skipped with one warning. | [0028](../../changes/0028-error-contract.md) |
 | 2026-12-16 | A grep cancelled by the time its slot is granted gives the slot back without starting a worker. | [0037](../../changes/0037-process-lifecycle.md) |
+| 2026-12-16 | Every route has a heading of the form ``#### `METHOD /path` ``, which the documentation checks read: `GET /healthz`, `GET /readyz`, `GET /v1/vaults`, `GET /v1/vaults/:slug` and `POST /v1/vaults/:slug/search` gain one. No behaviour change. | [0043](../../changes/0043-docs-parity.md) |
