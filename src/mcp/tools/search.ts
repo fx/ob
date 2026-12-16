@@ -43,8 +43,8 @@ export function searchTool(deps: VaultServiceDeps): ToolDefinition {
       const opts: {
         query: string;
         limit?: number;
-        filter?: typeof args.filter;
-        mode?: typeof args.mode;
+        filter?: NonNullable<typeof args.filter>;
+        mode?: NonNullable<typeof args.mode>;
         threshold?: number;
         mmrLambda?: number;
         maxPerPath?: number;

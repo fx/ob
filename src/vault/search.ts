@@ -6,7 +6,7 @@ import type { VaultServiceDeps } from "./files.ts";
 export interface SearchArgs {
   readonly query: string;
   readonly limit?: number;
-  readonly filter?: { readonly tag?: string; readonly pathPrefix?: string };
+  readonly filter?: { readonly tag?: string | undefined; readonly pathPrefix?: string | undefined };
   readonly mode?: SearchMode;
   readonly threshold?: number;
   readonly mmrLambda?: number;
@@ -25,7 +25,7 @@ export async function search(
   if (deps.vault(slug) === null) throw new VaultNotFoundError(slug);
   const opts: {
     limit?: number;
-    filter?: SearchArgs["filter"];
+    filter?: NonNullable<SearchArgs["filter"]>;
     mode?: SearchMode;
     threshold?: number;
     mmrLambda?: number;

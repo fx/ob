@@ -6,7 +6,7 @@ import type { Logger } from "../../src/log.ts";
 
 interface LogCall {
   msg: string;
-  fields?: Record<string, unknown>;
+  fields?: Record<string, unknown> | undefined;
 }
 
 function captureLogger(): { logger: Logger; calls: LogCall[] } {

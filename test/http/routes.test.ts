@@ -643,7 +643,7 @@ describe("server-error logging branch", () => {
       dropHidden: async () => undefined,
       stop: async () => undefined,
     };
-    const calls: { msg: string; fields?: Record<string, unknown> }[] = [];
+    const calls: { msg: string; fields?: Record<string, unknown> | undefined }[] = [];
     const logger = {
       trace: () => undefined,
       debug: () => undefined,

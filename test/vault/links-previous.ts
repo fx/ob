@@ -204,23 +204,6 @@ const folderOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastInde
 
 const segmentCount = (p: string): number => p.split("/").length;
 
-function push(map: Map<string, string[]>, key: string, value: string): void {
-  const list = map.get(key);
-  if (list === undefined) map.set(key, [value]);
-  else list.push(value);
-}
-
-function buildFileIndex(files: readonly string[]): FileIndex {
-  const byPath = new Map<string, string[]>();
-  const bySuffix = new Map<string, string[]>();
-  for (const f of [...files].sort(comparePaths)) {
-    push(byPath, fold(f), f);
-    const segs = f.split("/");
-    for (let i = 1; i < segs.length; i++) push(bySuffix, fold(`/${segs.slice(i).join("/")}`), f);
-  }
-  return { byPath, bySuffix };
-}
-
 function caseTieBreak(candidates: readonly string[], form: string): string {
   return candidates.find((c) => c === form) ?? (candidates[0] as string);
 }

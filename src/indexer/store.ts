@@ -4,7 +4,6 @@ import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Int32, Int64, List, Schema, Utf8 } from "apache-arrow";
 import type { Logger } from "../log.ts";
-import type { Chunk } from "./chunker.ts";
 
 export const VECTOR_INDEX_THRESHOLD = 256;
 export const FTS_INDEX_THRESHOLD = 256;
@@ -43,8 +42,8 @@ export interface SearchHit {
 export interface SearchOpts {
   readonly limit?: number;
   readonly filter?: {
-    readonly pathPrefix?: string;
-    readonly tag?: string;
+    readonly pathPrefix?: string | undefined;
+    readonly tag?: string | undefined;
   };
 }
 
@@ -59,8 +58,8 @@ export interface SearchHybridOpts {
   readonly limit?: number;
   readonly mode?: SearchMode;
   readonly filter?: {
-    readonly pathPrefix?: string;
-    readonly tag?: string;
+    readonly pathPrefix?: string | undefined;
+    readonly tag?: string | undefined;
   };
   readonly rrfK?: number;
   readonly perArmCandidates?: number;

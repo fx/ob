@@ -102,7 +102,7 @@ async function copyFileLocked(
   deps: VaultServiceDeps,
   slug: string,
   g: GuardContext,
-  { root, src, dst, srcAbs, dstAbs }: Pair,
+  { src, dst, srcAbs, dstAbs }: Pair,
   overwrite: boolean,
 ): Promise<CopyPathResult> {
   const dstSt = await lstatDestination(dstAbs, dst);

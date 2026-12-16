@@ -40,7 +40,7 @@ export interface IndexerStatus {
 
 export interface SearchOptions {
   readonly limit?: number;
-  readonly filter?: { readonly tag?: string; readonly pathPrefix?: string };
+  readonly filter?: { readonly tag?: string | undefined; readonly pathPrefix?: string | undefined };
   readonly mode?: SearchMode;
   readonly threshold?: number;
   readonly mmrLambda?: number;

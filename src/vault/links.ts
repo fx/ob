@@ -40,10 +40,12 @@ export interface ScanMeter {
 
 class RangeCursor {
   private next = 0;
-  constructor(
-    private readonly ranges: readonly (readonly [number, number])[],
-    private readonly meter: ScanMeter,
-  ) {}
+  private readonly ranges: readonly (readonly [number, number])[];
+  private readonly meter: ScanMeter;
+  constructor(ranges: readonly (readonly [number, number])[], meter: ScanMeter) {
+    this.ranges = ranges;
+    this.meter = meter;
+  }
 
   has(i: number): boolean {
     this.meter.steps++;
@@ -115,11 +117,14 @@ function percentDecode(s: string): string {
 class BracketCursor {
   private next = 0;
   private readonly open: number[] = [];
-  constructor(
-    private readonly text: string,
-    private readonly code: RangeCursor,
-    private readonly meter: ScanMeter,
-  ) {}
+  private readonly text: string;
+  private readonly code: RangeCursor;
+  private readonly meter: ScanMeter;
+  constructor(text: string, code: RangeCursor, meter: ScanMeter) {
+    this.text = text;
+    this.code = code;
+    this.meter = meter;
+  }
 
   before(close: number): number {
     const { text } = this;
@@ -155,10 +160,12 @@ class DestinationScanner {
   private plain: PlainTables | null = null;
   private readonly closers = new Map<string, Int32Array>();
   private readonly afterTitle = new Map<number, number>();
-  constructor(
-    private readonly text: string,
-    private readonly meter: ScanMeter,
-  ) {}
+  private readonly text: string;
+  private readonly meter: ScanMeter;
+  constructor(text: string, meter: ScanMeter) {
+    this.text = text;
+    this.meter = meter;
+  }
 
   skipSpace(i: number): number {
     const { text } = this;

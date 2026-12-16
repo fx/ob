@@ -53,7 +53,7 @@ export function buildMcpServer(
         tools: { listChanged: true },
         resources: { listChanged: false },
       },
-      instructions,
+      ...(instructions !== undefined ? { instructions } : {}),
     },
   );
 

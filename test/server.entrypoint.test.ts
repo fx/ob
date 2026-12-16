@@ -73,7 +73,7 @@ function isolatedEnv(extra: Record<string, string>): Record<string, string> {
 
 function spawnEntry(env: Record<string, string>): ServerProc {
   return Bun.spawn([process.execPath, "--no-env-file", SERVER_ENTRY], {
-    cwd: env.HOME,
+    ...(env.HOME !== undefined ? { cwd: env.HOME } : {}),
     env,
     stdout: "pipe",
     stderr: "pipe",
