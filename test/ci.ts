@@ -5,13 +5,18 @@ export interface Changes {
 
 export const EVERYTHING: Changes = { code: true, site: true };
 
+export const SITE_INPUTS: readonly string[] = [".github/workflows/ci.yml", "mise.toml"];
+
 export function classify(files: readonly string[]): Changes {
   let code = false;
   let site = false;
   for (const file of files) {
     if (file === "") continue;
     if (file.startsWith("site/")) site = true;
-    else if (file.startsWith("docs/")) continue;
+    else if (SITE_INPUTS.includes(file)) {
+      code = true;
+      site = true;
+    } else if (file.startsWith("docs/")) continue;
     else if (!file.includes("/") && file.endsWith(".md")) continue;
     else code = true;
   }

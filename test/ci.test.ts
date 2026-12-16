@@ -9,6 +9,7 @@ import {
   freshFromCompare,
   LEFT_OUT,
   type Need,
+  SITE_INPUTS,
   STALE,
   TITLE,
 } from "./ci.ts";
@@ -22,6 +23,8 @@ interface Step {
   readonly uses?: string;
   readonly with?: Readonly<Record<string, unknown>>;
   readonly run?: string;
+  readonly shell?: string;
+  readonly "working-directory"?: string;
 }
 
 interface Job {
@@ -31,6 +34,7 @@ interface Job {
   readonly "timeout-minutes"?: number;
   readonly concurrency?: Readonly<Record<string, unknown>>;
   readonly outputs?: Readonly<Record<string, string>>;
+  readonly defaults?: Readonly<Record<string, unknown>>;
   readonly steps?: Step[];
 }
 
@@ -38,6 +42,7 @@ interface Workflow {
   readonly on: Readonly<Record<string, Readonly<Record<string, unknown>> | null>>;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly concurrency?: Readonly<Record<string, unknown>>;
+  readonly defaults?: { readonly run?: { readonly shell?: string } };
   readonly jobs: Readonly<Record<string, Job>>;
 }
 
@@ -124,6 +129,43 @@ describe("changes", () => {
       ),
     );
     expect(diffs.map((m) => m[0]).filter((cmd) => !cmd.includes("--no-renames"))).toEqual([]);
+  });
+
+  test("the workflow and mise.toml feed the site job as well as the code jobs", () => {
+    expect(SITE_INPUTS).toEqual([".github/workflows/ci.yml", "mise.toml"]);
+    for (const file of SITE_INPUTS) expect(classify([file])).toEqual({ code: true, site: true });
+    expect(classify([".github/workflows/mutation.yml"])).toEqual({ code: true, site: false });
+  });
+
+  test("everything the image build reads is code", () => {
+    const dockerignore = readFileSync(join(import.meta.dir, "..", ".dockerignore"), "utf8");
+    const kept = dockerignore
+      .split("\n")
+      .filter((line) => line.startsWith("!"))
+      .map((line) => line.slice(1));
+    expect(kept.length).toBeGreaterThan(0);
+    for (const file of [
+      ...kept,
+      "Dockerfile",
+      ".dockerignore",
+      "mise.toml",
+      ".github/workflows/ci.yml",
+    ]) {
+      expect(classify([file]).code).toBe(true);
+    }
+    expect(classify(["src/server.ts"]).code).toBe(true);
+  });
+
+  test("the site job reads nothing outside site/ but the workflow and mise.toml", () => {
+    const steps = job("site").steps ?? [];
+    const runs = steps.filter((s) => s.run !== undefined);
+    expect(runs.length).toBeGreaterThan(0);
+    for (const s of runs) expect(s["working-directory"]).toBe("site");
+    expect(steps.flatMap((s) => (s.uses === undefined ? [] : [s.uses.split("@")[0]]))).toEqual([
+      "actions/checkout",
+      "jdx/mise-action",
+      "actions/upload-pages-artifact",
+    ]);
   });
 
   test("anything else is code, Markdown below the top level included", () => {
@@ -474,6 +516,30 @@ describe("ci.yml", () => {
     expect(steps[pulls]?.with?.["skip-github-release"]).toBe(true);
   });
 
+  test("every run step has pipefail in effect, so a failure inside a pipeline fails its step", () => {
+    expect(ci.defaults?.run?.shell).toBe("bash");
+    for (const [name, j] of Object.entries(ci.jobs)) {
+      expect(j.defaults, name).toBeUndefined();
+      for (const s of j.steps ?? []) {
+        if (s.run !== undefined) expect(s.shell, `${name}: ${s.run}`).toBeUndefined();
+      }
+    }
+  });
+
+  test("gate sets both freshness outputs or fails", () => {
+    const run = job("gate").steps?.find((s) => s.id === "fresh")?.run ?? "";
+    const capture = run.indexOf('current=$(bun --no-env-file test/ci.ts fresh < "$compare")');
+    const check = run.indexOf("for name in image_current site_current; do");
+    const fail = run.indexOf("exit 1", check);
+    const write = run.indexOf('>> "$GITHUB_OUTPUT"');
+    expect(capture).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(capture);
+    expect(run).toContain('grep -Eqx "$name=(true|false)" <<< "$current"');
+    expect(fail).toBeGreaterThan(check);
+    expect(write).toBeGreaterThan(fail);
+    expect(run).not.toContain("| tee");
+  });
+
   test("gate asks the API, not the checkout, how main moved on since its commit", () => {
     const j = job("gate");
     const steps = j.steps ?? [];
@@ -507,13 +573,21 @@ describe("ci.yml", () => {
     expect(push?.env?.MAIN_CURRENT).toBe("${{ needs.gate.outputs.image_current }}");
     const run = push?.run ?? "";
     const main = run.indexOf("*:main)");
-    const check = run.indexOf('if [ "$MAIN_CURRENT" != true ]; then');
-    const skip = run.indexOf("continue", check);
+    const check = run.indexOf('case "$MAIN_CURRENT" in');
+    const current = run.indexOf("true) ;;", check);
+    const skip = run.indexOf("false)", check);
+    const cont = run.indexOf("continue", skip);
+    const missing = run.indexOf("*)", cont);
+    const fail = run.indexOf("exit 1", missing);
     const pushAt = run.indexOf('docker push "$tag"');
     expect(main).toBeGreaterThan(-1);
     expect(check).toBeGreaterThan(main);
-    expect(skip).toBeGreaterThan(check);
-    expect(pushAt).toBeGreaterThan(skip);
+    expect(current).toBeGreaterThan(check);
+    expect(skip).toBeGreaterThan(current);
+    expect(cont).toBeGreaterThan(skip);
+    expect(missing).toBeGreaterThan(cont);
+    expect(fail).toBeGreaterThan(missing);
+    expect(pushAt).toBeGreaterThan(fail);
   });
 
   test("deploy-site runs only when no newer commit on main changes the site", () => {

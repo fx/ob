@@ -9,6 +9,10 @@ on:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -310,7 +314,15 @@ jobs:
         run: |
           compare=$(mktemp)
           gh api "repos/$REPO/compare/$SHA...main" > "$compare"
-          bun --no-env-file test/ci.ts fresh < "$compare" | tee -a "$GITHUB_OUTPUT"
+          current=$(bun --no-env-file test/ci.ts fresh < "$compare")
+          printf '%s\n' "$current"
+          for name in image_current site_current; do
+            if ! grep -Eqx "$name=(true|false)" <<< "$current"; then
+              echo "fresh did not report $name" >&2
+              exit 1
+            fi
+          done
+          printf '%s\n' "$current" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [gate, image]
@@ -346,10 +358,17 @@ jobs:
             [ -n "$tag" ] || continue
             case "$tag" in
               *:main)
-                if [ "$MAIN_CURRENT" != true ]; then
-                  echo "a newer commit on main changes the image, and its run moves $tag"
-                  continue
-                fi
+                case "$MAIN_CURRENT" in
+                  true) ;;
+                  false)
+                    echo "a newer commit on main changes the image, and its run moves $tag"
+                    continue
+                    ;;
+                  *)
+                    echo "gate did not report image_current for $tag" >&2
+                    exit 1
+                    ;;
+                esac
                 ;;
             esac
             docker tag ob:test "$tag"
