@@ -65,6 +65,18 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const STOPPED: unique symbol = Symbol("stopped");
+
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | typeof STOPPED> {
+  if (signal.aborted) return Promise.resolve(STOPPED);
+  let onAbort!: () => void;
+  const stopped = new Promise<typeof STOPPED>((resolve) => {
+    onAbort = (): void => resolve(STOPPED);
+  });
+  signal.addEventListener("abort", onAbort, { once: true });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
 function defaultMkdir(path: string, opts: { recursive: true; mode: number }): Promise<void> {
   return mkdir(path, opts).then(() => undefined);
 }
@@ -85,24 +97,27 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
     }) ?? DEFAULT_CONFIG_BASE;
   const syncDir = join(configBase, "obsidian-headless", "sync");
 
-  if (deps.skipAuthBootstrap !== true) {
-    const authInput = { authToken: cfg.obsidianAuthToken, xdgConfigHome: configBase };
-    const fsArg = deps.authFs;
-    const result =
-      fsArg !== undefined
-        ? await ensureAuthToken(authInput, fsArg)
-        : await ensureAuthToken(authInput);
-    log.info("auth-token bootstrap", { path: result.path, action: result.action });
-    for (const u of result.unhardened) {
-      log.warn("auth-token mode cannot be changed", { path: u.path, mode: u.mode });
-    }
-  }
-
-  const children = new Map<string, VaultChild>();
   const abort = new AbortController();
   const signal = abort.signal;
   if (deps.signal?.aborted === true) abort.abort();
   deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+
+  if (deps.skipAuthBootstrap !== true) {
+    const authInput = { authToken: cfg.obsidianAuthToken, xdgConfigHome: configBase };
+    const fsArg = deps.authFs;
+    const bootstrap =
+      fsArg !== undefined ? ensureAuthToken(authInput, fsArg) : ensureAuthToken(authInput);
+    bootstrap.catch(() => undefined);
+    const result = await untilStopped(bootstrap, signal);
+    if (result !== STOPPED) {
+      log.info("auth-token bootstrap", { path: result.path, action: result.action });
+      for (const u of result.unhardened) {
+        log.warn("auth-token mode cannot be changed", { path: u.path, mode: u.mode });
+      }
+    }
+  }
+
+  const children = new Map<string, VaultChild>();
   const oneShot = {
     spawner,
     logger: log,
@@ -156,7 +171,9 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
       const vaultPath = child.vault.path;
       const v = child.vault;
       try {
-        await mkdirImpl(vaultPath, { recursive: true, mode: 0o700 });
+        const made = mkdirImpl(vaultPath, { recursive: true, mode: 0o700 });
+        made.catch(() => undefined);
+        if ((await untilStopped(made, signal)) === STOPPED) return;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         child.log.error("vault directory mkdir failed", { vault: v.slug, error: msg });

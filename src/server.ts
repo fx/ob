@@ -246,17 +246,27 @@ export async function main(
     }
   };
 
-  let supervisor: Supervisor;
-  try {
-    const supDeps: Parameters<typeof startSupervisor>[1] = { logger, signal: startup.signal };
-    if (env.XDG_CONFIG_HOME !== undefined) {
-      (supDeps as { xdgConfigHome?: string }).xdgConfigHome = env.XDG_CONFIG_HOME;
-    }
-    if (env.HOME !== undefined) {
-      (supDeps as { homeDir?: string }).homeDir = env.HOME;
-    }
-    supervisor = await startSupervisorImpl(cfg, supDeps);
-  } catch (e) {
+  const supDeps: Parameters<typeof startSupervisor>[1] = { logger, signal: startup.signal };
+  if (env.XDG_CONFIG_HOME !== undefined) {
+    (supDeps as { xdgConfigHome?: string }).xdgConfigHome = env.XDG_CONFIG_HOME;
+  }
+  if (env.HOME !== undefined) {
+    (supDeps as { homeDir?: string }).homeDir = env.HOME;
+  }
+  const supervisorStart = (async (): Promise<Supervisor> => startSupervisorImpl(cfg, supDeps))();
+  const supervisorStarted = await Promise.race([
+    supervisorStart.then(
+      (supervisor) => ({ supervisor }),
+      (error: unknown) => ({ error }),
+    ),
+    aborted,
+  ]);
+  if (supervisorStarted === "aborted" || startup.signal.aborted) {
+    await cleanup([supervisorStart.then((sup) => sup.stop()).catch(() => undefined)]);
+    return fail(0);
+  }
+  if ("error" in supervisorStarted) {
+    const e = supervisorStarted.error;
     if (e instanceof AuthMissingError) {
       logger.error("auth bootstrap failed", { error: e.message });
       return fail(e.exitCode);
@@ -266,11 +276,7 @@ export async function main(
     });
     return fail(1);
   }
-
-  if (startup.signal.aborted) {
-    await cleanup([supervisor.stop()]);
-    return fail(0);
-  }
+  const supervisor = supervisorStarted.supervisor;
 
   const indexerStart = startIndexerImpl(cfg, { logger });
   const started = await Promise.race([

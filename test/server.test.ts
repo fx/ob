@@ -5,7 +5,12 @@ import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
 import type { Indexer, IndexerStatus, SearchHit } from "../src/indexer/index.ts";
 import { type Logger, createLogger } from "../src/log.ts";
-import { type Supervisor, type VaultStatus, startSupervisor } from "../src/obsidian/index.ts";
+import {
+  AuthMissingError,
+  type Supervisor,
+  type VaultStatus,
+  startSupervisor,
+} from "../src/obsidian/index.ts";
 import {
   HTTP_IDLE_TIMEOUT_S,
   SHUTDOWN_TIMEOUT_MS,
@@ -17,6 +22,7 @@ import {
   startServer,
   withTimeout,
 } from "../src/server.ts";
+import { createFakeSpawner } from "./helpers/fakeSpawner.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
 
@@ -458,7 +464,6 @@ describe("main", () => {
   });
 
   test("AuthMissingError from supervisor exits 78", async () => {
-    const { AuthMissingError } = await import("../src/obsidian/index.ts");
     let exitCode: number | undefined;
     await main(
       {
@@ -1732,6 +1737,135 @@ describe("main — what a cancelled startup leaves behind", () => {
     expect(await result).toBeUndefined();
     expect(elapsed).toBeGreaterThanOrEqual(140);
     expect(elapsed).toBeLessThan(2_000);
+  });
+
+  test("a supervisor start that never finishes holds the exit only for the startup budget", async () => {
+    const { exit, code } = exitCode();
+    let markStarted!: () => void;
+    const starting = new Promise<void>((r) => {
+      markStarted = r;
+    });
+    let finishStart!: (sup: Supervisor) => void;
+    let indexerStarts = 0;
+    let supervisorStops = 0;
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      () => {
+        markStarted();
+        return new Promise<Supervisor>((r) => {
+          finishStart = r;
+        });
+      },
+      async () => {
+        indexerStarts++;
+        return readyIndexer();
+      },
+      { startupStopBudgetMs: 150 },
+    );
+    await starting;
+    const began = performance.now();
+    process.emit("SIGTERM");
+    const settled = await Promise.race([code, Bun.sleep(2_000).then(() => "none" as const)]);
+    expect(settled).toBe(0);
+    expect(performance.now() - began).toBeLessThan(1_000);
+    expect(await result).toBeUndefined();
+    finishStart(
+      fakeSupervisor([], async () => {
+        supervisorStops++;
+      }),
+    );
+    await Bun.sleep(5);
+    expect(supervisorStops).toBe(1);
+    expect(indexerStarts).toBe(0);
+  });
+
+  test("a supervisor start that fails after the deadline raises nothing", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { exit, code } = exitCode();
+      let markStarted!: () => void;
+      const starting = new Promise<void>((r) => {
+        markStarted = r;
+      });
+      let failStart!: (e: Error) => void;
+      const result = main(
+        env(),
+        exit,
+        silentLogger(),
+        noServe,
+        () => {
+          markStarted();
+          return new Promise<Supervisor>((_, reject) => {
+            failStart = reject;
+          });
+        },
+        async () => readyIndexer(),
+        { startupStopBudgetMs: 50 },
+      );
+      await starting;
+      process.emit("SIGTERM");
+      const settled = await Promise.race([code, Bun.sleep(2_000).then(() => "none" as const)]);
+      expect(settled).toBe(0);
+      await result;
+      failStart(new AuthMissingError("token missing"));
+      await Bun.sleep(5);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  test("SIGTERM while the auth bootstrap waits exits 0 at once and starts no vault", async () => {
+    const { exit, code } = exitCode();
+    const sp = createFakeSpawner();
+    let reach!: () => void;
+    const reached = new Promise<void>((r) => {
+      reach = r;
+    });
+    let finishBootstrap!: () => void;
+    const bootstrapGate = new Promise<void>((r) => {
+      finishBootstrap = r;
+    });
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      (cfg, deps) =>
+        startSupervisor(cfg, {
+          ...deps,
+          spawner: sp,
+          authFs: {
+            mkdir: async () => undefined,
+            readFile: async () => {
+              reach();
+              await bootstrapGate;
+              return "tk";
+            },
+            writeFile: async () => undefined,
+            chmod: async () => undefined,
+            stat: async () => ({ mode: 0o100600 }),
+          },
+        }),
+      async () => readyIndexer(),
+    );
+    await reached;
+    const began = performance.now();
+    process.emit("SIGTERM");
+    const settled = await Promise.race([code, Bun.sleep(3_000).then(() => "none" as const)]);
+    expect(settled).toBe(0);
+    expect(performance.now() - began).toBeLessThan(1_000);
+    expect(await result).toBeUndefined();
+    finishBootstrap();
+    await Bun.sleep(20);
+    expect(sp.calls).toHaveLength(0);
   });
 
   test("the startup stop budget counts from the signal, not from the cleanup", async () => {
