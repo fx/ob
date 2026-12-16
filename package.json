@@ -24,6 +24,7 @@
     "chokidar": "5.0.0",
     "gray-matter": "4.0.3",
     "hono": "4.13.16",
+    "js-yaml": "3.15.3",
     "remark": "15.0.1",
     "remark-frontmatter": "5.0.0",
     "remark-gfm": "4.0.1",
@@ -35,6 +36,7 @@
     "@ast-grep/cli": "0.51.4",
     "@biomejs/biome": "1.9.4",
     "@types/bun": "1.1.14",
+    "@types/js-yaml": "3.12.10",
     "typescript": "5.7.2"
   },
   "overrides": {
