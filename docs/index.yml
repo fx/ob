@@ -215,7 +215,7 @@ changes:
     path: changes/0027-single-write-path.md
     description: PUT, PATCH, append and folder creation get the guarded, canonical, self-cleaning write path that move and copy have; ast-grep rules over src/vault replace the containment test.
     spec: rest-api
-    status: draft
+    status: complete
     depends_on: ["0026"]
   - id: "0028"
     name: error-contract

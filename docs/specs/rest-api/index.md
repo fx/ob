@@ -120,8 +120,6 @@ Listing and deleting files are [Path operations](#path-operations), shared with 
 
 Rules shared by every operation on a file or folder, on both adapters:
 
-> **Planned:** [Change 0027](../../changes/0027-single-write-path.md). Not implemented yet.
-
 - The path is brought to the canonical form [Path operations](#path-operations) defines before anything else uses it. Locks, the index, and the response all use that form, so `al//x.md`, `./al/x.md` and `al/x.md` are one file with one set of index rows.
 - A write (`PUT`, `PATCH`, `:append`, and creating a folder) MUST meet the [containment precondition](#path-operations) at every filesystem call it makes, while it holds the path's write lock. A check made before waiting for the lock never licenses the write.
 - A read of file content MUST follow the same section's rule for content reads. An entry that is not a regular file never blocks the request.
@@ -626,7 +624,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 ### Path validation
 
-- A path MUST NOT contain `..` segments, MUST NOT start with `/` or `\`, MUST NOT start with a drive prefix followed by a separator (`C:\`, `C:/`), MUST NOT contain a NUL byte, MUST NOT exceed 1024 bytes in UTF-8 (bytes, not characters), and MUST NOT contain a segment longer than 255 bytes in UTF-8, the longest name the supported filesystems store. (**Planned** for the segment limit: [Change 0027](../../changes/0027-single-write-path.md).) Segments are split on `\` as well as `/` on every host, so `notes\..\..\etc` is rejected for its `..` segments and a hidden segment after a `\` is found too. Each failure is `400 invalid_path`.
+- A path MUST NOT contain `..` segments, MUST NOT start with `/` or `\`, MUST NOT start with a drive prefix followed by a separator (`C:\`, `C:/`), MUST NOT contain a NUL byte, MUST NOT exceed 1024 bytes in UTF-8 (bytes, not characters), and MUST NOT contain a segment longer than 255 bytes in UTF-8, the longest name the supported filesystems store. Segments are split on `\` as well as `/` on every host, so `notes\..\..\etc` is rejected for its `..` segments and a hidden segment after a `\` is found too. Each failure is `400 invalid_path`.
 - Resolution MUST be performed via `path.resolve(vaultRoot, path)` followed by a `startsWith(vaultRoot + sep)` check. Any failure MUST return `400 { error: { code: "invalid_path", ... } }`.
 - A path MUST also be refused with `400 invalid_path` when the entry it names, or any existing folder between the vault root and it, is a symbolic link, or when a component that must be a folder is a file. Symlinks are refused outright, never resolved and checked for residency. A path that does not exist yet is checked up its whole chain, so a symlinked ancestor above a folder about to be created is caught before anything is created through it.
 - Any extension is permitted on read, write, delete, move, and copy. Reserved/hidden segments (`/.obsidian/`, `/.trash/`, dotfiles at any depth) MUST return `400` with code `invalid_path` to keep callers from corrupting `ob`'s own state.
@@ -731,6 +729,16 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 One Hono app mounts the health routes, the vault routes under `/v1/vaults`, and the MCP routes under `/mcp`. One error handler maps every thrown error to the envelope above, and one not-found handler answers unknown routes.
 
+### Write path
+
+Every write of file content goes through one publish step: a temporary file is created exclusively in the destination's folder under a hidden name made only of a fresh UUID, written, and stat'ed, then published by a rename (a write, a link rewrite, a copy with `overwrite`) or a no-replace link (a copy without it), and removed on any failure. Each of those calls is made through the guard that checks containment right before it. The name does not depend on the file's name, so a name of 255 bytes is never refused for its temporary file. The stat taken before publishing is what the response reports, because the published file is the same inode and a later stat can find it gone or replaced.
+
+Inside an operation the order is: bring the path to its canonical form, validate it, take the lock, then guard each call. A check made before the lock only turns an obvious mistake into an early 4xx. A write in a scoped MCP session checks containment from the vault's own root, not the scope's, so it creates the scope's folder when it is missing and refuses a symlink anywhere between the vault root and the file.
+
+The canonical form is a type, `VaultPath`, that only the canonicalising function returns; the path joiner, the lock key and every indexer method that takes a path require it, so a route that forgets to canonicalise does not compile. A scoped session canonicalises the scope-relative path before it adds the scope's prefix.
+
+The [vault filesystem rule](../architecture/index.md#testing--lint) checks that `src/vault/` makes no mutating filesystem call outside the guard.
+
 ### Locking
 
 Locks are in-process and keyed by the absolute path a vault path resolves to, so aliases of one file (`notes//x.md`, `./notes/x.md`, a scoped session's scope-relative path) contend on one lock. An operation that needs two paths takes both locks at once in one sorted order, so a move `a → b` and a move `b → a` queue on the same first lock instead of each holding the lock the other waits for. Every move also holds a per-vault move mutex, taken before its path locks and held until its link rewriting has ended, so each move sees the tree the previous one left: chained moves `a → b` then `b → c` never rewrite `[[a]]` to a `b` that is already gone. Nothing else takes the mutex, so it cannot deadlock with the path locks.
@@ -781,3 +789,4 @@ Each grep's scan runs in a worker, so a runaway regular expression never evaluat
 | 2026-12-15 | Stale text corrected against the code: text file types, `created` in the `PATCH` response, no per-arm `scores` in search hits, and the outdated code sketches in Design removed. | — |
 | 2026-12-15 | Knowledge from removed code comments: Path validation states the backslash separator, drive-prefix, UTF-8 byte-limit, symlink and file-as-folder refusals, Error model forbids exposing the filesystem layout or an unexpected failure's text, File CRUD records why a failed reindex is not an error and that PDF extraction is unbounded, Link rewriting states that a vault it cannot fully list is never rewritten, and Design gains Locking and Grep. No behaviour change. | [Change 0023](../../changes/0023-zero-code-comments.md) |
 | 2026-12-16 | Implemented: the [Frontmatter](#frontmatter) rules. One module reads and writes frontmatter for the JSON read, MCP `read_file`, `frontmatter` writes and the chunker; `gray-matter` is gone. | [0025](../../changes/0025-frontmatter-safety.md) |
+| 2026-12-16 | Landed: the shared rules for every file and folder operation. Paths are canonical before anything uses them, writes and folder creation check containment at each call under the path's lock, content is published through a hidden UUID-named temporary file that never outlives a failure, the response describes the published bytes, and a folder or FIFO at a file path is `400 invalid_path`. Path validation refuses a segment longer than 255 bytes. Design gains Write path. | [0027](../../changes/0027-single-write-path.md) |
