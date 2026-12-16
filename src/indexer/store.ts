@@ -9,7 +9,7 @@ import type { Chunk } from "./chunker.ts";
 export const VECTOR_INDEX_THRESHOLD = 256;
 export const FTS_INDEX_THRESHOLD = 256;
 
-export const PIPELINE_VERSION = 2;
+export const PIPELINE_VERSION = 3;
 
 export interface StoreRow {
   readonly path: string;
@@ -720,14 +720,13 @@ export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void>
         }
         existing.clear();
       } else if (versionStale) {
-        for (const slug of opts.slugs) {
-          if (!existing.has(slug)) continue;
+        for (const slug of existing) {
           opts.logger?.info(
             `pipeline upgrade: rebuilding vault ${slug} (version: ${oldVersion} → ${binary})`,
           );
           await db.dropTable(slug);
-          existing.delete(slug);
         }
+        existing.clear();
       }
       for (const slug of opts.slugs) {
         if (existing.has(slug)) await assertTableDim(db, slug, opts.dim);

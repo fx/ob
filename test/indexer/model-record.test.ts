@@ -260,13 +260,13 @@ describe("reconcileStore", () => {
     expect(existsSync(embeddingModelPath(dataDir))).toBe(false);
   });
 
-  test("an older version drops configured tables first, so a missing record has nothing to check", async () => {
+  test("an older version drops every table first, so a missing record has nothing to check", async () => {
     const dataDir = tmpDataDir("adopt-older");
     await seedTable(dataDir, "v", 8);
     await seedTable(dataDir, "old", 8);
     writePipelineVersion(dataDir, 1);
     await reconcileStore({ ...base, dataDir });
-    expect(await tableNames(dataDir)).toEqual(["old"]);
+    expect(await tableNames(dataDir)).toEqual([]);
     expect(readPipelineVersion(dataDir)).toBe(PIPELINE_VERSION);
     expect(readEmbeddingModel(dataDir)).toEqual(MODEL_A);
   });
@@ -326,6 +326,28 @@ describe("startIndexer with the embedding-model record", () => {
       provider: "openai",
       model: "text-embedding-3-small",
     });
+  }, 30_000);
+
+  test("scenario: a pipeline upgrade leaves no table but the configured vaults'", async () => {
+    const dataDir = tmpDataDir("idx-upgrade");
+    const root = join(dataDir, "vaults", "v");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "a.md"), "# A\n\nbody");
+    await seedTable(dataDir, "v", 4);
+    await seedTable(dataDir, "old", 4);
+    writePipelineVersion(dataDir, PIPELINE_VERSION - 1);
+    writeEmbeddingModel(dataDir, MODEL_A);
+    const emb = countingEmbedder(buildHashEmbedder(4));
+    const indexer = await startIndexer(makeConfig({ dataDir }), {
+      logger: silent(),
+      embedder: emb,
+    });
+    cleanup.push(async () => indexer.stop());
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    expect(await tableNames(dataDir)).toEqual(["v"]);
+    expect(indexer.status("v")?.chunks).toBe(1);
+    expect(emb.chunkTexts()).toBe(1);
+    expect(readPipelineVersion(dataDir)).toBe(PIPELINE_VERSION);
   }, 30_000);
 
   test("scenario: first start after an upgrade adopts the model without re-embedding", async () => {

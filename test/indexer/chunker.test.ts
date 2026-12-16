@@ -281,3 +281,122 @@ describe("flat-list classifier", () => {
     expect(chunks[1]?.text).toContain("sibling");
   });
 });
+
+describe("chunker completeness", () => {
+  const texts = (md: string): string[] => chunkMarkdown(md, "p.md").map((c) => c.text);
+
+  test("scenario: a line before a flat list is its own chunk", () => {
+    const md = "## Groceries\n\nIMPORTANT call first.\n\n- milk\n- eggs\n- bread";
+    expect(texts(md)).toEqual(["IMPORTANT call first.", "* milk", "* eggs", "* bread"]);
+  });
+
+  test("text before and after a flat list keeps document order", () => {
+    const items = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    const list = items.map((i) => `- ${i}`).join("\n");
+    const md = `# H\n\nbefore\n\n${list}\n\nafter one\n\nafter two`;
+    expect(texts(md)).toEqual(["before", ...items.map((i) => `* ${i}`), "after one\n\nafter two"]);
+  });
+
+  test("text before, between and after two lists is kept", () => {
+    const md = "# H\n\nbefore\n\n- a\n- b\n\nbetween\n\n* c\n* d\n\nafter";
+    const out = texts(md).join("\n");
+    for (const word of ["before", "between", "after", "a", "b", "c", "d"]) {
+      expect(out).toContain(word);
+    }
+  });
+
+  test("nested lists stay with their bullet and text around them is kept", () => {
+    const md =
+      "# H\n\nintro\n\n- parent\n  - child\n    - grandchild\n- sibling\n- third\n- fourth";
+    const out = texts(md);
+    expect(out[0]).toBe("intro");
+    expect(out[1]).toContain("grandchild");
+    expect(out.slice(2)).toEqual(["* sibling", "* third", "* fourth"]);
+  });
+
+  test("a flat-list section with a long paragraph beside it splits that paragraph", () => {
+    const long = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
+    const md = `# H\n\n${long}\n\n- a\n- b\n- c\n- d\n- e\n- f\n- g\n- h\n- i\n- j`;
+    const out = texts(md);
+    expect(out.length).toBeGreaterThan(11);
+    for (const t of out) expect(t.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
+    expect(out.join(" ")).toContain("word399");
+  });
+
+  test("scenario: sibling headings without a title are not nested", () => {
+    const paths = chunkMarkdown("## One\n\nx\n\n## Two\n\ny").map((c) => c.headingPath);
+    expect(paths).toEqual([["One"], ["Two"]]);
+  });
+
+  test("skipped levels close every heading of the same or a deeper level", () => {
+    const md = "# T\n\n### a\n\nx\n\n## b\n\ny\n\n#### c\n\nz\n\n## d\n\nw\n\n# U\n\nv";
+    const paths = chunkMarkdown(md).map((c) => c.headingPath);
+    expect(paths).toEqual([["T"], ["T", "a"], ["T", "b"], ["T", "b", "c"], ["T", "d"], ["U"]]);
+  });
+
+  test("a shallower heading after a deeper one starts a new branch", () => {
+    const paths = chunkMarkdown("## A\n\nx\n\n# B\n\ny\n\n## C\n\nz").map((c) => c.headingPath);
+    expect(paths).toEqual([["A"], ["B"], ["B", "C"]]);
+  });
+
+  test("CRLF paragraphs split at blank lines", () => {
+    const para = Array.from({ length: 200 }, (_, i) => `p${i}`).join(" ");
+    const md = `# H\r\n\r\n${para}\r\n\r\n${para}\r\n \r\n${para}`;
+    const out = texts(md);
+    expect(out.length).toBe(3);
+    for (const t of out) expect(t).toBe(para);
+  });
+
+  test("a single CRLF inside a long paragraph is one line end, not a paragraph break", () => {
+    const crlf = texts(`# H\r\n\r\n${"x".repeat(1600)}\r\ntail`);
+    expect(crlf).toEqual(["x".repeat(1500), `${"x".repeat(100)}\r\ntail`]);
+    const lf = texts(`# H\n\n${"x".repeat(1600)}\ntail`);
+    expect(crlf.map((t) => t.replace(/\r\n/g, "\n"))).toEqual(lf);
+  });
+
+  test("CRLF and CR line ends inside long paragraphs are never paragraph breaks", () => {
+    const lines = Array.from({ length: 60 }, (_, i) =>
+      Array.from({ length: 8 }, (_, j) => `l${i}w${j}`).join(" "),
+    );
+    const words = lines.join(" ").split(" ");
+    const lf = texts(`# H\n\n${lines.join("\n")}`);
+    const cr = texts(`# H\r\r${lines.join("\r")}`);
+    expect(cr.map((t) => t.replace(/\r/g, "\n"))).toEqual(lf);
+    const crlf = texts(`# H\r\n\r\n${lines.join("\r\n")}`);
+    expect(crlf.length).toBe(2);
+    for (const t of crlf) {
+      expect(t.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
+      expect(t).toMatch(/^l\d+w\d+(?:(?: |\r\n)l\d+w\d+)*$/);
+    }
+    expect(crlf.join(" ").split(/ |\r\n/)).toEqual(words);
+  });
+
+  test("a long paragraph is cut at the last space before the limit", () => {
+    const words = Array.from({ length: 600 }, (_, i) => `w${i}`);
+    const out = texts(`# H\n\n${words.join(" ")}`);
+    expect(out.length).toBeGreaterThan(1);
+    for (const t of out) {
+      expect(t.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
+      expect(t).toMatch(/^w\d+( w\d+)*$/);
+    }
+    expect(out.join(" ")).toBe(words.join(" "));
+  });
+
+  test("a word ending exactly at the limit stays whole", () => {
+    const first = "a".repeat(MAX_CHUNK_CHARS);
+    const out = texts(`# H\n\n${first} tail`);
+    expect(out).toEqual([first, "tail"]);
+  });
+
+  test("a paragraph of 5000 characters without a space is cut between characters", () => {
+    const out = texts(`# H\n\n${"z".repeat(5000)}`);
+    expect(out.map((t) => t.length)).toEqual([1500, 1500, 1500, 500]);
+  });
+
+  test("a cut between characters never splits a surrogate pair", () => {
+    const body = `${"x".repeat(MAX_CHUNK_CHARS - 1)}😀${"y".repeat(100)}`;
+    const out = texts(`# H\n\n${body}`);
+    expect(out).toEqual(["x".repeat(MAX_CHUNK_CHARS - 1), `😀${"y".repeat(100)}`]);
+    for (const t of out) expect(t.isWellFormed()).toBe(true);
+  });
+});
