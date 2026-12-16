@@ -1260,6 +1260,7 @@ describe("main — a signal during startup", () => {
         indexerStarted();
         return new Promise<Indexer>(() => undefined);
       },
+      { cleanupTimeoutMs: 50 },
     );
     await loading;
     process.emit("SIGTERM");
@@ -1610,6 +1611,7 @@ describe("main — startup cleanup failures still exit 0 after a signal", () => 
         indexerStarted();
         return new Promise<Indexer>(() => undefined);
       },
+      { cleanupTimeoutMs: 50 },
     );
     await loading;
     process.emit("SIGTERM");
@@ -1673,6 +1675,59 @@ describe("main — what a cancelled startup leaves behind", () => {
     };
   }
 
+  test("an indexer that loads after the supervisor stopped has stopped before startup exits", async () => {
+    const { exit, code } = exitCode();
+    const indexer = pendingIndexer();
+    let stopSettled = false;
+    let settledAtExit: boolean | undefined;
+    const exited = code.then((c) => {
+      settledAtExit = stopSettled;
+      return c;
+    });
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () => fakeSupervisor(),
+      indexer.start,
+    );
+    await indexer.started;
+    process.emit("SIGTERM");
+    await Bun.sleep(20);
+    indexer.load(
+      fakeIndexer([], async () => {
+        await Bun.sleep(50);
+        stopSettled = true;
+      }),
+    );
+    expect(await exited).toBe(0);
+    expect(await result).toBeUndefined();
+    expect(settledAtExit).toBe(true);
+  });
+
+  test("an indexer that never loads holds the exit only until the cleanup timeout", async () => {
+    const { exit, code } = exitCode();
+    const indexer = pendingIndexer();
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () => fakeSupervisor(),
+      indexer.start,
+      { cleanupTimeoutMs: 150 },
+    );
+    await indexer.started;
+    const began = performance.now();
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    const elapsed = performance.now() - began;
+    expect(await result).toBeUndefined();
+    expect(elapsed).toBeGreaterThanOrEqual(140);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
   test("an indexer that loads after the startup cleanup is still stopped", async () => {
     const { exit, code } = exitCode();
     const indexer = pendingIndexer();
@@ -1684,6 +1739,7 @@ describe("main — what a cancelled startup leaves behind", () => {
       noServe,
       async () => fakeSupervisor(),
       indexer.start,
+      { cleanupTimeoutMs: 50 },
     );
     await indexer.started;
     process.emit("SIGTERM");
@@ -1708,7 +1764,9 @@ describe("main — what a cancelled startup leaves behind", () => {
       const { exit, code } = exitCode();
       const indexer = pendingIndexer();
       await Promise.all([
-        main(env(), exit, silentLogger(), noServe, async () => fakeSupervisor(), indexer.start),
+        main(env(), exit, silentLogger(), noServe, async () => fakeSupervisor(), indexer.start, {
+          cleanupTimeoutMs: 50,
+        }),
         (async (): Promise<void> => {
           await indexer.started;
           process.emit("SIGTERM");
@@ -1733,7 +1791,9 @@ describe("main — what a cancelled startup leaves behind", () => {
       const { exit, code } = exitCode();
       const indexer = pendingIndexer();
       await Promise.all([
-        main(env(), exit, silentLogger(), noServe, async () => fakeSupervisor(), indexer.start),
+        main(env(), exit, silentLogger(), noServe, async () => fakeSupervisor(), indexer.start, {
+          cleanupTimeoutMs: 50,
+        }),
         (async (): Promise<void> => {
           await indexer.started;
           process.emit("SIGTERM");
@@ -1763,6 +1823,7 @@ describe("main — what a cancelled startup leaves behind", () => {
       noServe,
       async () => fakeSupervisor(),
       indexer.start,
+      { cleanupTimeoutMs: 50 },
     );
     await indexer.started;
     process.emit("SIGTERM");

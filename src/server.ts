@@ -263,20 +263,7 @@ export async function main(
   if (started === "aborted" || startup.signal.aborted) {
     const supervisorStopped = supervisor.stop();
     const indexerStopped = indexerStart.then((idx) => idx.stop()).catch(() => undefined);
-    const loadedInTime = Promise.race([
-      indexerStart.then(
-        () => true,
-        () => false,
-      ),
-      supervisorStopped.then(
-        () => false,
-        () => false,
-      ),
-    ]);
-    await cleanup([
-      supervisorStopped,
-      loadedInTime.then((inTime) => (inTime ? indexerStopped : undefined)),
-    ]);
+    await cleanup([supervisorStopped, indexerStopped]);
     return fail(0);
   }
   if ("error" in started) {
