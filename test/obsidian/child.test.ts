@@ -581,6 +581,88 @@ describe("VaultChild — process lifecycle", () => {
     expect(sleeps).toEqual([9_000]);
   });
 
+  test("a child counts as exited when its process exits, not when its output drains", async () => {
+    let clock = 0;
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((r) => {
+      exit = r;
+    });
+    const openOutput = new ReadableStream<Uint8Array>({ start(): void {} });
+    const closedOutput = new ReadableStream<Uint8Array>({
+      start(c): void {
+        c.close();
+      },
+    });
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: {
+        run: () => ({
+          pid: 41,
+          stdout: openOutput,
+          stderr: closedOutput,
+          exited,
+          kill: (): void => undefined,
+        }),
+      },
+      logger: silentLog,
+      now: () => clock,
+      sleep: async () => child.requestStop(),
+      outputDrainMs: 200,
+    });
+    const loop = child.start();
+    await Bun.sleep(5);
+    expect(child.snapshot()).toMatchObject({ state: "running", pid: 41 });
+    clock = DEFAULT_CRASH_LOOP.healthyResetMs - 500;
+    exit(1);
+    await Bun.sleep(50);
+    const snap = child.snapshot();
+    const snapshotDuringDrain = { state: snap.state, pid: snap.pid };
+    clock = DEFAULT_CRASH_LOOP.healthyResetMs + 500;
+    await loop;
+    expect(snapshotDuringDrain).toEqual({ state: "starting", pid: null });
+    expect(child.snapshot().consecutiveFailures).toBe(1);
+  });
+
+  test("an exit just short of the recovery bar keeps the failure history across a drain", async () => {
+    let clock = 0;
+    const exits: ((code: number) => void)[] = [];
+    const openOutput = (): ReadableStream<Uint8Array> =>
+      new ReadableStream<Uint8Array>({ start(): void {} });
+    let attempts = 0;
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: {
+        run: () => {
+          attempts++;
+          return {
+            pid: 50 + attempts,
+            stdout: openOutput(),
+            stderr: openOutput(),
+            exited: new Promise<number>((r) => {
+              exits.push(r);
+            }),
+            kill: (): void => undefined,
+          };
+        },
+      },
+      logger: silentLog,
+      now: () => clock,
+      sleep: async () => {
+        if (attempts === 2) child.requestStop();
+      },
+      outputDrainMs: 100,
+    });
+    const loop = child.start();
+    await Bun.sleep(5);
+    clock = 1_000;
+    exits[0]?.(1);
+    await Bun.sleep(150);
+    clock = 1_000 + DEFAULT_CRASH_LOOP.healthyResetMs - 500;
+    exits[1]?.(1);
+    await Bun.sleep(20);
+    clock += 1_000;
+    await loop;
+    expect(child.snapshot().consecutiveFailures).toBe(2);
+  });
+
   test("a read error on the child's output is logged and the loop carries on", async () => {
     const records: Record<string, unknown>[] = [];
     const logger = createLogger({

@@ -276,6 +276,7 @@ export class VaultChild {
 
     while (!this.stopRequested) {
       let attemptCode: number;
+      let exitRecorded = false;
       this.childStartedAt = this.deps.now();
       this.stallReason = null;
       this.attemptActivityAt = null;
@@ -306,6 +307,8 @@ export class VaultChild {
           attemptCode = await handle.exited;
         } finally {
           this.endWatchdog();
+          this.recordExit();
+          exitRecorded = true;
           await output.settle(this.deps.outputDrainMs ?? OUTPUT_DRAIN_MS);
         }
       } catch (e) {
@@ -314,13 +317,9 @@ export class VaultChild {
         attemptCode = 127;
         this.status.lastError = `spawn/exited threw: ${msg}`;
       }
-      this.currentHandle = null;
-      this.childExitedAt = this.deps.now();
-      this.status.pid = null;
+      if (!exitRecorded) this.recordExit();
       const stallReason = this.stallReason;
       this.stallReason = null;
-
-      if (this.status.state !== "failed") this.status.state = "starting";
 
       if (this.stopRequested) {
         this.log.info("ob sync exited during shutdown", {
@@ -394,6 +393,13 @@ export class VaultChild {
       });
       await Promise.race([this.deps.sleep(delay), this.stopSignal]);
     }
+  }
+
+  private recordExit(): void {
+    this.currentHandle = null;
+    this.childExitedAt = this.deps.now();
+    this.status.pid = null;
+    if (this.status.state !== "failed") this.status.state = "starting";
   }
 
   requestStop(signal: NodeJS.Signals = "SIGTERM"): void {
