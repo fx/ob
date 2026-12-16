@@ -52,13 +52,15 @@ One `ci.yml` on every pull request, every push to `main`, and every `v*` tag. On
 | Job | Does | Left out when |
 |---|---|---|
 | `changes` | lists the changed files | never |
-| `static` | `bun run check:static`: lint, types, actionlint, zizmor, `bun audit` at level high, and the documentation checks [0043](0043-docs-parity.md) adds to it | never |
+| `static` | `bun run check:static`: lint, types, actionlint, zizmor, `bun audit` at level high, and every test under `test/docs/` and `test/site/` | never |
 | `title` | pull request title against the Conventional Commits pattern | not a pull request |
 | `test` | `bun run test:cov` | only docs or site files changed |
 | `image` | builds, starts, smoke-tests; read-only token | only docs or site files changed |
 | `site` | builds the landing page | no site file changed |
 | `gate` | fails unless every job above succeeded or was left out by this table | never |
 | `publish` | pushes the image `image` tested in the same run; the only job with `packages: write` | not `main` and not a tag, `gate` failed, or `image` was left out |
+
+A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test/site/`, because `test` is left out when only those files change and `static` is not. [0043](0043-docs-parity.md) and [0034](0034-site-gates.md) add the first ones.
 
 `mise.toml` is the one place for tool versions and CI installs from it. hadolint, actionlint, shellcheck, zizmor and lychee join it, which also fixes `bun run lint` on a fresh clone. The Dockerfile keeps its own version arguments, held equal by a test.
 
