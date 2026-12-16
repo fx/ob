@@ -106,7 +106,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 The index follows the files. Whatever order events arrive in and whatever failed on the way, once the vault stops changing and the embedder and store work, every indexable note's rows match its current bytes, without a restart.
 
 - Only content decides whether a note is reindexed. A modification time that did not move forward, as after a restored revision, a rename over an existing note, or a copy that keeps times, MUST NOT keep old rows in place. The one exception is the [initial scan](#initial-scan)'s skip of a file whose `mtime_ms` equals the stored one.
-- A path whose reindex failed MUST be retried without waiting for another change to it, with backoff (initial 1 s, factor 2, cap 10 min), until it succeeds or the path is no longer indexable. This holds for the scan, the watcher and API writes alike.
+- A path whose reindex failed MUST be retried without waiting for another change to it, with backoff (initial 1 s, factor 2, cap 10 min), until it succeeds. For a path that is no longer indexable, success is the drop of its rows, still under the drop guard, so stale rows of a deleted note do not stay searchable. This holds for the scan, the watcher and API writes alike.
 - A note that fails MUST NOT fail another note that happened to share its embedding request.
 - `IndexerStatus.unindexed` is the number of paths waiting for such a retry. The vault stays `ready`: search works, and the number says how incomplete it is.
 - A failed watcher MUST be visible in `IndexerStatus.watcherError`, and its log line names the vault.

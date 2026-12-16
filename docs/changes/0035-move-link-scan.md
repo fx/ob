@@ -49,7 +49,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ### Non-Goals
 
 - A persistent link index. It would be faster still, and has to be kept right.
-- Links from frontmatter or canvas files, as before.
+- Links by frontmatter `aliases` and links in canvas files, as before. Links written in frontmatter properties are scanned like body text and stay in scope.
 
 ## Tasks
 
