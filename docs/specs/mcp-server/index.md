@@ -16,15 +16,13 @@ The MCP server exposes the same multi-vault CRUD and search surface as the REST 
 
 - The MCP server MUST be mounted at `/mcp` on the existing Hono app (plus the scoped variants in [Session scoping](#session-scoping)), handling three methods:
   - `POST /mcp` — client → server JSON-RPC. The response MUST be `Content-Type: application/json` for a single response, or `Content-Type: text/event-stream` when the server needs to stream notifications/responses related to that request.
-  - `GET /mcp` — opens a long-lived server → client SSE stream for messages not tied to an in-flight request (server-initiated notifications, late tool results). The server supports it and does not answer it with `405`. The stream MUST stay open for as long as the client holds it, however long the server has nothing to send. (**Planned:** [Change 0029](../../changes/0029-mcp-connection-lifecycle.md). Today it is cut after about 12 seconds.)
+  - `GET /mcp` — opens a long-lived server → client SSE stream for messages not tied to an in-flight request (server-initiated notifications, late tool results). The server supports it and does not answer it with `405`. The stream MUST stay open for as long as the client holds it, however long the server has nothing to send.
   - `DELETE /mcp` — explicit session termination by the client.
 - The server MUST issue a session id in the `Mcp-Session-Id` response header on the first request of a session and MUST require that header on every subsequent request for the session.
 - The server MUST NOT bind a separate port; it shares `HTTP_PORT`.
 - The server MUST emit `tools/list_changed` notifications only when vault membership actually changes (which today is only at startup; this is a forward hook).
 
 ### Session lifetime
-
-> **Planned:** [Change 0029](../../changes/0029-mcp-connection-lifecycle.md). Not implemented yet.
 
 - A session with no request running, no open `GET` stream, and no request for 24 hours MUST be ended by the server.
 - At most 1000 sessions exist at once. An `initialize` beyond that ends the session idle for longest. If every session has a request running or a stream open, the `initialize` is refused with HTTP `503` and JSON-RPC error `-32000`, and allocates nothing.
@@ -217,7 +215,7 @@ The path tools' descriptions MUST state that they work on files and folders alik
 
 ```text
 src/mcp/
-  index.ts        # buildMcpRoutes() — Hono sub-app exposing GET/POST/DELETE /mcp
+  index.ts        # buildMcpRoutes() — Hono sub-app exposing GET/POST/DELETE /mcp, plus close()
   server.ts       # MCP Server instance + tool registration
   tools/
     list_vaults.ts
@@ -257,6 +255,11 @@ All tool handlers MUST call into the same internal service modules used by REST 
 - A request with a missing, unknown or wrong-scope session id is rejected before any transport or server is allocated, with the envelopes the SDK itself would send (`400` / `-32000` for a missing id, `404` / `-32001` for an unknown one), so a flood of bad requests allocates nothing. A `POST` without a session id is taken to be `initialize`; any other body gets the SDK's "Server not initialized" error.
 - Ending a session (`DELETE`, or the transport closing) also closes its server. The SDK closes only the transport, and the server's handlers would otherwise outlive the session. A failed close is logged.
 - `POST` answers are always one-shot JSON, because no tool streams; `GET` still opens the SSE stream.
+- The listener's idle timeout is 60 seconds for every route, above the SDK's 15-second SSE keep-alive, so a quiet stream always carries a frame before the listener would cut it. The relation between the two constants is tested, and a test shortens both to run the stream through several idle periods on a real listener.
+- A session records when it was last active (a request starting or ending, a stream ending) and counts its running requests and open streams; it is idle when both counts are zero. A request stops counting as running when it settles or when its client aborts it, so a call that never answers, such as a cancelled one, cannot pin its session. Session times use a monotonic clock, separate from the clock that starts `grep`'s budget.
+- A timer looks for sessions idle for 24 hours once a minute. It runs only while a session exists and is unref'd, so it never keeps the process alive. The cap counts sessions still initializing, so concurrent `initialize`s cannot overshoot it, and an eviction happens before anything is allocated for the new session. Neither number is configurable.
+- Every way a session ends (`DELETE`, the transport closing, expiry, eviction, shutdown) runs the same release: the session leaves the table, its server is closed, which closes the transport and its streams, and a `POST` still waiting on it is answered with the unknown-session `404`, so no HTTP request outlives its session.
+- `buildMcpRoutes` returns its routes and a `close()` that ends every session; from then on an `initialize` is refused with `503` and `-32000`. Shutdown awaits `close()` and only then stops the listener gracefully, while the supervisor and indexer stop alongside, so a REST write in flight still finishes. Stopping the listener by force would also end the streams but would cut those writes.
 - A tool call's abort signal fires on `notifications/cancelled` and when the session closes, and `grep` treats it as the client cancelling. The call's arrival, which starts `grep`'s [time budget](../rest-api/index.md#grep), is taken when the `tools/call` reaches the server, before the scope-root check runs.
 
 ### Scoped confinement
@@ -302,3 +305,4 @@ All tool handlers MUST call into the same internal service modules used by REST 
 | 2026-12-15 | Stale text corrected against the code: `details` in the error payload, `created` in the patch and append results, the module layout, and the outdated tool code sketch removed. | — |
 | 2026-12-15 | Knowledge moved from code comments: unexpected and unknown-tool errors, resource listing and read errors, and new Design sections on sessions (per-session server, scope cache, early rejection, teardown, cancellation and `grep`'s arrival time) and scoped confinement (re-rooting, indexer translation, trailing-slash filters, scope-root check errors). | [Change 0023](../../changes/0023-zero-code-comments.md) |
 | 2026-12-16 | `write_file` base64 must be padded RFC 4648 base64, is written byte for byte whatever the extension, and must decode to UTF-8 text when sent with `frontmatter`, checked after the vault, path and media type. | [0026 — Exact file edits](../../changes/0026-exact-file-edits.md) |
+| 2026-12-16 | Landed: quiet `GET` streams stay open (listener idle timeout 60 seconds, above the 15-second keep-alive), sessions idle for 24 hours expire, at most 1000 sessions exist with the longest idle evicted or the `initialize` refused with `503`, and shutdown ends every session before it stops the listener. Design › Sessions records the activity tracking, the sweep timer, the shared release, and `close()`. | [Change 0029](../../changes/0029-mcp-connection-lifecycle.md) |

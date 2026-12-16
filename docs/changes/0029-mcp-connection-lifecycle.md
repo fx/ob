@@ -5,7 +5,7 @@
 Keep MCP event streams open while they are quiet, end abandoned sessions, and let the process shut down cleanly while clients are connected.
 
 **Spec:** [MCP Server](../specs/mcp-server/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -64,11 +64,11 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Idle timeout, session expiry and cap, `close()`, and the shutdown order.
-  - [ ] Real-listener test with both intervals shortened: a quiet stream outlives several idle periods; with the stream open, shutdown resolves well inside its budget and the process exits 0.
-  - [ ] Shutdown with a REST write in flight lets the write finish.
-  - [ ] Fake-clock tests: expiry after 24 hours, no expiry while a stream is open or a call runs, eviction of the longest idle at the cap, refusal with 503 when all are busy, and nothing retained after a session ends for each reason.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Idle timeout, session expiry and cap, `close()`, and the shutdown order.
+  - [x] Real-listener test with both intervals shortened: a quiet stream outlives several idle periods; with the stream open, shutdown resolves well inside its budget and the process exits 0.
+  - [x] Shutdown with a REST write in flight lets the write finish.
+  - [x] Fake-clock tests: expiry after 24 hours, no expiry while a stream is open or a call runs, eviction of the longest idle at the cap, refusal with 503 when all are busy, and nothing retained after a session ends for each reason.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 
