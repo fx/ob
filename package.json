@@ -13,7 +13,7 @@
     "test:cov": "tmp=$(mktemp -d) && trap 'rm -rf \"$tmp\"' EXIT && bun=$(command -v bun) && TMPDIR=\"$tmp\" PATH=/nonexistent \"$bun\" test --no-env-file --coverage --parallel --randomize --timeout 8000 && bun --no-env-file test/check-coverage.ts && bun --no-env-file test/check-tmpdir.ts \"$tmp\"",
     "test:static": "bun test --no-env-file --pass-with-no-tests --parallel --randomize --timeout 8000 ./test/docs/ ./test/site/",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check --error-on-warnings && oxlint --type-aware --deny-warnings src test && bun run lint:rules && bun run lint:comments && hadolint Dockerfile",
+    "lint": "biome check --error-on-warnings && oxlint --type-aware --deny-warnings src test && knip && bun run lint:rules && bun run lint:comments && hadolint Dockerfile",
     "lint:fix": "biome check --write && bun run lint",
     "lint:rules": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z > \"$list\" && xargs -0 ast-grep scan < \"$list\"",
     "lint:comments": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z > \"$list\" && xargs -0 ast-grep scan --filter '^no-comments-' < \"$list\" && { git grep -nP '(^|\\s)#(?!(?<=^#)( syntax=\\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)' -- '*Dockerfile' '*Makefile' '*.toml' '*.yml' '*.yaml' '*.gitignore' '*.dockerignore' '*.npmrc' ':!docs'; test $? -eq 1; } && { git grep -nF ast-grep-ignore -- . ':!docs' ':!*.md' ':!package.json'; test $? -eq 1; }",
@@ -45,6 +45,7 @@
     "@types/bun": "1.4.4",
     "@types/js-yaml": "3.12.10",
     "fast-check": "4.11.0",
+    "knip": "6.56.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
