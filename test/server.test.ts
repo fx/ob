@@ -1617,3 +1617,228 @@ describe("main — startup cleanup failures still exit 0 after a signal", () => 
     expect(await result).toBeUndefined();
   });
 });
+
+describe("main — what a cancelled startup leaves behind", () => {
+  function env(): Record<string, string | undefined> {
+    return {
+      OBSIDIAN_AUTH_TOKEN: TOKEN,
+      VAULTS_JSON: VAULTS,
+      HTTP_PORT: "0",
+      HTTP_HOST: "127.0.0.1",
+      LOG_LEVEL: "error",
+      ...tmpEnv(),
+    };
+  }
+
+  function listeners(): [number, number] {
+    return [process.listenerCount("SIGTERM"), process.listenerCount("SIGINT")];
+  }
+
+  function exitCode(): { exit: (code: number) => void; code: Promise<number> } {
+    let exit!: (code: number) => void;
+    const code = new Promise<number>((resolve) => {
+      exit = resolve;
+    });
+    return { exit, code };
+  }
+
+  const noServe: ServeImpl = () => {
+    throw new Error("no port may be opened");
+  };
+
+  function pendingIndexer(): {
+    start: () => Promise<Indexer>;
+    started: Promise<void>;
+    load: (idx: Indexer) => void;
+    fail: (e: Error) => void;
+  } {
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => {
+      markStarted = r;
+    });
+    let load!: (idx: Indexer) => void;
+    let fail!: (e: Error) => void;
+    const loading = new Promise<Indexer>((resolve, reject) => {
+      load = resolve;
+      fail = reject;
+    });
+    return {
+      start: () => {
+        markStarted();
+        return loading;
+      },
+      started,
+      load,
+      fail,
+    };
+  }
+
+  test("an indexer that loads after the startup cleanup is still stopped", async () => {
+    const { exit, code } = exitCode();
+    const indexer = pendingIndexer();
+    let indexerStops = 0;
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () => fakeSupervisor(),
+      indexer.start,
+    );
+    await indexer.started;
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    expect(await result).toBeUndefined();
+    indexer.load(
+      fakeIndexer([], async () => {
+        indexerStops++;
+      }),
+    );
+    await Bun.sleep(5);
+    expect(indexerStops).toBe(1);
+  });
+
+  test("an indexer start that fails after the startup cleanup raises nothing", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { exit, code } = exitCode();
+      const indexer = pendingIndexer();
+      await Promise.all([
+        main(env(), exit, silentLogger(), noServe, async () => fakeSupervisor(), indexer.start),
+        (async (): Promise<void> => {
+          await indexer.started;
+          process.emit("SIGTERM");
+        })(),
+      ]);
+      expect(await code).toBe(0);
+      indexer.fail(new Error("model download failed"));
+      await Bun.sleep(5);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  test("a late indexer whose stop fails raises nothing", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { exit, code } = exitCode();
+      const indexer = pendingIndexer();
+      await Promise.all([
+        main(env(), exit, silentLogger(), noServe, async () => fakeSupervisor(), indexer.start),
+        (async (): Promise<void> => {
+          await indexer.started;
+          process.emit("SIGTERM");
+        })(),
+      ]);
+      expect(await code).toBe(0);
+      indexer.load(
+        fakeIndexer([], async () => {
+          throw new Error("store close failed");
+        }),
+      );
+      await Bun.sleep(5);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  test("a signal while the indexer loads removes the handlers", async () => {
+    const before = listeners();
+    const { exit, code } = exitCode();
+    const indexer = pendingIndexer();
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () => fakeSupervisor(),
+      indexer.start,
+    );
+    await indexer.started;
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    await result;
+    expect(listeners()).toEqual(before);
+  });
+
+  test("a signal while the supervisor starts removes the handlers", async () => {
+    const before = listeners();
+    const { exit, code } = exitCode();
+    let finishStart!: (sup: Supervisor) => void;
+    let markStarted!: () => void;
+    const starting = new Promise<void>((r) => {
+      markStarted = r;
+    });
+    const result = main(env(), exit, silentLogger(), noServe, () => {
+      markStarted();
+      return new Promise<Supervisor>((r) => {
+        finishStart = r;
+      });
+    });
+    await starting;
+    process.emit("SIGINT");
+    finishStart(fakeSupervisor());
+    expect(await code).toBe(0);
+    await result;
+    expect(listeners()).toEqual(before);
+  });
+
+  test("an indexer that fails to start removes the handlers", async () => {
+    const before = listeners();
+    const { exit, code } = exitCode();
+    await main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () => fakeSupervisor(),
+      async () => {
+        throw new Error("indexer broke");
+      },
+    );
+    expect(await code).toBe(1);
+    expect(listeners()).toEqual(before);
+  });
+
+  test("a cleanup that fails after a failed start removes the handlers", async () => {
+    const before = listeners();
+    const { exit, code } = exitCode();
+    await main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () =>
+        fakeSupervisor([], async () => {
+          throw new Error("stop failed");
+        }),
+      async () => readyIndexer(),
+    );
+    expect(await code).toBe(1);
+    expect(listeners()).toEqual(before);
+  });
+
+  test("a started server keeps exactly one handler per signal for its shutdown", async () => {
+    const before = listeners();
+    const running = await main(
+      env(),
+      () => undefined,
+      silentLogger(),
+      undefined,
+      async () => fakeSupervisor(),
+      async () => readyIndexer(),
+    );
+    expect(listeners()).toEqual([before[0] + 1, before[1] + 1]);
+    await running?.shutdown();
+  });
+});

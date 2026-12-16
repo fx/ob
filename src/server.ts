@@ -209,12 +209,12 @@ export async function main(
     startup.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
   });
   const fail = (code: number): undefined => {
+    disposeSignals();
     if (startup.signal.aborted) {
       logger.info("stopped during startup");
       stoppedDuringStartup();
       return undefined;
     }
-    disposeSignals();
     exit(code);
     return undefined;
   };
@@ -262,17 +262,21 @@ export async function main(
   ]);
   if (started === "aborted" || startup.signal.aborted) {
     const supervisorStopped = supervisor.stop();
+    const indexerStopped = indexerStart.then((idx) => idx.stop()).catch(() => undefined);
     const loadedInTime = Promise.race([
       indexerStart.then(
-        (idx): Indexer | undefined => idx,
-        () => undefined,
+        () => true,
+        () => false,
       ),
       supervisorStopped.then(
-        () => undefined,
-        () => undefined,
+        () => false,
+        () => false,
       ),
     ]);
-    await cleanup([supervisorStopped, loadedInTime.then((idx) => idx?.stop())]);
+    await cleanup([
+      supervisorStopped,
+      loadedInTime.then((inTime) => (inTime ? indexerStopped : undefined)),
+    ]);
     return fail(0);
   }
   if ("error" in started) {
