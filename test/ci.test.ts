@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { classify, decide, fresh, LEFT_OUT, type Need, TITLE } from "./ci.ts";
+import {
+  COMPARE_FILE_CAP,
+  classify,
+  decide,
+  fresh,
+  freshFromCompare,
+  LEFT_OUT,
+  type Need,
+  STALE,
+  TITLE,
+} from "./ci.ts";
 
 const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
@@ -231,6 +241,40 @@ describe("freshness on main", () => {
   });
 });
 
+describe("freshness from the compare API", () => {
+  const ahead = (...filenames: string[]) => ({
+    status: "ahead",
+    files: filenames.map((filename) => ({ filename })),
+  });
+
+  test("main is still at the commit: current", () => {
+    expect(freshFromCompare({ status: "identical", files: [] })).toEqual({
+      image: true,
+      site: true,
+    });
+  });
+
+  test("main moved on: the newer files decide, with the classifier changes uses", () => {
+    expect(freshFromCompare(ahead("README.md", "docs/index.md"))).toEqual({
+      image: true,
+      site: true,
+    });
+    expect(freshFromCompare(ahead("site/index.html"))).toEqual({ image: true, site: false });
+    expect(freshFromCompare(ahead("src/server.ts"))).toEqual({ image: false, site: true });
+  });
+
+  test("main no longer contains the commit, or the answer is incomplete or malformed: stale", () => {
+    expect(freshFromCompare({ status: "behind", files: [] })).toEqual(STALE);
+    expect(freshFromCompare({ status: "diverged", files: [] })).toEqual(STALE);
+    expect(freshFromCompare({})).toEqual(STALE);
+    expect(freshFromCompare({ status: "ahead" })).toEqual(STALE);
+    expect(freshFromCompare({ status: "ahead", files: [{ filename: 3 }] })).toEqual(STALE);
+    const capped = Array.from({ length: COMPARE_FILE_CAP }, (_, i) => `docs/${i}.md`);
+    expect(freshFromCompare(ahead(...capped))).toEqual(STALE);
+    expect(freshFromCompare(ahead(...capped.slice(1)))).toEqual({ image: true, site: true });
+  });
+});
+
 describe("ci.yml", () => {
   test("is the only workflow besides the scheduled mutation and convergence runs", () => {
     expect(readdirSync(WORKFLOWS).sort()).toEqual(["ci.yml", "convergence.yml", "mutation.yml"]);
@@ -388,22 +432,31 @@ describe("ci.yml", () => {
     expect(steps[pulls]?.with?.["skip-github-release"]).toBe(true);
   });
 
-  test("gate records, on a push to main, whether a newer commit on main changes the image or the site", () => {
+  test("gate asks the API, not the checkout, how main moved on since its commit", () => {
     const j = job("gate");
     const steps = j.steps ?? [];
-    expect(steps.find((s) => s.uses?.startsWith("actions/checkout@"))?.with?.["fetch-depth"]).toBe(
-      0,
-    );
     const step = steps.find((s) => s.id === "fresh");
     expect(step?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(step?.env?.SHA).toBe("${{ github.sha }}");
-    expect(step?.run).toContain(
-      'git diff --name-only "$SHA" origin/main | bun --no-env-file test/ci.ts fresh',
-    );
+    expect(step?.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      REPO: "${{ github.repository }}",
+      SHA: "${{ github.sha }}",
+    });
+    expect(step?.run).toContain('gh api "repos/$REPO/compare/$SHA...main" > "$compare"');
+    expect(step?.run).toContain('bun --no-env-file test/ci.ts fresh < "$compare"');
     expect(j.outputs).toEqual({
       image_current: "${{ steps.fresh.outputs.image_current }}",
       site_current: "${{ steps.fresh.outputs.site_current }}",
     });
+  });
+
+  test("no step reads main from the checkout, whose origin/main is the run's own commit on a push", () => {
+    const readers = Object.entries(ci.jobs).flatMap(([name, j]) =>
+      (j.steps ?? [])
+        .filter((s) => typeof s.run === "string" && /origin\/main|refs\/remotes/.test(s.run))
+        .map(() => name),
+    );
+    expect(readers).toEqual([]);
   });
 
   test("publish moves the rolling :main tag only when no newer commit on main changes the image", () => {

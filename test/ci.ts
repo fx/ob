@@ -28,6 +28,25 @@ export function fresh(newer: readonly string[]): Fresh {
   return { image: !changes.code, site: !changes.site };
 }
 
+export const STALE: Fresh = { image: false, site: false };
+
+export const COMPARE_FILE_CAP = 300;
+
+export interface Compare {
+  readonly status?: unknown;
+  readonly files?: readonly { readonly filename?: unknown }[];
+}
+
+export function freshFromCompare(compare: Compare): Fresh {
+  if (compare.status === "identical") return fresh([]);
+  if (compare.status !== "ahead") return STALE;
+  const files = compare.files;
+  if (files === undefined || files.length >= COMPARE_FILE_CAP) return STALE;
+  const names = files.map((f) => f.filename);
+  if (!names.every((n): n is string => typeof n === "string")) return STALE;
+  return fresh(names);
+}
+
 export const TITLE =
   /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([\w./-]+\))?!?: \S.*$/;
 
@@ -88,7 +107,7 @@ async function main(args: readonly string[]): Promise<number> {
     return 0;
   }
   if (command === "fresh") {
-    const current = fresh((await Bun.stdin.text()).split("\n"));
+    const current = freshFromCompare(JSON.parse(await Bun.stdin.text()) as Compare);
     process.stdout.write(`image_current=${current.image}\nsite_current=${current.site}\n`);
     return 0;
   }
