@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "tmp=$(TMPDIR=\"${OB_MUTATION_SCRATCH:-${TMPDIR:-/tmp}}\" mktemp -d) && TMPDIR=\"$tmp\" bun test --no-env-file --bail --timeout 8000 $OB_MUTATION_TESTS; rc=$?; rm -rf \"$tmp\"; exit $rc"
+  },
+  "coverageAnalysis": "off",
+  "mutate": ["src/**/*.ts"],
+  "reporters": ["clear-text", "progress-append-only", "html", "json"],
+  "htmlReporter": { "fileName": "reports/mutation/index.html" },
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "tempDirName": ".stryker-tmp",
+  "cleanTempDir": "always",
+  "timeoutMS": 15000,
+  "warnings": { "unknownOptions": false },
+  "modules": {
+    "config": { "mutate": ["src/config/**/*.ts"], "tests": ["test/config"], "floor": 93 },
+    "core": {
+      "mutate": ["src/*.ts"],
+      "tests": ["test/errors.test.ts", "test/frontmatter", "test/log.test.ts", "test/server"],
+      "floor": 78
+    },
+    "embeddings": { "mutate": ["src/embeddings/**/*.ts"], "tests": ["test/embeddings"], "floor": 86 },
+    "http": { "mutate": ["src/http/**/*.ts"], "tests": ["test/http", "test/parity"], "floor": 83 },
+    "indexer": { "mutate": ["src/indexer/**/*.ts"], "tests": ["test/indexer"], "floor": 80 },
+    "mcp": { "mutate": ["src/mcp/**/*.ts"], "tests": ["test/mcp", "test/parity"], "floor": 84 },
+    "obsidian": { "mutate": ["src/obsidian/**/*.ts"], "tests": ["test/obsidian"], "floor": 80 },
+    "schemas": {
+      "mutate": ["src/schemas/**/*.ts"],
+      "tests": ["test/schemas", "test/http", "test/mcp"],
+      "floor": 73
+    },
+    "vault": { "mutate": ["src/vault/**/*.ts"], "tests": ["test/vault"], "floor": 87 }
+  }
+}

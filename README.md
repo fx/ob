@@ -360,5 +360,5 @@ test` suite skips it (no daemon required). To exercise it locally:
 
 ```bash
 sudo service docker start
-DOCKER_E2E=1 bun test test/docker.test.ts
+DOCKER_E2E=1 bun test --no-env-file test/docker.test.ts
 ```

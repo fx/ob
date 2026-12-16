@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import {
@@ -18,9 +17,10 @@ import {
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 function tmpDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-${label}-`));
+  return tempDir(label);
 }
 
 function row(over: Partial<StoreRow> = {}): StoreRow {
@@ -375,8 +375,11 @@ describe("openVaultStore", () => {
 
   test("clearStoreDir removes a tmp lancedb dir", () => {
     const dir = tmpDir("store-clear");
+    writeFileSync(join(dir, "table.lance"), "x");
     clearStoreDir(dir);
+    expect(existsSync(dir)).toBe(false);
     clearStoreDir(dir);
+    expect(existsSync(dir)).toBe(false);
   });
 
   test("opens an existing store missing a vector field as a corrupt-table mismatch", async () => {

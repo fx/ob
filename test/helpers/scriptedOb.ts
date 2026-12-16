@@ -1,14 +1,7 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { tempDir } from "./tmp.ts";
 
 const SCRIPT = resolve(import.meta.dir, "scripted-ob.sh");
 
@@ -44,11 +37,11 @@ function shellQuote(value: string): string {
 }
 
 export function obWrapper(planDir: string, script: string): string {
-  return `#!/bin/sh\nOB_SCRIPT_PLAN=${shellQuote(planDir)} exec bash ${shellQuote(script)} "$@"\n`;
+  return `#!/bin/sh\nPATH=/usr/bin:/bin OB_SCRIPT_PLAN=${shellQuote(planDir)} exec /bin/bash ${shellQuote(script)} "$@"\n`;
 }
 
 export function createScriptedOb(parent: string = tmpdir()): ScriptedOb {
-  const dir = mkdtempSync(join(parent, "ob-scripted-"));
+  const dir = tempDir("scripted", parent);
   const bin = join(dir, "ob");
   writeFileSync(bin, obWrapper(dir, SCRIPT));
   chmodSync(bin, 0o755);

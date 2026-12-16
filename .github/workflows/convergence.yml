@@ -28,4 +28,4 @@ jobs:
         run: echo "CONVERGENCE_SEEDS=$(seq -s, $((RUN_NUMBER * 25)) $((RUN_NUMBER * 25 + 24)))" >> "$GITHUB_ENV"
 
       - name: Convergence test with more seeds
-        run: bun test --timeout 60000 test/indexer/convergence.test.ts
+        run: bun test --no-env-file --timeout 60000 test/indexer/convergence.test.ts

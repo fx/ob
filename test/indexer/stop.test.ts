@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
@@ -13,7 +12,9 @@ import {
 } from "../../src/indexer/store.ts";
 import { startWatcher } from "../../src/indexer/watcher.ts";
 import { createLogger } from "../../src/log.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { quietPeriod, simulatedLatency } from "../helpers/wait.ts";
 
 const logger = createLogger({ level: "error", write: () => undefined });
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -22,9 +23,8 @@ afterEach(async () => {
 });
 
 function config(): Config {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-indexer-stop-"));
+  const dataDir = tempDir("indexer-stop");
   mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
-  cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
   return {
     obsidianAuthToken: "tk",
     vaults: [{ name: "v", slug: "v" }],
@@ -143,7 +143,7 @@ test("a start that fails on a later vault rolls back the others without starting
           fingerprints: async () => {
             listings++;
             events.push(listings === 1 ? "hydrate" : "sweep");
-            await Bun.sleep(20);
+            await simulatedLatency(20);
             return store.fingerprints();
           },
           close: async (): Promise<void> => {
@@ -161,7 +161,7 @@ test("a start that fails on a later vault rolls back the others without starting
     }),
   );
   expect(await failure).toBe(new StoreDimensionMismatchError(8, 4).message);
-  await Bun.sleep(50);
+  await quietPeriod(50);
   expect(scans).toBe(0);
   expect(events).toEqual(["hydrate", "close"]);
 }, 20_000);
@@ -200,7 +200,7 @@ test("rollback waits for a vault's startup work before closing its store", async
             const step = listings === 1 ? "hydrate" : "sweep";
             events.push(step);
             if (step === "sweep") sweeping();
-            await Bun.sleep(50);
+            await simulatedLatency(50);
             events.push(`${step} done`);
             return store.fingerprints();
           },

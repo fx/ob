@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder, buildMapEmbedder } from "../../src/embeddings/fake.ts";
@@ -24,14 +23,17 @@ import { startWatcher } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { writeFile as writeVaultFile } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { stopWhenSettled } from "../helpers/indexer.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
 function tmpDataDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-indexer-${label}-`));
+  return tempDir(`indexer-${label}`);
 }
 
 function makeConfig(over: Partial<Config> = {}): Config {
@@ -71,7 +73,7 @@ async function tagFixture(label: string, files: Record<string, string>) {
     logger: silent(),
     embedder: buildHashEmbedder(4),
   });
-  cleanup.push(async () => indexer.stop());
+  cleanup.push(() => stopWhenSettled(indexer, ["v"]));
   await waitFor(() => indexer.status("v")?.state === "ready");
   return { indexer, root };
 }
@@ -161,7 +163,7 @@ describe("Indexer.search embeds only for a vector arm", () => {
       },
     };
     const indexer = await startIndexer(makeConfig({ dataDir }), { logger: silent(), embedder });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     state.broken = true;
     state.calls = 0;
@@ -235,9 +237,27 @@ describe("startIndexer round-trip", () => {
       get: () => inner.dim,
     });
 
-    const indexer = await startIndexer(cfg, { logger: silent(), embedder });
-    cleanup.push(async () => indexer.stop());
+    const upkept = Promise.withResolvers<void>();
+    const indexer = await startIndexer(cfg, {
+      logger: silent(),
+      embedder,
+      openStore: async (c, v, d) => {
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        return {
+          ...store,
+          upkeep: async () => {
+            try {
+              await store.upkeep?.();
+            } finally {
+              upkept.resolve();
+            }
+          },
+        };
+      },
+    });
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
+    await upkept.promise;
     const hits = await indexer.search("v", "coffee", { limit: 5 });
     expect(hits.length).toBe(2);
     expect(hits[0]?.path).toBe("a.md");
@@ -253,7 +273,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     expect(indexer.status("v")).not.toBeNull();
     expect(indexer.status("missing")).toBeNull();
     expect(indexer.list().length).toBe(1);
@@ -268,7 +288,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     expect(await indexer.search("missing", "x")).toEqual([]);
   }, 20_000);
 
@@ -284,7 +304,7 @@ describe("startIndexer round-trip", () => {
       },
     };
     const indexer = await startIndexer(cfg, { logger: silent(), embedder: oneShot });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(await indexer.search("v", "anything")).toEqual([]);
   }, 20_000);
@@ -297,9 +317,10 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
-    await indexer.reindex("missing", vaultPath("x.md"));
-    await indexer.drop("missing", vaultPath("x.md"));
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    expect(await indexer.reindex("missing", vaultPath("x.md"))).toEqual({ indexed: false });
+    await expect(indexer.drop("missing", vaultPath("x.md"))).resolves.toBeUndefined();
   }, 20_000);
 
   test("reindex: writing a file via REST hooks lands in search results", async () => {
@@ -317,7 +338,7 @@ describe("startIndexer round-trip", () => {
         4,
       ),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "n.md"), "# Hello\n\nworld text");
     await indexer.reindex("v", vaultPath("n.md"));
@@ -339,7 +360,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildMapEmbedder(map, 4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "x.md"), "# X\n\ndoomed text");
     await indexer.reindex("v", vaultPath("x.md"));
@@ -359,7 +380,7 @@ describe("startIndexer round-trip", () => {
     writeFileSync(join(root, "folder-x", "b.md"), "# B\n\nb");
     writeFileSync(join(root, "node_modules", "c.md"), "# C\n\nc");
     const indexer = await startIndexer(cfg, { logger: silent(), embedder: buildHashEmbedder(4) });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(await indexer.indexedPaths("v", "folder/")).toEqual(["folder/a.md"]);
     expect(await indexer.indexedPaths("missing", "")).toEqual([]);
@@ -391,7 +412,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(384),
     });
-    await idx384.stop();
+    await stopWhenSettled(idx384, ["v"]);
     let err: unknown;
     try {
       await startIndexer(cfg, {
@@ -468,7 +489,7 @@ describe("startIndexer round-trip", () => {
       },
     };
     const indexer = await startIndexer(cfg, { logger: silent(), embedder: e });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     expect(warmupCalls).toBeGreaterThanOrEqual(1);
   });
 
@@ -485,7 +506,7 @@ describe("startIndexer round-trip", () => {
       },
     };
     const indexer = await startIndexer(cfg, { logger: silent(), embedder: e });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     expect(calls).toBe(0);
   });
 
@@ -500,7 +521,7 @@ describe("startIndexer round-trip", () => {
         throw new Error("scan boom");
       },
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "failed");
     expect(indexer.status("v")?.state).toBe("failed");
   });
@@ -516,8 +537,9 @@ describe("startIndexer round-trip", () => {
         throw "string scan error";
       },
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "failed");
+    expect(indexer.status("v")?.state).toBe("failed");
   });
 
   test("watcher upsert through the pipeline accounts pending and writes the file", async () => {
@@ -529,19 +551,13 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     let observedPending = false;
-    const sampler = (async (): Promise<void> => {
-      for (let i = 0; i < 200; i++) {
-        const s = indexer.status("v");
-        if (s !== null && s.pending > 0) {
-          observedPending = true;
-          return;
-        }
-        await new Promise<void>((r) => setTimeout(r, 10));
-      }
-    })();
+    const sampler = waitFor(() => {
+      observedPending = (indexer.status("v")?.pending ?? 0) > 0;
+      return observedPending;
+    }, 2_000);
     writeFileSync(join(root, "live.md"), "# Live\n\nbody");
     await sampler;
     await waitFor(async () => {
@@ -579,7 +595,7 @@ describe("startIndexer round-trip", () => {
           opts,
         ),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     const content = Array.from({ length: 6 }, (_, i) => `## S${i}\n\nparagraph ${i}`).join("\n\n");
     const res = await writeVaultFile(
@@ -609,9 +625,11 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
+    expect(await indexer.indexedPaths("v", "")).toEqual(["old.md"]);
     await indexer.drop("v", vaultPath("old.md"));
+    expect(await indexer.indexedPaths("v", "")).toEqual([]);
   }, 20_000);
 
   test("default openStore opens the configured vault path", async () => {
@@ -622,7 +640,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     const store = await openVaultStore({ dataDir, slug: "v", dim: 4 });
     expect(typeof store.dim).toBe("number");
     store.close();
@@ -640,7 +658,7 @@ describe("startIndexer round-trip", () => {
         logger: silent(),
         embedder: buildHashEmbedder(4),
       });
-      return { indexer, teardown: () => indexer.stop() };
+      return { indexer, teardown: () => stopWhenSettled(indexer, ["v"]) };
     }
 
     test("reindex with `..` segment throws InvalidPathError", async () => {
@@ -722,8 +740,10 @@ describe("startIndexer round-trip", () => {
     test("reindex of unknown slug is a silent no-op (no validation needed)", async () => {
       const { indexer, teardown } = await buildIndexer();
       try {
-        await indexer.reindex("missing", vaultPath("../escape"));
-        await indexer.drop("missing", vaultPath("../escape"));
+        expect(await indexer.reindex("missing", vaultPath("../escape"))).toEqual({
+          indexed: false,
+        });
+        await expect(indexer.drop("missing", vaultPath("../escape"))).resolves.toBeUndefined();
       } finally {
         await teardown();
       }
@@ -733,8 +753,8 @@ describe("startIndexer round-trip", () => {
       const { indexer, teardown } = await buildIndexer();
       try {
         await waitForRoot(indexer);
-        await indexer.reindex("v", vaultPath("notes/legit.md"));
-        await indexer.drop("v", vaultPath("notes/legit.md"));
+        expect(await indexer.reindex("v", vaultPath("notes/legit.md"))).toEqual({ indexed: false });
+        await expect(indexer.drop("v", vaultPath("notes/legit.md"))).resolves.toBeUndefined();
       } finally {
         await teardown();
       }
@@ -900,10 +920,7 @@ describe("startIndexer round-trip", () => {
           return fakeStore(vault.slug);
         },
         startWatcher: () => ({
-          ready: () =>
-            new Promise<void>((r) => {
-              setTimeout(r, 5);
-            }),
+          ready: () => simulatedLatency(5),
           lastError: () => null,
           stop: async () => {
             firstWatcherStopped = true;
@@ -951,7 +968,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     expect(readPipelineVersion(dataDir)).toBe(PIPELINE_VERSION);
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(indexer.status("v")?.chunks).toBe(0);
@@ -994,7 +1011,7 @@ describe("startIndexer round-trip", () => {
       logger: silent(),
       embedder: buildHashEmbedder(4),
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(indexer.status("v")?.chunks).toBe(6);
 
@@ -1030,27 +1047,15 @@ describe("startIndexer round-trip", () => {
           errors: number;
         }>,
     });
+    await waitFor(() => indexer.status("v")?.state === "scanning");
     const start = Date.now();
     await indexer.stop();
     const elapsed = Date.now() - start;
+    expect(elapsed).toBeGreaterThanOrEqual(45);
     expect(elapsed).toBeLessThan(2_000);
   });
 });
 
 async function waitForRoot(indexer: import("../../src/indexer/index.ts").Indexer): Promise<void> {
   await waitFor(() => indexer.list().every((s) => s.state === "ready" || s.state === "failed"));
-}
-
-async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 10_000,
-  pollMs = 25,
-): Promise<void> {
-  const start = Date.now();
-  while (true) {
-    const ok = await predicate();
-    if (ok) return;
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, pollMs));
-  }
 }

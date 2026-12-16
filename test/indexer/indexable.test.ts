@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import type { Config } from "../../src/config/index.ts";
@@ -23,7 +22,9 @@ import {
 import { type WatcherEvent, type WatcherHandle, startWatcher } from "../../src/indexer/watcher.ts";
 import { type LogFields, type Logger, createLogger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
 
 const DIM = 4;
 
@@ -78,19 +79,11 @@ afterEach(async () => {
   while (cleanup.length > 0) await cleanup.pop()?.();
 });
 
-async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
-}
-
 function fixtureDirs(label: string): { dataDir: string; root: string; outside: string } {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-indexable-${label}-`));
+  const dataDir = tempDir(`indexable-${label}`);
   const root = join(dataDir, "vaults", "v");
   mkdirSync(root, { recursive: true });
-  const outside = mkdtempSync(join(tmpdir(), `ob-indexable-outside-${label}-`));
+  const outside = tempDir(`indexable-outside-${label}`);
   writeFileSync(join(outside, "secret.md"), "# Secret\n\nOUTSIDE-CONTENT");
   return { dataDir, root, outside };
 }
@@ -437,7 +430,7 @@ describe("the scanner, the watcher, and reindex agree", () => {
       writeFileSync(join(root, rel), "# T\n\nbody");
     }
     symlinkSync(join(outside, "secret.md"), join(root, "link.md"));
-    const real = mkdtempSync(join(tmpdir(), "ob-indexable-linkdir-"));
+    const real = tempDir("indexable-linkdir");
     writeFileSync(join(real, "f.md"), "# F\n\nbody");
     symlinkSync(real, join(root, "linkdir"));
     mkdirSync(join(root, ".hidden"), { recursive: true });
@@ -478,9 +471,14 @@ describe("the scanner, the watcher, and reindex agree", () => {
     cleanup.push(() => w.stop());
     await w.ready();
     seed(root, outside);
-    await waitFor(() => events.filter((e) => e.kind === "upsert").length >= expected.length);
-    await new Promise<void>((r) => setTimeout(r, 300));
-    const upserts = events.filter((e) => e.kind === "upsert").map((e) => e.relPath);
+    await waitFor(() =>
+      expected.every((rel) => events.some((e) => e.kind === "upsert" && e.relPath === rel)),
+    );
+    writeFileSync(join(root, "zz-sentinel.md"), "# S");
+    await waitFor(() => events.some((e) => e.relPath === "zz-sentinel.md"));
+    const upserts = events
+      .filter((e) => e.kind === "upsert" && e.relPath !== "zz-sentinel.md")
+      .map((e) => e.relPath);
     expect([...new Set(upserts)].sort()).toEqual(expected);
     expect(events.some((e) => e.relPath.startsWith("linkdir/"))).toBe(false);
     expect(events.some((e) => e.relPath.startsWith(".hidden"))).toBe(false);
@@ -507,13 +505,15 @@ describe("the real watcher drops rows when a note becomes non-indexable", () => 
     const embedder = countingEmbedder();
     const indexer = await start(dataDir, { embedder });
     await waitFor(() => indexer.status("v")?.state === "ready");
-    const staged = mkdtempSync(join(dataDir, "staged-"));
+    const staged = tempDir("staged", dataDir);
     writeFileSync(join(staged, "real.md"), "# Real\n\nbody");
     symlinkSync(join(outside, "secret.md"), join(staged, "ref.md"));
     renameSync(staged, join(root, "moved"));
     await waitFor(async () => (await indexer.indexedPaths("v", "")).includes("moved/real.md"));
-    await new Promise<void>((r) => setTimeout(r, 400));
-    expect(await indexer.indexedPaths("v", "")).toEqual(["moved/real.md"]);
+    writeFileSync(join(root, "sentinel.md"), "# S\n\nbody");
+    await waitFor(async () => (await indexer.indexedPaths("v", "")).includes("sentinel.md"));
+    await waitFor(() => indexer.status("v")?.pending === 0);
+    expect((await indexer.indexedPaths("v", "")).sort()).toEqual(["moved/real.md", "sentinel.md"]);
     expect(embedder.texts.some((t) => t.includes("OUTSIDE-CONTENT"))).toBe(false);
   }, 20_000);
 });
@@ -616,7 +616,17 @@ describe("a drop of a path with no rows commits nothing", () => {
     const { dataDir, root } = fixtureDirs("no-rows");
     let store: VaultStore | undefined;
     const drops: string[] = [];
+    const seen: string[] = [];
     const indexer = await start(dataDir, {
+      startWatcher: (root, onEvent, opts) =>
+        startWatcher(
+          root,
+          (e) => {
+            seen.push(e.relPath);
+            onEvent(e);
+          },
+          opts,
+        ),
       openStore: async () => {
         const real = await openVaultStore({ dataDir, slug: "v", dim: DIM });
         store = real;
@@ -632,15 +642,16 @@ describe("a drop of a path with no rows commits nothing", () => {
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "n.md"), "# N\n\nbody");
     await indexer.reindex("v", vaultPath("n.md"));
-    await new Promise((r) => setTimeout(r, 600));
-    await waitFor(() => indexer.status("v")?.pending === 0);
+    await waitFor(() => seen.includes("n.md") && indexer.status("v")?.pending === 0);
     const before = await version(dataDir);
     writeFileSync(join(root, "img.png"), "PNG");
     expect(await indexer.reindex("v", vaultPath("img.png"))).toEqual({ indexed: false });
     await indexer.drop("v", vaultPath("never-indexed.md"));
     writeFileSync(join(root, "logo.png"), "PNG");
-    await new Promise((r) => setTimeout(r, 600));
-    await waitFor(() => indexer.status("v")?.pending === 0);
+    await waitFor(
+      () =>
+        seen.includes("img.png") && seen.includes("logo.png") && indexer.status("v")?.pending === 0,
+    );
     expect(drops).toEqual([]);
     expect(await version(dataDir)).toBe(before);
     await (store as VaultStore).upsert("img.png", [

@@ -2,14 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import { copyPath } from "../../src/vault/copy.ts";
@@ -17,6 +15,7 @@ import { type VaultServiceDeps, patchFile, readFile } from "../../src/vault/file
 import { grep } from "../../src/vault/grep.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { deletePath, listPaths, movePath } from "../../src/vault/paths.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
 
 const PREFIX = "a/b";
@@ -43,7 +42,7 @@ function scoped(): Scoped {
   const scopeRoot = join(fx.root, PREFIX);
   put(scopeRoot, "src.md", "INSIDE");
   put(scopeRoot, "dir/f.md", "INSIDE");
-  const out = mkdtempSync(join(tmpdir(), "ob-scope-out-"));
+  const out = tempDir("scope-out");
   put(out, "b/src.md", "OUTSIDE");
   put(out, "b/dir/f.md", "OUTSIDE");
   put(out, "b/outside-only/deeper/g.md", "OUTSIDE");

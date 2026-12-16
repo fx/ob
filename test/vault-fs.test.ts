@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { astGrep } from "./helpers/astGrep.ts";
+import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const AST_GREP = join(ROOT, "node_modules", ".bin", "ast-grep");
 const RULE = join(ROOT, "vault-fs.yml");
 
 const dirs: string[] = [];
@@ -18,15 +18,13 @@ interface Finding {
 }
 
 function scan(files: Record<string, string>): { code: number; findings: Finding[] } {
-  const dir = mkdtempSync(join(tmpdir(), "vault-fs-"));
+  const dir = tempDir("vault-fs");
   dirs.push(dir);
   mkdirSync(join(dir, "src", "vault"), { recursive: true });
   for (const [name, source] of Object.entries(files)) {
     writeFileSync(join(dir, "src", "vault", name), source);
   }
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", "src/vault"], {
-    cwd: dir,
-  });
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", "src/vault"], dir);
   return { code: r.exitCode, findings: JSON.parse(r.stdout.toString()) as Finding[] };
 }
 
@@ -106,9 +104,7 @@ test("a guarded call on the paths it names passes", () => {
 });
 
 test("src/vault passes the rule", () => {
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", "src/vault"], {
-    cwd: ROOT,
-  });
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", "src/vault"], ROOT);
   expect(JSON.parse(r.stdout.toString())).toEqual([]);
   expect(r.exitCode).toBe(0);
 });

@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
@@ -30,6 +21,8 @@ import { SCOPED_INSTRUCTIONS, VAULT_WIDE_COUNTS_NOTE } from "../../src/mcp/scope
 import type { Supervisor } from "../../src/obsidian/index.ts";
 import type { VaultDescriptor } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { makeFifo } from "../helpers/fifo.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -80,7 +73,7 @@ async function makeScopeFixture(
   label: string,
   slugs: readonly string[] = ["v"],
 ): Promise<ScopeFixture> {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-${label}-`));
+  const dataDir = tempDir(label);
   for (const s of slugs) mkdirSync(join(dataDir, "vaults", s), { recursive: true });
 
   const cfg: Config = {
@@ -1132,7 +1125,7 @@ describe("vault-root scope", () => {
 
 describe("per-scope surface memo", () => {
   function countingApp(): { app: Hono; lookups: string[]; vaultRoot: string } {
-    const vaultRoot = mkdtempSync(join(tmpdir(), "ob-sc-lru-"));
+    const vaultRoot = tempDir("sc-lru");
     const lookups: string[] = [];
     const indexer: Indexer = {
       status: () => null,
@@ -1189,7 +1182,7 @@ describe("scoped error envelopes", () => {
     cleanup.push(fx.stop);
     const root = fx.root("v");
     const scope = join(root, "private", "scope");
-    const out = mkdtempSync(join(tmpdir(), "ob-sc-errs-out-"));
+    const out = tempDir("sc-errs-out");
     write(out, "x.md", "OUTSIDE");
     write(scope, "file.md", "hello");
     write(scope, "existing.md", "there");
@@ -1197,7 +1190,7 @@ describe("scoped error envelopes", () => {
     mkdirSync(join(scope, "dir.md"));
     symlinkSync(join(out, "x.md"), join(scope, "link.md"));
     symlinkSync(out, join(scope, "linkdir"));
-    expect(Bun.spawnSync(["mkfifo", join(scope, "pipe.md")]).exitCode).toBe(0);
+    makeFifo(join(scope, "pipe.md"));
     const url = "/mcp/v/private/scope";
     const sid = await openSession(fx.app, url);
     const edits = [{ old: "absent", new: "x" }];

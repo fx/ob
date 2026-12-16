@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { type EvalQuery, formatMetrics, loadSeedQueries, runEval } from "./eval.ts";
 
 function buildPhraseAwareEmbedder(phrase: string, dim: number): Embedder {
@@ -19,7 +19,7 @@ function buildPhraseAwareEmbedder(phrase: string, dim: number): Embedder {
 }
 
 function writeQueriesFile(contents: string): string {
-  const dir = mkdtempSync(join(tmpdir(), "ob-eval-queries-"));
+  const dir = tempDir("eval-queries");
   const file = join(dir, "queries.json");
   writeFileSync(file, contents, "utf8");
   return file;

@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Schema } from "apache-arrow";
@@ -34,14 +25,17 @@ import {
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { stopWhenSettled } from "../helpers/indexer.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { quietPeriod, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
 function tmpDataDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-model-${label}-`));
+  return tempDir(`model-${label}`);
 }
 
 function makeConfig(over: Partial<Config> = {}): Config {
@@ -68,14 +62,6 @@ afterEach(async () => {
     if (f !== undefined) await f();
   }
 });
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
-}
 
 function row(path: string, dim: number): StoreRow {
   return {
@@ -211,6 +197,21 @@ describe("reconcileStore", () => {
     expect(readEmbeddingModel(dataDir)).toEqual({ provider: "openai", model: "model-b" });
     expect(lines.some((l) => l.includes("old") && l.includes("model-b"))).toBe(true);
   });
+
+  for (const [label, model] of [
+    ["only the provider", { provider: "openai", model: MODEL_A.model }],
+    ["only the model", { provider: MODEL_A.provider, model: "model-b" }],
+  ] as const) {
+    test(`a change of ${label} drops every table and records the new model`, async () => {
+      const dataDir = tmpDataDir(`switch-${label.replaceAll(" ", "-")}`);
+      await seedTable(dataDir, "v", 4);
+      writePipelineVersion(dataDir, PIPELINE_VERSION);
+      writeEmbeddingModel(dataDir, MODEL_A);
+      await reconcileStore({ ...base, dataDir, model });
+      expect(await tableNames(dataDir)).toEqual([]);
+      expect(readEmbeddingModel(dataDir)).toEqual(model);
+    });
+  }
 
   test("a malformed record rebuilds every table", async () => {
     const dataDir = tmpDataDir("malformed-rebuild");
@@ -442,7 +443,7 @@ describe("startIndexer with the embedding-model record", () => {
       openaiApiKey: "sk-not-a-real-key",
     });
     const second = await startIndexer(cfg, { logger: silent(), embedder: buildHashEmbedder(8) });
-    cleanup.push(async () => second.stop());
+    cleanup.push(() => stopWhenSettled(second, ["v"]));
     await waitFor(() => second.status("v")?.state === "ready");
     expect(await tableNames(dataDir)).toEqual(["v"]);
     expect(second.status("v")?.chunks).toBe(1);
@@ -466,7 +467,7 @@ describe("startIndexer with the embedding-model record", () => {
       logger: silent(),
       embedder: emb,
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(await tableNames(dataDir)).toEqual(["v"]);
     expect(indexer.status("v")?.chunks).toBe(1);
@@ -489,7 +490,7 @@ describe("startIndexer with the embedding-model record", () => {
 
     const emb = countingEmbedder(buildHashEmbedder(4));
     const second = await startIndexer(makeConfig({ dataDir }), { logger: silent(), embedder: emb });
-    cleanup.push(async () => second.stop());
+    cleanup.push(() => stopWhenSettled(second, ["v"]));
     await waitFor(() => second.status("v")?.state === "ready");
     expect(emb.chunkTexts()).toBe(0);
     expect(second.status("v")?.chunks).toBe(1);
@@ -567,11 +568,11 @@ describe("startIndexer with the embedding-model record", () => {
     let err: unknown;
     try {
       const idx = await startIndexer(cfg, { logger: silent(), embedder });
-      cleanup.push(async () => idx.stop());
+      cleanup.push(() => stopWhenSettled(idx, ["fresh", "old"]));
     } catch (e) {
       err = e;
     }
-    await new Promise<void>((r) => setTimeout(r, 300));
+    await quietPeriod(300);
     expect(err).toBeInstanceOf(StoreDimensionMismatchError);
     expect((err as Error).message).toContain("table=4 provider=8");
     expect(await tableNames(dataDir)).toEqual(["old"]);
@@ -612,7 +613,7 @@ describe("startIndexer with the embedding-model record", () => {
       openaiBaseUrl: "http://embeddings.invalid:8080",
     });
     const idx = await startIndexer(cfg, { logger: silent(), embedder: buildHashEmbedder(4) });
-    cleanup.push(async () => idx.stop());
+    cleanup.push(() => stopWhenSettled(idx, ["v"]));
     const raw = readFileSync(embeddingModelPath(dataDir), "utf8");
     expect(raw).not.toContain("sk-test-secret-value");
     expect(raw).not.toContain("embeddings.invalid");

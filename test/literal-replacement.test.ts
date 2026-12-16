@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { astGrep } from "./helpers/astGrep.ts";
+import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const AST_GREP = join(ROOT, "node_modules", ".bin", "ast-grep");
 const RULE = join(ROOT, "literal-replacement.yml");
 
 const dirs: string[] = [];
@@ -18,12 +18,10 @@ interface Finding {
 }
 
 function scan(name: string, source: string): { code: number; lines: number[] } {
-  const dir = mkdtempSync(join(tmpdir(), "literal-replacement-"));
+  const dir = tempDir("literal-replacement");
   dirs.push(dir);
   writeFileSync(join(dir, name), source);
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", dir], {
-    cwd: dir,
-  });
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", dir], dir);
   const findings = JSON.parse(r.stdout.toString()) as Finding[];
   return {
     code: r.exitCode,

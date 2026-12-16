@@ -1,0 +1,14 @@
+id: no-raw-tempdir
+language: TypeScript
+severity: error
+message: A test makes its temporary directories with tempDir from test/helpers/tmp.ts, which removes them when the file ends. See docs/specs/architecture/index.md#test-trustworthiness
+rule:
+  any:
+    - all:
+        - any:
+            - kind: identifier
+            - kind: property_identifier
+            - kind: shorthand_property_identifier
+            - kind: shorthand_property_identifier_pattern
+            - kind: string_fragment
+        - regex: ^(mkdtemp|mkdtempSync|mkdtempDisposable|mkdtempDisposableSync)$

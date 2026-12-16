@@ -4,6 +4,7 @@ import { buildHttpApp } from "../../src/http/index.ts";
 import type { Indexer, IndexerStatus } from "../../src/indexer/index.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import {
+  DEFAULT_CRASH_LOOP,
   DEFAULT_STALL_KILL_GRACE_MS,
   DEFAULT_STALL_LOOP,
   type StallLoop,
@@ -139,6 +140,7 @@ function harness(opts: HarnessOpts = {}): Harness {
   }
 
   const child = new VaultChild(VAULT, {
+    crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
     spawner: sp,
     logger,
     now: driver.now,

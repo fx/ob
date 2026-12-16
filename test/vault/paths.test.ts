@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DocNotFoundError,
@@ -12,7 +11,7 @@ import {
   VaultNotFoundError,
 } from "../../src/errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import {
   type PathEntry,
@@ -24,6 +23,7 @@ import {
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -39,7 +39,7 @@ function withHooks(fx: VaultFixture, hooks: PathOpHooks): VaultServiceDeps {
 const tags = (items: readonly PathEntry[]): string[] => items.map((i) => `${i.type}:${i.path}`);
 
 function outsideDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ob-outside-"));
+  const dir = tempDir("outside");
   writeFileSync(join(dir, "x.md"), "SECRET OUTSIDE");
   return dir;
 }
@@ -918,18 +918,20 @@ describe("deletePath on a folder", () => {
     const outside = outsideDir();
     put(outside, "e/keep.md", "OUTSIDE");
     let release!: () => void;
+    const key = pathLockKey(fx.root, vaultPath("a/e"));
     const held = withPathLock(
-      pathLockKey(fx.root, vaultPath("a/e")),
+      key,
       () =>
         new Promise<void>((r) => {
           release = r;
         }),
     );
+    const queued = nextWaiter(key);
     const del = deletePath(fx.deps, fx.slug, "a/e").then(
       () => null,
       (e: unknown) => e,
     );
-    await new Promise((r) => setTimeout(r, 10));
+    await queued;
     renameSync(join(fx.root, "a"), join(fx.root, "a-real"));
     symlinkSync(outside, join(fx.root, "a"));
     release();
@@ -1039,8 +1041,9 @@ describe("canonical lock keys", () => {
   test("a delete and a write through aliases of one file contend on one lock", async () => {
     const fx = makeVaultFixture();
     let release!: () => void;
+    const key = pathLockKey(fx.root, vaultPath("notes/x.md"));
     const held = withPathLock(
-      pathLockKey(fx.root, vaultPath("notes/x.md")),
+      key,
       () =>
         new Promise<void>((r) => {
           release = r;
@@ -1072,15 +1075,18 @@ describe("canonical lock keys", () => {
         },
       }),
     };
+    const writeQueued = nextWaiter(key);
     const write = writeFile(writeDeps, fx.slug, "notes//x.md", {
       kind: "markdown",
       content: "# x",
     }).then(() => void settled.push("write"));
     await deleteStarted;
+    await writeQueued;
+    const deleteQueued = nextWaiter(key);
     const del = deletePath(fx.deps, fx.slug, "./notes/x.md/").then(
       () => void settled.push("delete"),
     );
-    await new Promise((r) => setTimeout(r, 20));
+    await deleteQueued;
     expect(settled).toEqual([]);
     expect(existsSync(join(fx.root, "notes/x.md"))).toBe(false);
     release();

@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  truncateSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
@@ -24,7 +15,9 @@ import { startWatcher } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import type { Supervisor } from "../../src/obsidian/index.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { nextMacrotask, quietPeriod, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -57,14 +50,6 @@ afterEach(async () => {
   }
 });
 
-async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
-}
-
 function runningSupervisor(): Supervisor {
   const statuses = ["a", "b"].map((slug) => makeVaultStatus({ slug, state: "running" }));
   return {
@@ -75,7 +60,7 @@ function runningSupervisor(): Supervisor {
 }
 
 async function seededDataDir(label: string): Promise<string> {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-faults-${label}-`));
+  const dataDir = tempDir(`faults-${label}`);
   for (const slug of ["a", "b"]) {
     mkdirSync(join(dataDir, "vaults", slug), { recursive: true });
     writeFileSync(
@@ -339,7 +324,7 @@ describe("an index call in progress keeps its vault's store open", () => {
     cleanup.push(() => indexer.stop());
     const search = indexer.search("a", "note", { mode: "fts" });
     await waitFor(() => indexer.status("a")?.state === "failed");
-    await new Promise<void>((r) => setTimeout(r, 100));
+    await quietPeriod(100);
     expect(held?.events).toEqual(["search start"]);
     await expect(indexer.search("a", "note")).rejects.toBeInstanceOf(VaultIndexUnavailableError);
     await expect(indexer.reindex("a", vaultPath("a.md"))).rejects.toBeInstanceOf(
@@ -384,7 +369,7 @@ describe("an index call in progress keeps its vault's store open", () => {
     });
     await entered;
     const stopped = indexer.stop();
-    await new Promise<void>((r) => setTimeout(r, 100));
+    await nextMacrotask();
     const late = indexer.search("a", "note", { mode: "fts" });
     const lateSettled = late.then(
       () => "resolved",
@@ -417,7 +402,7 @@ describe("an index call in progress keeps its vault's store open", () => {
     const search = indexer.search("a", "note", { mode: "fts" });
     await held?.entered;
     const stopped = indexer.stop();
-    await new Promise<void>((r) => setTimeout(r, 100));
+    await quietPeriod(100);
     expect(held?.events).toEqual(["search start"]);
     await expect(indexer.tags("a")).rejects.toBeInstanceOf(VaultIndexUnavailableError);
     held?.release();
@@ -502,7 +487,7 @@ describe("a startup that fails closes each started vault's store after its scan 
       (e: unknown) => e,
     );
     await entered;
-    await new Promise<void>((r) => setTimeout(r, 100));
+    await quietPeriod(100);
     expect(events).toEqual(["lookup start"]);
     release();
     expect(await outcome).toBeInstanceOf(StoreDimensionMismatchError);

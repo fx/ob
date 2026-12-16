@@ -32,18 +32,14 @@ async function run(cmd: readonly string[], timeoutMs: number): Promise<RunResult
     cwd: REPO_ROOT,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: timeoutMs,
   });
-  const timeout = setTimeout(() => proc.kill(), timeoutMs);
-  try {
-    const [stdout, stderr] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ]);
-    const exitCode = await proc.exited;
-    return { exitCode, stdout, stderr };
-  } finally {
-    clearTimeout(timeout);
-  }
+  const [stdout, stderr] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  const exitCode = await proc.exited;
+  return { exitCode, stdout, stderr };
 }
 
 describe("docker image (DOCKER_E2E=1)", () => {

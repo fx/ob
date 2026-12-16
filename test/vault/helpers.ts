@@ -1,18 +1,23 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { SearchHit, TagListing, TagListingOptions } from "../../src/indexer/index.ts";
+import type {
+  SearchHit,
+  SearchOptions,
+  TagListing,
+  TagListingOptions,
+} from "../../src/indexer/index.ts";
 import { isIndexablePath } from "../../src/indexer/scanner.ts";
 import type { LogFields, Logger } from "../../src/log.ts";
 import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
 import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
 import { type ScanHooks, type WorkerMessage, scan } from "../../src/vault/grepWorker.ts";
 import { type GuardContext, guardContext } from "../../src/vault/guarded.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 export interface FakeIndexerCalls {
   readonly reindex: { slug: string; path: string }[];
   readonly drop: { slug: string; path: string }[];
-  readonly search: { slug: string; query: string }[];
+  readonly search: { slug: string; query: string; opts?: SearchOptions }[];
   readonly tags: { slug: string; opts: TagListingOptions | undefined }[];
   readonly indexedPaths: { slug: string; prefix: string }[];
   readonly isIndexable: { slug: string; path: string }[];
@@ -47,7 +52,7 @@ export interface VaultFixture {
 }
 
 export function makeVaultFixture(): VaultFixture {
-  const dir = mkdtempSync(join(tmpdir(), "ob-vault-"));
+  const dir = tempDir("vault");
   const slug = "v";
   const root = join(dir, "vaults", slug);
   mkdirSync(root, { recursive: true });
@@ -147,8 +152,8 @@ export function makeVaultFixture(): VaultFixture {
         events.push(`isIndexable:${p}`);
         return isIndexablePath(root, p);
       },
-      search: async (s, q): Promise<SearchHit[]> => {
-        calls.search.push({ slug: s, query: q });
+      search: async (s, q, opts): Promise<SearchHit[]> => {
+        calls.search.push(opts === undefined ? { slug: s, query: q } : { slug: s, query: q, opts });
         return nextHits;
       },
       tags: async (s, opts): Promise<TagListing> => {

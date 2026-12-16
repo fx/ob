@@ -1,25 +1,18 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { astGrep } from "./helpers/astGrep.ts";
+import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const AST_GREP = join(ROOT, "node_modules", ".bin", "ast-grep");
 const RULE = join(ROOT, "fetch-signal.yml");
-
-const dirs: string[] = [];
-afterEach(() => {
-  while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
-});
 
 interface Finding {
   readonly range: { readonly start: { readonly line: number } };
 }
 
 function scanDir(dir: string): { code: number; lines: number[] } {
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", dir], {
-    cwd: dir,
-  });
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", dir], dir);
   const findings = JSON.parse(r.stdout.toString()) as Finding[];
   return {
     code: r.exitCode,
@@ -28,8 +21,7 @@ function scanDir(dir: string): { code: number; lines: number[] } {
 }
 
 function scan(source: string): { code: number; lines: number[] } {
-  const dir = mkdtempSync(join(tmpdir(), "fetch-signal-"));
-  dirs.push(dir);
+  const dir = tempDir("fetch-signal");
   writeFileSync(join(dir, "sample.ts"), source);
   return scanDir(dir);
 }

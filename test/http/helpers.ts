@@ -1,14 +1,19 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
+import type { Embedder } from "../../src/embeddings/index.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
 import { type Indexer, startIndexer } from "../../src/indexer/index.ts";
 import type { Logger } from "../../src/log.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
+import { stopWhenSettled } from "../helpers/indexer.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
+
+export { waitFor };
 
 function silent(): Logger {
   return {
@@ -40,12 +45,17 @@ export interface HttpFixture {
 export async function makeHttpFixture(
   label = "http",
   status: Partial<VaultStatus> = {},
-  opts: { readonly clock?: () => number } = {},
+  opts: {
+    readonly clock?: () => number;
+    readonly seed?: (vaultRoot: string) => void;
+    readonly embedder?: Embedder;
+  } = {},
 ): Promise<HttpFixture> {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-${label}-`));
+  const dataDir = tempDir(label);
   const slug = "v";
   const vaultRoot = join(dataDir, "vaults", slug);
   mkdirSync(vaultRoot, { recursive: true });
+  opts.seed?.(vaultRoot);
 
   const cfg: Config = {
     obsidianAuthToken: undefined,
@@ -63,7 +73,7 @@ export async function makeHttpFixture(
 
   const indexer = await startIndexer(cfg, {
     logger: silent(),
-    embedder: buildHashEmbedder(8),
+    embedder: opts.embedder ?? buildHashEmbedder(8),
   });
 
   const supervisor = fakeSupervisor([makeVaultStatus({ ...status, slug })]);
@@ -82,21 +92,6 @@ export async function makeHttpFixture(
     dataDir,
     slug,
     vaultRoot,
-    stop: async (): Promise<void> => {
-      await indexer.stop();
-    },
+    stop: (): Promise<void> => stopWhenSettled(indexer, [slug]),
   };
-}
-
-export async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 5000,
-  pollMs = 25,
-): Promise<void> {
-  const start = Date.now();
-  while (true) {
-    if (await predicate()) return;
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, pollMs));
-  }
 }

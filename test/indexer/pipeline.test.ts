@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { EmbedderError } from "../../src/errors.ts";
@@ -9,13 +8,16 @@ import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
 import { readRegularNoFollow } from "../../src/indexer/scanner.ts";
 import { type StoreRow, type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { makeFifo } from "../helpers/fifo.ts";
+import { tempDir } from "../helpers/tmp.ts";
+import { nextMacrotask, quietPeriod, simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
 function tmpDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-pipeline-${label}-`));
+  return tempDir(`pipeline-${label}`);
 }
 
 function fakeEmbedder(dim = 4): Embedder {
@@ -35,6 +37,27 @@ function fakeEmbedder(dim = 4): Embedder {
 }
 
 const fakeStat = async (): Promise<number> => 1000;
+
+function signalledStat(relPath: string): {
+  statMtimeMs: (abs: string) => Promise<number>;
+  reached: Promise<void>;
+} {
+  let reach!: () => void;
+  const reached = new Promise<void>((r) => {
+    reach = r;
+  });
+  return {
+    statMtimeMs: async (abs: string): Promise<number> => {
+      if (abs.endsWith(`/${relPath}`)) reach();
+      return 1000;
+    },
+    reached,
+  };
+}
+
+async function waitUntil(predicate: () => boolean): Promise<void> {
+  while (!predicate()) await nextMacrotask();
+}
 
 describe("buildPipeline", () => {
   test("upsert: read → chunk → embed → store, increments counters", async () => {
@@ -543,20 +566,21 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     let resolveFirst!: (vs: Float32Array[]) => void;
     let firstStarted = false;
-    let secondStarted = false;
+    const batches: string[][] = [];
     const slow: Embedder = {
       dim: 4,
       embed: (texts) => {
+        batches.push(texts);
         if (!firstStarted) {
           firstStarted = true;
           return new Promise<Float32Array[]>((resolve) => {
             resolveFirst = resolve;
           });
         }
-        secondStarted = true;
         return Promise.resolve(texts.map(() => Float32Array.from([1, 0, 0, 0])));
       },
     };
+    const bStat = signalledStat("b.md");
     const pipe = buildPipeline(
       {
         slug: "v",
@@ -564,18 +588,19 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
         embedder: slow,
         logger: silent(),
         readFile: async (p) => `# H\n\nbody for ${p}`,
-        statMtimeMs: fakeStat,
+        statMtimeMs: bStat.statMtimeMs,
       },
-      { batchWindowMs: 1 },
+      { batchWindowMs: 1, batchMaxChunks: 1 },
     );
     const a = pipe.upsert("/abs/a.md", "a.md");
-    await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => firstStarted);
     const b = pipe.upsert("/abs/b.md", "b.md");
-    await new Promise((r) => setTimeout(r, 30));
+    await bStat.reached;
+    await nextMacrotask();
+    expect(batches).toHaveLength(1);
     resolveFirst([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([a, b]);
-    expect(firstStarted).toBe(true);
-    expect(secondStarted).toBe(true);
+    expect(batches.map((t) => t.map((x) => x.includes("b.md")))).toEqual([[false], [true]]);
     store.close();
   });
 
@@ -598,17 +623,21 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
         return Promise.resolve(texts.map(() => Float32Array.from([1, 0, 0, 0])));
       },
     };
+    const bStat = signalledStat("b.md");
     const pipe = buildPipeline({
       slug: "v",
       store,
       embedder: slow,
       logger: silent(),
       readFile: async (p) => `# H\n\nbody for ${p}`,
-      statMtimeMs: fakeStat,
+      statMtimeMs: bStat.statMtimeMs,
     });
     const upsertA = pipe.upsert("/abs/a.md", "a.md");
-    await new Promise((r) => setTimeout(r, 150));
+    await waitUntil(() => firstCalled);
     const upsertB = pipe.upsert("/abs/b.md", "b.md");
+    await bStat.reached;
+    await nextMacrotask();
+    expect(secondCalled).toBe(false);
     resolveFirstEmbed([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([upsertA, upsertB]);
     expect(firstCalled).toBe(true);
@@ -668,6 +697,44 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     expect(batches).toEqual([["a", "b"]]);
   });
 
+  test("a full batch queued during a flush is sent once the flush ends", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const batches: string[][] = [];
+    const gated: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        batches.push(texts);
+        if (batches.length === 1) await gate;
+        return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+      },
+    };
+    const chunk = (embedText: string): Chunk => ({
+      index: 0,
+      headingPath: [],
+      text: embedText,
+      embedText,
+      frontmatter: {},
+      links: [],
+      tags: [],
+    });
+    const batcher = new EmbedBatcher(gated, 1, 2);
+    const first = [batcher.submit([chunk("a")]), batcher.submit([chunk("b")])];
+    await waitFor(() => batches.length > 0);
+    const second = [batcher.submit([chunk("c")]), batcher.submit([chunk("d")])];
+    await nextMacrotask();
+    expect(batches).toEqual([["a", "b"]]);
+    release();
+    await waitFor(() => batches.length > 1);
+    expect(batches).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+    expect((await Promise.all([...first, ...second])).length).toBe(4);
+  });
+
   test("stopping during a flush waits for it, cancels queued work and sends nothing more", async () => {
     let release = (): void => undefined;
     const gate = new Promise<void>((r) => {
@@ -693,7 +760,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     });
     const batcher = new EmbedBatcher(slow, 1, 32);
     const sent = batcher.submit([chunk("a")]);
-    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    await waitFor(() => batches.length > 0);
     const queued = batcher.submit([chunk("b")]);
     const queuedSettled = queued.then(
       () => "resolved",
@@ -704,12 +771,12 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       stopped = true;
     });
     expect(await queuedSettled).toBeInstanceOf(EmbedderError);
-    await new Promise((r) => setTimeout(r, 20));
+    await nextMacrotask();
     expect(stopped).toBe(false);
     release();
     await stopping;
     expect((await sent).length).toBe(1);
-    await new Promise((r) => setTimeout(r, 30));
+    await quietPeriod(30);
     expect(batches).toEqual([["a"]]);
     await expect(batcher.submit([chunk("c")])).rejects.toBeInstanceOf(EmbedderError);
     expect(batches).toEqual([["a"]]);
@@ -743,7 +810,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       batcher.submit([chunk("a")]),
       batcher.submit([chunk("b")]),
     ]);
-    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    await waitFor(() => batches.length > 0);
     const stopping = batcher.stop();
     release();
     await stopping;
@@ -865,7 +932,7 @@ describe("per-path serialisation (LDKd)", () => {
       embedder: {
         dim: 4,
         async embed(texts) {
-          await new Promise((r) => setTimeout(r, 20));
+          await simulatedLatency(20);
           return texts.map((t) => Float32Array.from([t.length, 0, 0, 0]));
         },
       },
@@ -878,6 +945,76 @@ describe("per-path serialisation (LDKd)", () => {
     const fp = await store.fingerprint("a.md");
     expect(fp).not.toBeUndefined();
     store.close();
+  });
+
+  test("upserts of one path run one at a time, in arrival order", async () => {
+    const dir = tmpDir("pipe-order");
+    const real = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const events: string[] = [];
+    const store: VaultStore = {
+      ...real,
+      dim: real.dim,
+      upsert: async (path, rows) => {
+        events.push(`store ${rows[0]?.sha256}`);
+        return real.upsert(path, rows);
+      },
+      fingerprint: real.fingerprint.bind(real),
+      fingerprints: real.fingerprints.bind(real),
+      storedVectors: real.storedVectors.bind(real),
+      hasRows: real.hasRows.bind(real),
+      chunkCount: real.chunkCount.bind(real),
+      close: () => real.close(),
+    };
+    const gates: (() => void)[] = [];
+    let reads = 0;
+    const pipe = buildPipeline({
+      slug: "v",
+      store,
+      embedder: {
+        dim: 4,
+        async embed(texts) {
+          events.push("embed");
+          await new Promise<void>((r) => gates.push(r));
+          return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+        },
+      },
+      logger: silent(),
+      readFile: async () => {
+        const n = reads++;
+        events.push(`read ${n}`);
+        return `# H\n\nversion ${n}`;
+      },
+      statMtimeMs: async () => 1000,
+      sha256: (c) => c.slice(c.indexOf("version")),
+    });
+    const settle = async (n: number): Promise<void> => {
+      while (gates.length < n) await new Promise<void>((r) => setImmediate(r));
+      await new Promise<void>((r) => setImmediate(r));
+    };
+    const first = [0, 1, 2].map(() => pipe.upsert("/a.md", "a.md"));
+    await settle(1);
+    expect(events).toEqual(["read 0", "embed"]);
+    gates[0]?.();
+    await settle(2);
+    const late = pipe.upsert("/a.md", "a.md");
+    await new Promise<void>((r) => setImmediate(r));
+    expect(events).toEqual(["read 0", "embed", "store version 0", "read 1", "embed"]);
+    for (let i = 1; i < 4; i++) {
+      gates[i]?.();
+      await settle(i + 2 > 4 ? 4 : i + 2);
+    }
+    await Promise.all([...first, late]);
+    expect(events.slice(5)).toEqual([
+      "store version 1",
+      "read 2",
+      "embed",
+      "store version 2",
+      "read 3",
+      "embed",
+      "store version 3",
+    ]);
+    expect((await real.fingerprint("a.md"))?.sha256).toBe("version 3");
+    real.close();
   });
 
   test("new content with an older time than the stored rows is still written", async () => {
@@ -1078,6 +1215,7 @@ describe("markStopped (LDKr)", () => {
     };
     const dir = tmpDir("pipe-drain");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const aStat = signalledStat("a.md");
     const pipe = buildPipeline(
       {
         slug: "v",
@@ -1085,12 +1223,14 @@ describe("markStopped (LDKr)", () => {
         embedder: counting,
         logger: silent(),
         readFile: async () => "# H\n\nbody",
-        statMtimeMs: fakeStat,
+        statMtimeMs: aStat.statMtimeMs,
       },
       { batchWindowMs: 10_000 },
     );
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
-    await new Promise((r) => setTimeout(r, 20));
+    await aStat.reached;
+    await nextMacrotask();
+    expect(embedCalls).toBe(0);
     await pipe.markStopped();
     expect(await inFlight).toEqual({ indexed: false });
     expect(embedCalls).toBe(0);
@@ -1135,7 +1275,7 @@ describe("markStopped (LDKr)", () => {
       const dir = tmpDir(label);
       const root = join(dir, "vault");
       mkdirSync(root, { recursive: true });
-      const outside = mkdtempSync(join(tmpdir(), "ob-pipeline-outside-"));
+      const outside = tempDir("pipeline-outside");
       writeFileSync(join(outside, "secret.md"), "# S\n\nOUTSIDE");
       const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
       const embedded: string[] = [];
@@ -1187,7 +1327,7 @@ describe("markStopped (LDKr)", () => {
 
     test("without a root, the default read refuses a symlink leaf and a non-regular file", async () => {
       const dir = tmpDir("noroot");
-      const outside = mkdtempSync(join(tmpdir(), "ob-pipeline-outside-"));
+      const outside = tempDir("pipeline-outside");
       writeFileSync(join(outside, "secret.md"), "# S\n\nOUTSIDE");
       const vault = join(dir, "vault");
       mkdirSync(join(vault, "dir.md"), { recursive: true });
@@ -1257,7 +1397,7 @@ describe("markStopped (LDKr)", () => {
       const vault = join(dir, "vault");
       mkdirSync(vault, { recursive: true });
       const fifo = join(vault, "f.md");
-      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+      makeFifo(fifo);
       const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
       const bare = buildPipeline({ slug: "v", store, embedder: fakeEmbedder(4), logger: silent() });
       const rooted = buildPipeline({
@@ -1267,11 +1407,8 @@ describe("markStopped (LDKr)", () => {
         embedder: fakeEmbedder(4),
         logger: silent(),
       });
-      const raced = await Promise.race([
-        Promise.all([bare.upsert(fifo, "f.md"), rooted.upsert(fifo, "f.md")]),
-        new Promise<"blocked">((r) => setTimeout(() => r("blocked"), 2000)),
-      ]);
-      expect(raced).toEqual([{ indexed: false }, { indexed: false }]);
+      const results = await Promise.all([bare.upsert(fifo, "f.md"), rooted.upsert(fifo, "f.md")]);
+      expect(results).toEqual([{ indexed: false }, { indexed: false }]);
       await expect(readRegularNoFollow(fifo)).rejects.toBeDefined();
       store.close();
     });

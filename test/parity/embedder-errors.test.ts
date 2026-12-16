@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
@@ -8,6 +7,7 @@ import { buildOpenAIEmbedder } from "../../src/embeddings/openai.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import type { Logger } from "../../src/log.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 import { fakeSupervisor } from "../http/helpers.ts";
 import { waitFor } from "./helpers.ts";
@@ -31,7 +31,7 @@ interface Logged {
 }
 
 async function fixture(): Promise<{ app: Hono; provider: Provider; logged: Logged[] }> {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-p-embedder-"));
+  const dataDir = tempDir("p-embedder");
   mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
   const provider: Provider = { failWith: null };
   const fetchImpl = (async (_url: string, init: RequestInit) => {

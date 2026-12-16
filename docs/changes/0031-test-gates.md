@@ -5,14 +5,14 @@
 Make a green test run mean something: close the hole in the coverage gate, cut the suite off from the network and `.env`, remove the flaky tests, require assertions, and measure with mutation testing whether tests notice broken code.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
 
 Measured at 446edc0:
 
-- **The coverage gate misses unloaded files.** A new file that no test imports passes, with "83 src/ files at 100%". `coverageThreshold` in `bunfig.toml` enforces nothing, because Bun expects `lines`, `functions` and `statements` and ignores the singular keys without a word.
+- **The coverage gate misses unloaded files.** A new file that no test imports passes, with "83 src/ files at 100%". `coverageThreshold` in `bunfig.toml` enforces nothing, because Bun expects the plural keys `lines` and `functions` and ignores the singular keys without a word.
 - **One test downloads 94 MB on every run.** `test/server.entrypoint.test.ts` starts the real server with the real model. It fails offline, and it fails when a developer's `.env` sets the embedding provider.
 - **Five tests fail at random under load**, two of them in 11–21% of reruns. A required check needs them fixed first.
 - **100% of lines is 82.1% of mutants.** 151 chosen behaviour changes passed nearly the whole suite, among them: search filter and limit ignored, the path lock broken for a third waiter, copy taking no locks, SIGKILL never sent, upserts of one path not serialised.
@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-- **Coverage:** plural threshold keys, `coveragePathIgnorePatterns = ["test/**"]`, and a check in `test/check-coverage.ts` that every file under `src/` is in the report unless it transpiles to nothing. The branch check there goes, because Bun reports no branches.
+- **Coverage:** plural threshold keys for lines and functions, the two Bun enforces, `coveragePathIgnorePatterns = ["test/**"]`, and a check in `test/check-coverage.ts` that every file under `src/` is in the report unless it transpiles to nothing. The branch check there goes, because Bun reports no branches.
 - **Entrypoint test:** the child gets `--no-env-file`, an environment built from nothing, a stub `ob`, and a local HTTP stub as embedding provider.
 - **Assertions:** a preload with `beforeEach(() => expect.hasAssertions())`, plus Biome `noSkippedTests`.
 - **Order and time:** CI runs `--parallel --randomize` and prints the seed. The default timeout drops from 30 s to 8 s; a slower test states its own.
@@ -68,15 +68,15 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Gate and determinism.
-  - [ ] Coverage keys and the missing-file check; a test plants an unloaded file and expects a failure.
-  - [ ] Entrypoint test without network, `.env` or `ob`.
-  - [ ] Flaky tests: enter the move queue first (`src/vault/paths.ts`); seed files before startup in `test/http/move-copy.test.ts`; replace the fixed sleep in `test/indexer/pipeline.test.ts` and the single wait in `test/vault/move-index.test.ts` with a condition. Proof: 300 reruns of each under load without a failure.
-  - [ ] One temporary-directory helper that cleans up after itself; a check that a run leaves an empty `TMPDIR` (1093 directories today).
-  - [ ] `--parallel --randomize`, the 8 s timeout, and the assertion preload with the 18 empty tests fixed.
-- [ ] Missing tests, each checked by breaking the code it covers: search filter, limit and order; three waiters on the path lock; locks taken by copy; SIGKILL after the grace period; stop during startup; upsert order per path; change of only the provider or only the model; MCP session removal; scoped status filter; partial failure reported as not indexed. Add the capability table and the `create_folder` parity test.
-- [ ] Mutation run: Stryker with the command runner on a weekly schedule, one floor per module in its config, a report as build artifact.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Gate and determinism.
+  - [x] Coverage keys and the missing-file check; a test plants an unloaded file and expects a failure.
+  - [x] Entrypoint test without network, `.env` or `ob`.
+  - [x] Flaky tests: enter the move queue first (`src/vault/paths.ts`); seed files before startup in `test/http/move-copy.test.ts`; replace the fixed sleep in `test/indexer/pipeline.test.ts` and the single wait in `test/vault/move-index.test.ts` with a condition. Proof: 300 reruns of each under load without a failure.
+  - [x] One temporary-directory helper that cleans up after itself; a check that a run leaves an empty `TMPDIR` (1093 directories today).
+  - [x] `--parallel --randomize`, the 8 s timeout, and the assertion preload with the 18 empty tests fixed.
+- [x] Missing tests, each checked by breaking the code it covers: search filter, limit and order; three waiters on the path lock; locks taken by copy; SIGKILL after the grace period; stop during startup; upsert order per path; change of only the provider or only the model; MCP session removal; scoped status filter; partial failure reported as not indexed. Add the capability table and the `create_folder` parity test.
+- [x] Mutation run: Stryker with the command runner on a weekly schedule, one floor per module in its config, a report as build artifact.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

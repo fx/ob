@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   mkdirSync,
-  mkdtempSync,
   renameSync,
   rmSync,
   statSync,
@@ -9,7 +8,6 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type ScannerFile,
@@ -21,9 +19,12 @@ import {
   shouldIgnorePath,
   walkVault,
 } from "../../src/indexer/scanner.ts";
+import { makeFifo } from "../helpers/fifo.ts";
+import { tempDir } from "../helpers/tmp.ts";
+import { simulatedLatency } from "../helpers/wait.ts";
 
 function tmpRoot(): string {
-  return mkdtempSync(join(tmpdir(), "ob-scanner-test-"));
+  return tempDir("scanner-test");
 }
 
 function writeMd(root: string, rel: string, body = "# H\n\nbody"): void {
@@ -137,7 +138,7 @@ describe("walkVault", () => {
 
 describe("readIndexable", () => {
   test("reads an indexable note; a parent swapped or the leaf replaced between open and re-check is skipped", async () => {
-    const outside = mkdtempSync(join(tmpdir(), "ob-scanner-outside-"));
+    const outside = tempDir("scanner-outside");
     writeFileSync(join(outside, "a.md"), "# OUTSIDE");
     const root = tmpRoot();
     writeMd(root, "notes/a.md", "# inside");
@@ -167,7 +168,7 @@ describe("readIndexable", () => {
     const fifo = await readIndexable(root3, "b.md", {
       afterOpen: async () => {
         rmSync(join(root3, "b.md"));
-        expect(Bun.spawnSync(["mkfifo", join(root3, "b.md")]).exitCode).toBe(0);
+        makeFifo(join(root3, "b.md"));
       },
     });
     expect(fifo).toBeNull();
@@ -213,7 +214,7 @@ describe("scanVault", () => {
       {
         lookupFingerprint: async () => {
           rmSync(join(root, "a.md"));
-          Bun.spawnSync(["mkfifo", join(root, "a.md")]);
+          makeFifo(join(root, "a.md"));
           return undefined;
         },
       },
@@ -223,7 +224,7 @@ describe("scanVault", () => {
   });
 
   test("a leaf or parent swapped for a symlink after the walk is never followed by the read", async () => {
-    const outside = mkdtempSync(join(tmpdir(), "ob-scanner-outside-"));
+    const outside = tempDir("scanner-outside");
     writeFileSync(join(outside, "a.md"), "# OUTSIDE-CONTENT");
     for (const swap of ["leaf", "parent"] as const) {
       const root = tmpRoot();
@@ -293,7 +294,7 @@ describe("scanVault", () => {
       async (file) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((r) => setTimeout(r, 5));
+        await simulatedLatency(5);
         seen.push(file.relPath);
         inFlight--;
       },
@@ -312,7 +313,7 @@ describe("scanVault", () => {
     await scanVault(root, async () => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((r) => setTimeout(r, 5));
+      await simulatedLatency(5);
       inFlight--;
     });
     expect(maxInFlight).toBeLessThanOrEqual(4);

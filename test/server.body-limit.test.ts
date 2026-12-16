@@ -143,6 +143,7 @@ test("a body larger than the runtime's default gets the envelope, without Conten
     headers: { "content-type": "application/octet-stream" },
     body,
     duplex: "half",
+    keepalive: false,
   } as RequestInit);
   expect(res.status).toBe(413);
   expect(((await res.json()) as { error: { code: string } }).error.code).toBe("payload_too_large");

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type WatcherEvent, startWatcher } from "../../src/indexer/watcher.ts";
+import { tempDir } from "../helpers/tmp.ts";
+import { simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function tmpRoot(): string {
-  return mkdtempSync(join(tmpdir(), "ob-watcher-test-"));
+  return tempDir("watcher-test");
 }
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -26,18 +27,6 @@ function collect(): { events: WatcherEvent[]; on: (e: WatcherEvent) => void } {
   };
 }
 
-async function waitMs(ms: number): Promise<void> {
-  await new Promise<void>((r) => setTimeout(r, ms));
-}
-
-async function waitUntil(predicate: () => boolean, timeoutMs = 3000, pollMs = 25): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitUntil timeout");
-    await waitMs(pollMs);
-  }
-}
-
 describe("startWatcher (real fs)", () => {
   test("ignores hidden directories like .obsidian/", async () => {
     const root = tmpRoot();
@@ -47,8 +36,9 @@ describe("startWatcher (real fs)", () => {
     await w.ready();
     mkdirSync(join(root, ".obsidian"), { recursive: true });
     writeFileSync(join(root, ".obsidian", "workspace.json"), "{}");
-    await waitMs(400);
-    expect(sink.events).toEqual([]);
+    writeFileSync(join(root, "sentinel.md"), "x");
+    await waitFor(() => sink.events.some((e) => e.relPath === "sentinel.md"));
+    expect(sink.events.map((e) => [e.kind, e.relPath])).toEqual([["upsert", "sentinel.md"]]);
   });
 
   test("a non-markdown file is reported as a remove, so any rows it holds are dropped", async () => {
@@ -58,7 +48,7 @@ describe("startWatcher (real fs)", () => {
     cleanup.push(async () => w.stop());
     await w.ready();
     writeFileSync(join(root, "x.txt"), "not md");
-    await waitUntil(() => sink.events.length > 0);
+    await waitFor(() => sink.events.length > 0);
     expect(sink.events.map((e) => [e.kind, e.relPath])).toEqual([["remove", "x.txt"]]);
   });
 
@@ -69,7 +59,7 @@ describe("startWatcher (real fs)", () => {
     cleanup.push(async () => w.stop());
     await w.ready();
     writeFileSync(join(root, "note.md"), "# H");
-    await waitUntil(() => sink.events.length > 0);
+    await waitFor(() => sink.events.length > 0);
     expect(sink.events).toHaveLength(1);
     expect(sink.events[0]?.kind).toBe("upsert");
     expect(sink.events[0]?.relPath).toBe("note.md");
@@ -84,12 +74,15 @@ describe("startWatcher (real fs)", () => {
     const target = join(root, "x.md");
     for (let i = 0; i < 5; i++) {
       writeFileSync(target, `content ${i}`);
-      await waitMs(10);
+      await simulatedLatency(10);
     }
-    await waitUntil(() => sink.events.length > 0, 1000);
-    await waitMs(150);
-    expect(sink.events.length).toBe(1);
-    expect(sink.events[0]?.kind).toBe("upsert");
+    await waitFor(() => sink.events.length > 0);
+    writeFileSync(join(root, "sentinel.md"), "x");
+    await waitFor(() => sink.events.some((e) => e.relPath === "sentinel.md"));
+    expect(sink.events.map((e) => [e.kind, e.relPath])).toEqual([
+      ["upsert", "x.md"],
+      ["upsert", "sentinel.md"],
+    ]);
   });
 
   test("unlink emits a remove event", async () => {
@@ -100,10 +93,10 @@ describe("startWatcher (real fs)", () => {
     await w.ready();
     const f = join(root, "y.md");
     writeFileSync(f, "x");
-    await waitUntil(() => sink.events.length > 0, 2000);
+    await waitFor(() => sink.events.length > 0, 2000);
     sink.events.length = 0;
     unlinkSync(f);
-    await waitUntil(() => sink.events.length > 0, 2000);
+    await waitFor(() => sink.events.length > 0, 2000);
     expect(sink.events[0]?.kind).toBe("remove");
   });
 
@@ -125,7 +118,7 @@ describe("startWatcher (real fs)", () => {
     await w.ready();
     mkdirSync(join(root, "sub"), { recursive: true });
     writeFileSync(join(root, "sub", "z.md"), "x");
-    await waitUntil(() => sink.events.length > 0);
+    await waitFor(() => sink.events.length > 0);
     expect(sink.events[0]?.relPath).toBe("sub/z.md");
   });
 
@@ -144,7 +137,7 @@ describe("startWatcher (real fs)", () => {
     cleanup.push(async () => undefined);
     await w.ready();
     writeFileSync(join(root, "fl.md"), "x");
-    await waitMs(80);
+    await waitFor(() => clock.pending.length > 0);
     expect(sink.events).toEqual([]);
     await w.stop();
     expect(sink.events.length).toBe(1);

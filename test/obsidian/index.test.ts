@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config, SyncWatchdogConfig } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
@@ -13,16 +12,18 @@ import {
 } from "../../src/obsidian/index.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { createFakeWatchdogFs, createPollDriver } from "../helpers/fakeWatchdogFs.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { nextMacrotask } from "../helpers/wait.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });
 
-function makeTmp(prefix = "ob-sup-"): string {
-  return mkdtempSync(join(tmpdir(), prefix));
+function makeTmp(prefix = "sup"): string {
+  return tempDir(prefix);
 }
 
 function buildConfig(over: Partial<Config> = {}): Config {
-  const dataDir = makeTmp("ob-data-");
+  const dataDir = makeTmp("data");
   return {
     obsidianAuthToken: "abc",
     vaults: [{ name: "v", slug: "v" }],
@@ -63,7 +64,7 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
 
 describe("startSupervisor — first start, fresh dir", () => {
   test("creates vault dir, runs sync-status then sync-setup then sync", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const cfg = buildConfig();
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 1 });
@@ -79,7 +80,7 @@ describe("startSupervisor — first start, fresh dir", () => {
       spawner: sp,
       sleep: noSleep,
       xdgConfigHome: xdg,
-      homeDir: makeTmp("ob-home-"),
+      homeDir: makeTmp("home"),
     });
 
     const initialList = sup.list();
@@ -100,7 +101,7 @@ describe("startSupervisor — first start, fresh dir", () => {
   });
 
   test("skips setup when sync-status returns 0", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const cfg = buildConfig();
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 0 });
@@ -115,7 +116,7 @@ describe("startSupervisor — first start, fresh dir", () => {
       spawner: sp,
       sleep: noSleep,
       xdgConfigHome: xdg,
-      homeDir: makeTmp("ob-home-"),
+      homeDir: makeTmp("home"),
     });
 
     await waitForCalls(sp, 2);
@@ -127,7 +128,7 @@ describe("startSupervisor — first start, fresh dir", () => {
 
 describe("startSupervisor — bootstrap", () => {
   test("AuthMissingError propagates when no token", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const cfg = buildConfig({ obsidianAuthToken: "abc" });
     const sp = createFakeSpawner();
     let err: unknown;
@@ -137,7 +138,7 @@ describe("startSupervisor — bootstrap", () => {
         spawner: sp,
         sleep: noSleep,
         xdgConfigHome: xdg,
-        homeDir: makeTmp("ob-home-"),
+        homeDir: makeTmp("home"),
       });
     } catch (e) {
       err = e;
@@ -154,12 +155,18 @@ describe("startSupervisor — bootstrap", () => {
       resolveSync = r;
     });
     sp.enqueue({ exitWhen: syncExit });
+    const xdg = makeTmp("xdg");
     const sup = await startSupervisor(cfg, {
       logger: silentLog,
       spawner: sp,
       sleep: noSleep,
       skipAuthBootstrap: true,
+      xdgConfigHome: xdg,
+      homeDir: makeTmp("home"),
     });
+    await waitForCalls(sp, 2);
+    expect(sp.calls.map((c) => c.args[0])).toEqual(["sync-status", "sync"]);
+    expect(readdirSync(xdg)).toEqual([]);
     resolveSync(0);
     await sup.stop();
   });
@@ -178,8 +185,8 @@ describe("startSupervisor — bootstrap", () => {
       logger: silentLog,
       spawner: sp,
       sleep: noSleep,
-      xdgConfigHome: makeTmp("ob-xdg-"),
-      homeDir: makeTmp("ob-home-"),
+      xdgConfigHome: makeTmp("xdg"),
+      homeDir: makeTmp("home"),
       authFs: {
         mkdir: async () => undefined,
         readFile: async () => {
@@ -454,6 +461,110 @@ describe("startSupervisor — failure paths", () => {
   });
 });
 
+describe("Supervisor stop during startup", () => {
+  const twoVaults = (): Config =>
+    buildConfig({
+      vaults: [
+        { name: "one", slug: "one" },
+        { name: "two", slug: "two" },
+      ],
+      syncConfigEnv: { mode: "bidirectional" },
+    });
+
+  async function stopWhile(
+    hangOn: (call: { args: readonly string[] }) => boolean,
+    calls: number,
+  ): Promise<string[]> {
+    const cfg = twoVaults();
+    let finish!: (code: number) => void;
+    const hung = new Promise<number>((r) => {
+      finish = r;
+    });
+    const sp = createFakeSpawner({ defaultHandle: { exitCode: 0 } });
+    for (let i = 0; i < 50; i++) {
+      sp.enqueue((call) => {
+        if (hangOn(call)) return { exitWhen: hung };
+        if (call.args[0] !== "sync") return { exitCode: 0 };
+        let exit!: (code: number) => void;
+        const exited = new Promise<number>((r) => {
+          exit = r;
+        });
+        return { exitWhen: exited, onKill: () => exit(0) };
+      });
+    }
+    const sup = await startSupervisor(cfg, {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+    });
+    await waitForCalls(sp, calls);
+    const stopped = sup.stop();
+    finish(0);
+    await stopped;
+    return sp.calls.map(
+      (c) => `${c.args[0]} ${c.args[c.args.indexOf("--path") + 1]?.split("/").at(-1)}`,
+    );
+  }
+
+  async function stopDuringMkdir(fails: boolean): Promise<string[]> {
+    const sp = createFakeSpawner();
+    const made: string[] = [];
+    let entered!: () => void;
+    const inMkdir = new Promise<void>((r) => {
+      entered = r;
+    });
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => {
+      finish = r;
+    });
+    const sup = await startSupervisor(twoVaults(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      mkdir: async (path) => {
+        made.push(String(path).split("/").at(-1) as string);
+        entered();
+        await gate;
+        if (fails) throw new Error("mkdir failed");
+      },
+    });
+    await inMkdir;
+    const stopped = sup.stop();
+    finish();
+    await stopped;
+    return [...made.map((m) => `mkdir ${m}`), ...sp.calls.map((c) => c.args.join(" "))];
+  }
+
+  test("a stop while the first vault's folder is created starts nothing", async () => {
+    expect(await stopDuringMkdir(false)).toEqual(["mkdir one"]);
+  });
+
+  test("a stop while the first vault's folder fails to be created starts nothing", async () => {
+    expect(await stopDuringMkdir(true)).toEqual(["mkdir one"]);
+  });
+
+  test("a stop while the first vault checks its setup starts nothing more", async () => {
+    expect(await stopWhile((c) => c.args[0] === "sync-status", 1)).toEqual(["sync-status one"]);
+  });
+
+  test("a stop while the first vault applies its sync config starts nothing more", async () => {
+    expect(await stopWhile((c) => c.args[0] === "sync-config", 2)).toEqual([
+      "sync-status one",
+      "sync-config one",
+    ]);
+  });
+
+  test("a stop while the second vault checks its setup leaves it unstarted", async () => {
+    const out = await stopWhile(
+      (c) => c.args[0] === "sync-status" && String(c.args[2]).endsWith("/two"),
+      4,
+    );
+    expect(out.filter((c) => c.endsWith(" two"))).toEqual(["sync-status two"]);
+  });
+});
+
 describe("Supervisor public surface", () => {
   test("list and get reflect every configured vault", async () => {
     const cfg = buildConfig({
@@ -503,9 +614,11 @@ describe("Supervisor public surface", () => {
     const exitWhen = new Promise<number>((r) => {
       resolveExit = r;
     });
+    const signals: { sig: NodeJS.Signals; at: number }[] = [];
     sp.enqueue({
       exitWhen,
       onKill: (sig) => {
+        signals.push({ sig, at: performance.now() });
         if (sig === "SIGKILL") resolveExit(137);
       },
     });
@@ -515,10 +628,42 @@ describe("Supervisor public surface", () => {
       spawner: sp,
       sleep: noSleep,
       skipAuthBootstrap: true,
-      stopGraceMs: 5,
+      stopGraceMs: 50,
     });
     await waitForCalls(sp, 2);
     await sup.stop();
+    expect(signals.map((s) => s.sig)).toEqual(["SIGTERM", "SIGKILL"]);
+    expect((signals[1]?.at ?? 0) - (signals[0]?.at ?? 0)).toBeGreaterThanOrEqual(49);
+  });
+
+  test("a child that exits on SIGTERM within the grace period gets no SIGKILL", async () => {
+    const cfg = buildConfig();
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 0 });
+    let resolveExit!: (n: number) => void;
+    const exitWhen = new Promise<number>((r) => {
+      resolveExit = r;
+    });
+    const signals: NodeJS.Signals[] = [];
+    sp.enqueue({
+      exitWhen,
+      onKill: (sig) => {
+        signals.push(sig);
+        if (sig === "SIGTERM") resolveExit(0);
+      },
+    });
+    const sup = await startSupervisor(cfg, {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      stopGraceMs: 5_000,
+    });
+    await waitForCalls(sp, 2);
+    const started = performance.now();
+    await sup.stop();
+    expect(signals).toEqual(["SIGTERM"]);
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   test("a child that ignores SIGTERM is force-killed without logging the password", async () => {
@@ -557,14 +702,19 @@ describe("Supervisor public surface", () => {
     const sp = createFakeSpawner();
     const raised = new AbortController();
     raised.abort();
+    const made: string[] = [];
     const sup = await startSupervisor(buildConfig(), {
       logger: silentLog,
       spawner: sp,
       sleep: noSleep,
       skipAuthBootstrap: true,
+      mkdir: async (path) => {
+        made.push(path);
+      },
       signal: raised.signal,
     });
-    await Bun.sleep(20);
+    await nextMacrotask();
+    expect(made).toEqual([]);
     expect(sp.calls).toHaveLength(0);
     await sup.stop();
   });
@@ -580,7 +730,9 @@ describe("Supervisor public surface", () => {
         throw new Error("nope");
       },
     });
+    await waitFor(() => sup.get("v")?.state === "failed", "vault failed");
     await sup.stop();
+    expect(sup.get("v")?.state).toBe("failed");
   });
 });
 
@@ -603,6 +755,12 @@ describe("startSupervisor — defaults", () => {
       setupBackoff: { initialMs: 1, factor: 1, capMs: 1, maxAttempts: 3 },
     });
     await waitForCalls(sp, 4);
+    expect(sp.calls.map((c) => c.args[0])).toEqual([
+      "sync-status",
+      "sync-setup",
+      "sync-setup",
+      "sync",
+    ]);
     resolveSync(0);
     await sup.stop();
   });
@@ -623,6 +781,9 @@ describe("startSupervisor — defaults", () => {
       skipAuthBootstrap: true,
     });
     await waitForCalls(sp, 2);
+    const vaultPath = join(cfg.dataDir, "vaults", "v");
+    expect(statSync(vaultPath).isDirectory()).toBe(true);
+    expect(statSync(vaultPath).mode & 0o777).toBe(0o700);
     resolveSync(0);
     await sup.stop();
   });
@@ -830,7 +991,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   }
 
   test("derives the sync directory from XDG_CONFIG_HOME even when auth bootstrap is skipped", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const driver = createPollDriver();
     const seen: string[] = [];
     const fs = createFakeWatchdogFs();
@@ -845,7 +1006,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
       logger: silentLog,
       sleep: driver.sleep,
       xdgConfigHome: xdg,
-      homeDir: makeTmp("ob-home-"),
+      homeDir: makeTmp("home"),
       skipAuthBootstrap: true,
       watchdogFs: fs,
     });
@@ -856,7 +1017,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   });
 
   test("falls back to <HOME>/.config when XDG_CONFIG_HOME is unset", async () => {
-    const home = makeTmp("ob-home-");
+    const home = makeTmp("home");
     const driver = createPollDriver();
     const seen: string[] = [];
     const fs = createFakeWatchdogFs();
@@ -941,9 +1102,9 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   });
 
   test("resolves and tails a real sync log through the default filesystem surface", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const driver = createPollDriver();
-    const cfgDataDir = makeTmp("ob-data-");
+    const cfgDataDir = makeTmp("data");
     const vaultPath = join(cfgDataDir, "vaults", "v");
     const syncEntry = join(xdg, "obsidian-headless", "sync", "abc");
     mkdirSync(syncEntry, { recursive: true });
@@ -964,7 +1125,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
         logger,
         sleep: driver.sleep,
         xdgConfigHome: xdg,
-        homeDir: makeTmp("ob-home-"),
+        homeDir: makeTmp("home"),
         skipAuthBootstrap: true,
       },
       { dataDir: cfgDataDir },
@@ -985,7 +1146,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   });
 
   test("a fully-disabled watchdog reports disabled on every vault and never polls", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const fs = createFakeWatchdogFs();
     const seen: string[] = [];
     Object.assign(fs, {
@@ -1000,7 +1161,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
         logger: silentLog,
         sleep: noSleep,
         xdgConfigHome: xdg,
-        homeDir: makeTmp("ob-home-"),
+        homeDir: makeTmp("home"),
         skipAuthBootstrap: true,
         watchdogFs: fs,
       },
@@ -1017,9 +1178,9 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
   });
 
   test("the per-poll tail cap can be overridden through supervisor deps", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const driver = createPollDriver();
-    const cfgDataDir = makeTmp("ob-data-");
+    const cfgDataDir = makeTmp("data");
     const vaultPath = join(cfgDataDir, "vaults", "v");
     const syncEntry = join(xdg, "obsidian-headless", "sync", "abc");
     mkdirSync(syncEntry, { recursive: true });
@@ -1047,7 +1208,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
         logger,
         sleep: driver.sleep,
         xdgConfigHome: xdg,
-        homeDir: makeTmp("ob-home-"),
+        homeDir: makeTmp("home"),
         skipAuthBootstrap: true,
         watchdogMaxTailBytes: 16,
       },
@@ -1073,8 +1234,8 @@ describe("startSupervisor — opt-in restart ceilings from Config.syncHealth", (
         logger: silentLog,
         spawner: sp,
         sleep: noSleep,
-        xdgConfigHome: makeTmp("ob-xdg-"),
-        homeDir: makeTmp("ob-home-"),
+        xdgConfigHome: makeTmp("xdg"),
+        homeDir: makeTmp("home"),
         skipAuthBootstrap: true,
       },
     );
@@ -1087,9 +1248,9 @@ describe("startSupervisor — opt-in restart ceilings from Config.syncHealth", (
   });
 
   test("OB_SYNC_MAX_STALL_KILLS reaches the child: 1 stall kill fails the vault", async () => {
-    const xdg = makeTmp("ob-xdg-");
+    const xdg = makeTmp("xdg");
     const driver = createPollDriver();
-    const cfgDataDir = makeTmp("ob-data-");
+    const cfgDataDir = makeTmp("data");
     const syncEntry = join(xdg, "obsidian-headless", "sync", "abc");
     mkdirSync(syncEntry, { recursive: true });
     writeFileSync(
@@ -1119,7 +1280,7 @@ describe("startSupervisor — opt-in restart ceilings from Config.syncHealth", (
         sleep: driver.sleep,
         now: driver.now,
         xdgConfigHome: xdg,
-        homeDir: makeTmp("ob-home-"),
+        homeDir: makeTmp("home"),
         skipAuthBootstrap: true,
       },
     );
@@ -1290,13 +1451,14 @@ describe("startSupervisor — a stop while the auth bootstrap waits", () => {
       signal: stop.signal,
     });
     await auth.reached;
+    const began = performance.now();
     stop.abort();
-    const sup = await Promise.race([starting, Bun.sleep(1_000).then(() => null)]);
-    expect(sup).not.toBeNull();
+    const sup = await starting;
+    expect(performance.now() - began).toBeLessThan(1_000);
     auth.finish();
-    await Bun.sleep(20);
+    await nextMacrotask();
     expect(sp.calls).toHaveLength(0);
-    await sup?.stop();
+    await sup.stop();
   });
 
   test("a bootstrap that fails after the stop raises nothing", async () => {
@@ -1318,13 +1480,14 @@ describe("startSupervisor — a stop while the auth bootstrap waits", () => {
         signal: stop.signal,
       });
       await auth.reached;
+      const began = performance.now();
       stop.abort();
-      const sup = await Promise.race([starting, Bun.sleep(1_000).then(() => null)]);
-      expect(sup).not.toBeNull();
+      const sup = await starting;
+      expect(performance.now() - began).toBeLessThan(1_000);
       auth.fail(new Error("EACCES: token dir"));
-      await Bun.sleep(20);
+      await nextMacrotask();
       expect(unhandled).toEqual([]);
-      await sup?.stop();
+      await sup.stop();
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
@@ -1392,11 +1555,9 @@ describe("startSupervisor — a stop while a vault directory is being created", 
       },
     });
     await reached;
-    const stopped = await Promise.race([
-      sup.stop().then(() => "stopped" as const),
-      Bun.sleep(1_000).then(() => "waiting" as const),
-    ]);
-    expect(stopped).toBe("stopped");
+    const began = performance.now();
+    await sup.stop();
+    expect(performance.now() - began).toBeLessThan(1_000);
     expect(sp.calls).toHaveLength(0);
   });
 });

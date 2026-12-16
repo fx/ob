@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AuthMissingError,
@@ -8,9 +7,10 @@ import {
   ensureAuthToken,
   resolveAuthTokenPath,
 } from "../../src/obsidian/bootstrap.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 function makeTmp(): string {
-  return mkdtempSync(join(tmpdir(), "ob-bootstrap-"));
+  return tempDir("bootstrap");
 }
 
 describe("resolveAuthTokenPath", () => {

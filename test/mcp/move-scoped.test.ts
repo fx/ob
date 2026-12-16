@@ -6,7 +6,7 @@ import type { McpRoutesDeps } from "../../src/mcp/index.ts";
 import { scopeDeps } from "../../src/mcp/scope.ts";
 import { copyPath } from "../../src/vault/copy.ts";
 import { appendFile, patchFile, writeFile } from "../../src/vault/files.ts";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { type VaultFixture, makeVaultFixture } from "../vault/helpers.ts";
@@ -106,38 +106,42 @@ describe("one lock per file, scoped or not", () => {
     put(fx.root, "agents/a/x.md", "alpha");
     const deps = scoped(fx, "agents/a");
     let release!: () => void;
+    const key = pathLockKey(fx.root, vaultPath("agents/a/x.md"));
     const held = withPathLock(
-      pathLockKey(fx.root, vaultPath("agents/a/x.md")),
+      key,
       () =>
         new Promise<void>((r) => {
           release = r;
         }),
     );
+    const patchQueued = nextWaiter(key);
     let patched = false;
     const patch = patchFile(deps, fx.slug, "x.md", { edits: [{ old: "alpha", new: "beta" }] }).then(
       () => {
         patched = true;
       },
     );
-    await new Promise((r) => setTimeout(r, 20));
+    await patchQueued;
     expect(patched).toBe(false);
     release();
     await Promise.all([held, patch]);
     let release2!: () => void;
+    const key2 = pathLockKey(join(fx.root, "agents", "a"), vaultPath("x.md"));
     const held2 = withPathLock(
-      pathLockKey(join(fx.root, "agents", "a"), vaultPath("x.md")),
+      key2,
       () =>
         new Promise<void>((r) => {
           release2 = r;
         }),
     );
+    const moveQueued = nextWaiter(key2);
     let moved = false;
     const mv = movePath(fx.deps, fx.slug, "agents/a/x.md", { destination: "agents/a/y.md" }).then(
       () => {
         moved = true;
       },
     );
-    await new Promise((r) => setTimeout(r, 20));
+    await moveQueued;
     expect(moved).toBe(false);
     release2();
     await Promise.all([held2, mv]);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
-import { VaultChild } from "../../src/obsidian/child.ts";
+import { DEFAULT_CRASH_LOOP, VaultChild } from "../../src/obsidian/child.ts";
 import { DISABLED_SYNC_WATCHDOG } from "../../src/obsidian/watchdog.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import {
@@ -34,6 +34,7 @@ function seed(fs: FakeWatchdogFs, dir: string, log = ""): string {
 describe("VaultChild — watchdog absent", () => {
   test("reports a fully-formed disabled watchdog before anything is spawned", () => {
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: createFakeSpawner(),
       logger: silentLog,
       now: () => 0,
@@ -61,6 +62,7 @@ describe("VaultChild — watchdog absent", () => {
       }),
     });
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -100,6 +102,7 @@ describe("VaultChild — watchdog wired", () => {
       }),
     });
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger,
       now: driver.now,
@@ -152,6 +155,7 @@ describe("VaultChild — watchdog wired", () => {
       }),
     });
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger,
       now: driver.now,

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPdfFixture } from "../helpers/loadPdfFixture.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 import { makeHttpFixture, waitFor } from "./helpers.ts";
 
@@ -611,11 +612,10 @@ describe("POST /v1/vaults/:slug/search", () => {
 
 describe("server-error logging branch", () => {
   test("a thrown non-typed Error in a route is logged at error and surfaced as 500", async () => {
-    const { mkdtempSync, mkdirSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
+    const { mkdirSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { buildHttpApp } = await import("../../src/http/index.ts");
-    const dataDir = mkdtempSync(join(tmpdir(), "ob-err500-"));
+    const dataDir = tempDir("err500");
     mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
     const fakeIndexer = {
       list: () => [

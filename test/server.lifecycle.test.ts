@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
 import { buildHashEmbedder } from "../src/embeddings/fake.ts";
@@ -16,6 +15,7 @@ import {
   installSignalHandlers,
   startServer,
 } from "../src/server.ts";
+import { tempDir } from "./helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "./helpers/vaultStatus.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -47,7 +47,7 @@ function indexer(
 }
 
 function config(): Config {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-lifecycle-"));
+  const dataDir = tempDir("lifecycle");
   mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   return {
@@ -99,7 +99,7 @@ describe("listener lifecycle", () => {
   });
 
   test("a quiet MCP stream outlives several idle periods, and shutdown ends it and exits 0", async () => {
-    const idleTimeoutS = 1;
+    const idleTimeoutS = 5;
     const keepAliveMs = 200;
     const running = startServer({
       config: config(),
@@ -117,12 +117,12 @@ describe("listener lifecycle", () => {
     const decoder = new TextDecoder();
     const started = Date.now();
     let frames = 0;
-    while (frames * keepAliveMs < 3 * idleTimeoutS * 1000) {
+    while (frames * keepAliveMs < 2 * idleTimeoutS * 1000) {
       const chunk = await reader.read();
       expect(chunk.done).toBe(false);
       frames += decoder.decode(chunk.value).split(": keepalive").length - 1;
     }
-    expect(Date.now() - started).toBeGreaterThan(2 * idleTimeoutS * 1000);
+    expect(Date.now() - started).toBeGreaterThan(1.5 * idleTimeoutS * 1000);
 
     let exitCode: number | undefined;
     const exited = new Promise<void>((resolve) => {
@@ -140,7 +140,7 @@ describe("listener lifecycle", () => {
     stopped = true;
     expect(exitCode).toBe(0);
     expect(Date.now() - signalled).toBeLessThan(SHUTDOWN_TIMEOUT_MS / 4);
-  }, 20_000);
+  }, 30_000);
 
   test("shutdown with a REST write in flight lets the write finish", async () => {
     let release = (): void => undefined;

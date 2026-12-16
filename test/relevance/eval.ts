@@ -1,12 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
 
 export interface EvalQuery {
   readonly query: string;
@@ -128,19 +129,11 @@ function makeConfig(dataDir: string): Config {
   };
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
-}
-
 export async function runEval(
   queries: readonly EvalQuery[],
   opts: { embedder?: Embedder } = {},
 ): Promise<EvalMetrics> {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-eval-"));
+  const dataDir = tempDir("eval");
   const root = join(dataDir, "vaults", "v");
   mkdirSync(root, { recursive: true });
   for (const f of FIXTURE_FILES) {

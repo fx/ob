@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { promises as fs, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { promises as fs, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
@@ -8,6 +7,7 @@ import { buildHttpApp } from "../../src/http/index.ts";
 import type { Indexer, IndexerStatus } from "../../src/indexer/index.ts";
 import type { Logger } from "../../src/log.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -27,7 +27,7 @@ interface FolderHttpFixture {
 }
 
 function makeFixture(label: string): FolderHttpFixture {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-${label}-`));
+  const dataDir = tempDir(label);
   const slug = "v";
   const vaultRoot = join(dataDir, "vaults", slug);
   mkdirSync(vaultRoot, { recursive: true });
