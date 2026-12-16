@@ -219,6 +219,64 @@ describe("store upkeep", () => {
     expect(countBytes(tableDir(dataDir, "v"))).toBeLessThan(firstWrite * 10);
   }, 60_000);
 
+  test("a reopened store with an old burst and no new commit shrinks after its startup upkeep", async () => {
+    const dataDir = tmpDir("reopen");
+    const retentionMs = 6_000;
+    const cutoffSlackMs = (retentionMs * UPKEEP_CUTOFF_SLACK_MS) / UPKEEP_RETENTION_MS;
+    const upkeep = { commitInterval: 1_000_000, retentionMs, cutoffSlackMs };
+    const writer = await openStore(dataDir, upkeep);
+    await writer.upsert("note.md", noteRows("note.md", 10, 0));
+    const firstWrite = countBytes(tableDir(dataDir, "v"));
+    const start = Date.now();
+    for (let gen = 1; gen < 20; gen++) {
+      await writer.upsert("note.md", noteRows("note.md", 10, gen));
+    }
+    expect(Date.now() - start).toBeLessThan(cutoffSlackMs);
+    await writer.close();
+    expect(countManifests(dataDir, "v")).toBeGreaterThanOrEqual(20);
+
+    const { connect, running } = optimizeSpy((run) => run());
+    const store = await openStore(dataDir, upkeep, { connect });
+    await store.upkeep?.();
+    await waitFor(
+      () => countManifests(dataDir, "v") <= 5 && running() === 0,
+      retentionMs * 3,
+    ).catch(() => undefined);
+    await store.close();
+    expect(countManifests(dataDir, "v")).toBeLessThanOrEqual(5);
+    expect(countBytes(tableDir(dataDir, "v"))).toBeLessThan(firstWrite * 10);
+  }, 60_000);
+
+  test("a failed quiet run is tried again without a new commit", async () => {
+    const dataDir = tmpDir("quiet-retry");
+    const { logger, lines } = capturing();
+    const { connect, running } = optimizeSpy((run, call) =>
+      call === 1 ? Promise.reject(new Error("optimize exploded")) : run(),
+    );
+    const retentionMs = 6_000;
+    const cutoffSlackMs = (retentionMs * UPKEEP_CUTOFF_SLACK_MS) / UPKEEP_RETENTION_MS;
+    const store = await openStore(
+      dataDir,
+      { commitInterval: 1_000_000, retentionMs, cutoffSlackMs },
+      { connect, logger },
+    );
+    await store.upsert("note.md", noteRows("note.md", 10, 0));
+    const firstWrite = countBytes(tableDir(dataDir, "v"));
+    const start = Date.now();
+    for (let gen = 1; gen < 20; gen++) {
+      await store.upsert("note.md", noteRows("note.md", 10, gen));
+    }
+    expect(Date.now() - start).toBeLessThan(cutoffSlackMs);
+    await waitFor(
+      () => countManifests(dataDir, "v") <= 5 && running() === 0,
+      retentionMs * 4,
+    ).catch(() => undefined);
+    await store.close();
+    expect(lines.filter((l) => l.msg === "indexer: store upkeep failed")).toHaveLength(1);
+    expect(countManifests(dataDir, "v")).toBeLessThanOrEqual(5);
+    expect(countBytes(tableDir(dataDir, "v"))).toBeLessThan(firstWrite * 10);
+  }, 60_000);
+
   test("searches and writes running during upkeep all succeed and return full results", async () => {
     const dataDir = tmpDir("concurrent");
     const { connect, calls } = optimizeSpy((run) => run());

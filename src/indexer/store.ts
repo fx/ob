@@ -373,7 +373,7 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
   const cutoffSlackMs = opts.upkeep?.cutoffSlackMs ?? UPKEEP_CUTOFF_SLACK_MS;
   let commitsSinceUpkeep = 0;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingUpkeep: Promise<void> | undefined;
+  let pendingUpkeep: Promise<boolean> | undefined;
   let closed = false;
 
   async function runUpkeep(mark: boolean): Promise<void> {
@@ -384,14 +384,18 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
     await table.optimize({ cleanupOlderThan: new Date(cutoff - cutoffSlackMs) });
   }
 
-  function upkeep(mark = false): Promise<void> {
+  function upkeep(mark = false): Promise<boolean> {
     commitsSinceUpkeep = 0;
-    const run = buildIndexSerialised(() => runUpkeep(mark)).catch((e: unknown) => {
-      opts.logger?.warn("indexer: store upkeep failed", {
-        vault: opts.slug,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    });
+    const run = buildIndexSerialised(() => runUpkeep(mark)).then(
+      () => true,
+      (e: unknown) => {
+        opts.logger?.warn("indexer: store upkeep failed", {
+          vault: opts.slug,
+          error: e instanceof Error ? e.message : String(e),
+        });
+        return false;
+      },
+    );
     pendingUpkeep = run;
     void run.then(() => {
       if (pendingUpkeep === run) pendingUpkeep = undefined;
@@ -402,10 +406,10 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
   function scheduleQuietRun(delayMs: number, followUp: boolean): void {
     idleTimer = setTimeout(() => {
       idleTimer = undefined;
-      const run = upkeep(followUp);
-      if (!followUp) return;
-      void run.then(() => {
-        if (!closed && idleTimer === undefined) scheduleQuietRun(retentionMs, false);
+      void upkeep(followUp).then((ok) => {
+        if (closed || idleTimer !== undefined) return;
+        if (!ok) scheduleQuietRun(retentionMs, true);
+        else if (followUp) scheduleQuietRun(retentionMs, false);
       });
     }, delayMs);
     idleTimer.unref();
@@ -649,7 +653,10 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       }
       return out;
     },
-    upkeep: () => upkeep(),
+    async upkeep(): Promise<void> {
+      await upkeep();
+      if (!closed && idleTimer === undefined) scheduleQuietRun(2 * cutoffSlackMs, true);
+    },
     close(): void | Promise<void> {
       closed = true;
       if (idleTimer !== undefined) clearTimeout(idleTimer);
