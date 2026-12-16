@@ -30,13 +30,22 @@ export function removeTempDirs(): void {
   }
 }
 
+function entriesOf(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+}
+
 export function lanceScratchSweeper(): () => void {
   const before = new Set(readdirSync(tmpdir()));
   return (): void => {
     for (const entry of readdirSync(tmpdir())) {
       if (before.has(entry) || !entry.startsWith(".tmp")) continue;
       const dir = join(tmpdir(), entry);
-      if (readdirSync(dir).some((f) => f.startsWith("shuffle_"))) {
+      if (entriesOf(dir).some((f) => f.startsWith("shuffle_"))) {
         rmSync(dir, { recursive: true, force: true });
       }
     }
