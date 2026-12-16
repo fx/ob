@@ -63,10 +63,31 @@ function sourceFiles(root: string): string[] {
     .sort();
 }
 
-const transpiler = new Bun.Transpiler({ loader: "ts" });
+type Loader = "ts" | "tsx" | "js" | "jsx";
 
-function transpilesToNothing(abs: string): boolean {
-  return transpiler.transformSync(readFileSync(abs, "utf8")).trim() === "";
+const transpilers: Record<Loader, InstanceType<typeof Bun.Transpiler>> = {
+  ts: new Bun.Transpiler({ loader: "ts" }),
+  tsx: new Bun.Transpiler({ loader: "tsx" }),
+  js: new Bun.Transpiler({ loader: "js" }),
+  jsx: new Bun.Transpiler({ loader: "jsx" }),
+};
+
+function loaderFor(file: string): Loader {
+  if (file.endsWith(".tsx")) return "tsx";
+  if (file.endsWith(".jsx")) return "jsx";
+  if (/\.[mc]?js$/.test(file)) return "js";
+  return "ts";
+}
+
+function unloadedGap(root: string, file: string): string | null {
+  let output: string;
+  try {
+    output = transpilers[loaderFor(file)].transformSync(readFileSync(join(root, file), "utf8"));
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    return `${file}: not loaded by any test, and it does not transpile: ${reason}`;
+  }
+  return output.trim() === "" ? null : `${file}: not loaded by any test`;
 }
 
 function fail(msg: string): never {
@@ -89,9 +110,9 @@ if (srcStats.length === 0) {
 const failures: string[] = [];
 const reported = new Set(srcStats.map((s) => s.file));
 for (const file of sourceFiles(root)) {
-  if (!reported.has(file) && !transpilesToNothing(join(root, file))) {
-    failures.push(`${file}: not loaded by any test`);
-  }
+  if (reported.has(file)) continue;
+  const gap = unloadedGap(root, file);
+  if (gap !== null) failures.push(gap);
 }
 for (const s of srcStats) {
   if (s.linesFound === 0) {

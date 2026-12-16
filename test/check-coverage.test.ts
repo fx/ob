@@ -72,6 +72,48 @@ describe("check-coverage", () => {
     });
   }
 
+  for (const ext of ["tsx", "jsx"]) {
+    test(`an unloaded .${ext} file with JSX fails the check and is named`, () => {
+      const root = project(
+        {
+          "src/loaded.ts": "export const a = 1;\n",
+          [`src/view.${ext}`]: "export function View() {\n  return <div>hi</div>;\n}\n",
+        },
+        [record("src/loaded.ts", 1, 1)],
+      );
+      const out = check(root);
+      expect(out.code).toBe(1);
+      expect(out.stderr).toBe(`[check-coverage] src/view.${ext}: not loaded by any test\n`);
+    });
+  }
+
+  test("a .tsx file that holds only types needs no test", () => {
+    const root = project(
+      {
+        "src/loaded.ts": "export const a = 1;\n",
+        "src/props.tsx":
+          'import type { X } from "./x.ts";\nexport interface Props extends X {\n  readonly children: unknown;\n}\nexport type P = Props;\n',
+      },
+      [record("src/loaded.ts", 1, 1)],
+    );
+    expect(check(root)).toEqual({ code: 0, stderr: "" });
+  });
+
+  test("an unloaded file that does not transpile fails the check and is named", () => {
+    const root = project(
+      {
+        "src/loaded.ts": "export const a = 1;\n",
+        "src/broken.ts": "export function b( {\n",
+      },
+      [record("src/loaded.ts", 1, 1)],
+    );
+    const out = check(root);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toStartWith(
+      "[check-coverage] src/broken.ts: not loaded by any test, and it does not transpile:",
+    );
+  });
+
   test("declaration files need no test, whatever their module kind", () => {
     const root = project(
       {
