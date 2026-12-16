@@ -157,7 +157,7 @@ function main(argv: readonly string[]): void {
   }
 
   console.error(
-    "usage: bun test/mutation.ts modules | run <module> [stryker args] | check <module> [report]",
+    "usage: bun --no-env-file test/mutation.ts modules | run <module> [stryker args] | check <module> [report]",
   );
   process.exit(2);
 }

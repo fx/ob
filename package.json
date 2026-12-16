@@ -10,7 +10,7 @@
     "dev": "bun --watch src/server.ts",
     "start": "bun src/server.ts",
     "test": "bun test --no-env-file --parallel --randomize --timeout 8000",
-    "test:cov": "tmp=$(mktemp -d) && trap 'rm -rf \"$tmp\"' EXIT && bun=$(command -v bun) && TMPDIR=\"$tmp\" PATH=/nonexistent \"$bun\" test --no-env-file --coverage --parallel --randomize --timeout 8000 && bun test/check-coverage.ts && bun test/check-tmpdir.ts \"$tmp\"",
+    "test:cov": "tmp=$(mktemp -d) && trap 'rm -rf \"$tmp\"' EXIT && bun=$(command -v bun) && TMPDIR=\"$tmp\" PATH=/nonexistent \"$bun\" test --no-env-file --coverage --parallel --randomize --timeout 8000 && bun --no-env-file test/check-coverage.ts && bun --no-env-file test/check-tmpdir.ts \"$tmp\"",
     "typecheck": "tsc --noEmit",
     "lint": "biome check && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && bun run lint:sleeps && bun run lint:tempdirs && hadolint Dockerfile",
     "lint:fix": "biome check --write && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && bun run lint:sleeps && bun run lint:tempdirs && hadolint Dockerfile",

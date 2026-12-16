@@ -77,7 +77,7 @@ function fail(msg: string): never {
 const lcovPath = resolve(process.argv[2] ?? "coverage/lcov.info");
 const root = resolve(process.argv[3] ?? ".");
 if (!existsSync(lcovPath)) {
-  fail(`lcov report not found at ${lcovPath}; run \`bun test --coverage\` first`);
+  fail(`lcov report not found at ${lcovPath}; run \`bun run test:cov\` first`);
 }
 
 const stats = parseLcov(readFileSync(lcovPath, "utf8"));

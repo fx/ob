@@ -23,7 +23,7 @@ jobs:
           bun-version: 1.4.4
 
       - id: list
-        run: echo "modules=$(bun test/mutation.ts modules)" >> "$GITHUB_OUTPUT"
+        run: echo "modules=$(bun --no-env-file test/mutation.ts modules)" >> "$GITHUB_OUTPUT"
 
   mutate:
     needs: modules
@@ -55,7 +55,7 @@ jobs:
       - run: bun install --frozen-lockfile
 
       - name: Mutate and check the floor
-        run: bun test/mutation.ts run "${{ matrix.module }}"
+        run: bun --no-env-file test/mutation.ts run "${{ matrix.module }}"
 
       - name: Save the mutation report
         if: always()

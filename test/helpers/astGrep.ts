@@ -11,7 +11,7 @@ export function astGrepLauncher(bin: string = AST_GREP_BIN): string[] {
   } finally {
     closeSync(fd);
   }
-  return head[0] === 0x23 && head[1] === 0x21 ? [process.execPath, bin] : [bin];
+  return head[0] === 0x23 && head[1] === 0x21 ? [process.execPath, "--no-env-file", bin] : [bin];
 }
 
 export function astGrep(args: readonly string[], cwd: string) {

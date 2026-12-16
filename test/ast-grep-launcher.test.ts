@@ -4,11 +4,28 @@ import { join } from "node:path";
 import { AST_GREP_BIN, astGrep, astGrepLauncher } from "./helpers/astGrep.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
-test("a JavaScript shim runs through the test's own Bun", () => {
-  const shim = join(tempDir("ast-grep-shim"), "ast-grep");
-  writeFileSync(shim, "#!/usr/bin/env node\nconsole.log('shim');\n");
-  expect(astGrepLauncher(shim)).toEqual([process.execPath, shim]);
-});
+test("a JavaScript shim runs through the test's own Bun, without .env", async () => {
+  const dir = tempDir("ast-grep-shim");
+  const shim = join(dir, "ast-grep");
+  writeFileSync(join(dir, ".env"), "OB_PLANTED_ENV=from-dotenv\n");
+  writeFileSync(shim, "#!/usr/bin/env node\nconsole.log(String(process.env.OB_PLANTED_ENV));\n");
+  expect(astGrepLauncher(shim)).toEqual([process.execPath, "--no-env-file", shim]);
+  const run = async (cmd: string[]): Promise<string> => {
+    const proc = Bun.spawn(cmd, {
+      cwd: dir,
+      env: { PATH: "/nonexistent", HOME: dir, TMPDIR: dir },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    return out.trim();
+  };
+  expect(await Promise.all([run(astGrepLauncher(shim)), run([process.execPath, shim])])).toEqual([
+    "undefined",
+    "from-dotenv",
+  ]);
+}, 30_000);
 
 test("a native executable runs directly", () => {
   const native = join(tempDir("ast-grep-native"), "ast-grep");

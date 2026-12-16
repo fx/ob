@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 const dir = process.argv[2];
 if (dir === undefined) {
-  console.error("[check-tmpdir] usage: bun test/check-tmpdir.ts <dir>");
+  console.error("[check-tmpdir] usage: bun --no-env-file test/check-tmpdir.ts <dir>");
   process.exit(1);
 }
 
