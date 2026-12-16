@@ -3,6 +3,8 @@ import { createLogger } from "../../src/log.ts";
 import {
   DEFAULT_CHILD_BACKOFF,
   DEFAULT_CRASH_LOOP,
+  SIGKILL_EXIT,
+  SIGKILL_LOCK_DELAY_MS,
   VaultChild,
   attemptRecovered,
   childBackoffDelay,
@@ -535,5 +537,248 @@ describe("DEFAULT_CRASH_LOOP exports", () => {
     expect(DEFAULT_CRASH_LOOP.maxCrashes).toBe(0);
     expect(DEFAULT_CRASH_LOOP.windowMs).toBe(5 * 60_000);
     expect(DEFAULT_CRASH_LOOP.healthyResetMs).toBe(5 * 60_000);
+  });
+});
+
+describe("VaultChild — process lifecycle", () => {
+  test("a child ended by SIGKILL waits for the upstream lock before the next attempt", async () => {
+    expect(SIGKILL_EXIT).toBe(137);
+    expect(SIGKILL_LOCK_DELAY_MS).toBe(6_000);
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 137 });
+    sp.enqueue({ exitCode: 1 });
+    const sleeps: number[] = [];
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length === 2) child.requestStop();
+      },
+    });
+    await child.start();
+    expect(sleeps).toEqual([6_000, 2_000]);
+    expect(child.snapshot().consecutiveFailures).toBe(2);
+  });
+
+  test("the lock delay never shortens a longer backoff and can be overridden", async () => {
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 137 });
+    const sleeps: number[] = [];
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        child.requestStop();
+      },
+      backoff: { initialMs: 9_000, factor: 2, capMs: 60_000 },
+      killLockDelayMs: 7_000,
+    });
+    await child.start();
+    expect(sleeps).toEqual([9_000]);
+  });
+
+  test("a child counts as exited when its process exits, not when its output drains", async () => {
+    let clock = 0;
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((r) => {
+      exit = r;
+    });
+    const openOutput = new ReadableStream<Uint8Array>({ start(): void {} });
+    const closedOutput = new ReadableStream<Uint8Array>({
+      start(c): void {
+        c.close();
+      },
+    });
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: {
+        run: () => ({
+          pid: 41,
+          stdout: openOutput,
+          stderr: closedOutput,
+          exited,
+          kill: (): void => undefined,
+        }),
+      },
+      logger: silentLog,
+      now: () => clock,
+      sleep: async () => child.requestStop(),
+      outputDrainMs: 200,
+    });
+    const loop = child.start();
+    await Bun.sleep(5);
+    expect(child.snapshot()).toMatchObject({ state: "running", pid: 41 });
+    clock = DEFAULT_CRASH_LOOP.healthyResetMs - 500;
+    exit(1);
+    await Bun.sleep(50);
+    const snap = child.snapshot();
+    const snapshotDuringDrain = { state: snap.state, pid: snap.pid };
+    clock = DEFAULT_CRASH_LOOP.healthyResetMs + 500;
+    await loop;
+    expect(snapshotDuringDrain).toEqual({ state: "starting", pid: null });
+    expect(child.snapshot().consecutiveFailures).toBe(1);
+  });
+
+  test("an exit just short of the recovery bar keeps the failure history across a drain", async () => {
+    let clock = 0;
+    const exits: ((code: number) => void)[] = [];
+    const openOutput = (): ReadableStream<Uint8Array> =>
+      new ReadableStream<Uint8Array>({ start(): void {} });
+    let attempts = 0;
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: {
+        run: () => {
+          attempts++;
+          return {
+            pid: 50 + attempts,
+            stdout: openOutput(),
+            stderr: openOutput(),
+            exited: new Promise<number>((r) => {
+              exits.push(r);
+            }),
+            kill: (): void => undefined,
+          };
+        },
+      },
+      logger: silentLog,
+      now: () => clock,
+      sleep: async () => {
+        if (attempts === 2) child.requestStop();
+      },
+      outputDrainMs: 100,
+    });
+    const loop = child.start();
+    await Bun.sleep(5);
+    clock = 1_000;
+    exits[0]?.(1);
+    await Bun.sleep(150);
+    clock = 1_000 + DEFAULT_CRASH_LOOP.healthyResetMs - 500;
+    exits[1]?.(1);
+    await Bun.sleep(20);
+    clock += 1_000;
+    await loop;
+    expect(child.snapshot().consecutiveFailures).toBe(2);
+  });
+
+  test("a read error on the child's output is logged and the loop carries on", async () => {
+    const records: Record<string, unknown>[] = [];
+    const logger = createLogger({
+      level: "warn",
+      write: (line) => records.push(JSON.parse(line) as Record<string, unknown>),
+    });
+    const spawner = {
+      run: () => ({
+        pid: 7,
+        stdout: new ReadableStream<Uint8Array>({
+          pull(c): void {
+            c.error(new Error("EIO"));
+          },
+        }),
+        stderr: new ReadableStream<Uint8Array>({
+          start(c): void {
+            c.close();
+          },
+        }),
+        exited: Promise.resolve(1),
+        kill: (): void => undefined,
+      }),
+    };
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner,
+      logger,
+      now: () => 0,
+      sleep: async () => child.requestStop(),
+    });
+    await child.start();
+    expect(records.find((r) => r.msg === "ob output read failed")).toMatchObject({
+      vault: "v",
+      stream: "stdout",
+      error: "EIO",
+    });
+    expect(child.snapshot().restarts).toBe(1);
+  });
+
+  test("the stop signal stops the child", async () => {
+    const sp = createFakeSpawner();
+    const kills: NodeJS.Signals[] = [];
+    let release!: (code: number) => void;
+    sp.enqueue({
+      exitWhen: new Promise<number>((r) => {
+        release = r;
+      }),
+      onKill: (signal) => {
+        kills.push(signal);
+        release(143);
+      },
+    });
+    const ctrl = new AbortController();
+    const child = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: noSleep,
+      signal: ctrl.signal,
+    });
+    const loop = child.start();
+    await Bun.sleep(1);
+    ctrl.abort();
+    await loop;
+    expect(kills).toEqual(["SIGTERM"]);
+    expect(child.snapshot().restarts).toBe(0);
+  });
+});
+
+describe("VaultChild — the vault password never reaches the log", () => {
+  test("output lines and a spawn failure are redacted, each line of a password that spans lines too", async () => {
+    const lines: string[] = [];
+    const logger = createLogger({ level: "trace", write: (l) => lines.push(l) });
+    let calls = 0;
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 1, stdout: ["key alpha"], stderr: ["beta!"] });
+    const spawner = {
+      run: (cmd: string, args: readonly string[]) => {
+        calls++;
+        if (calls === 1) return sp.run(cmd, args);
+        throw new Error("spawn failed for alpha\nbeta");
+      },
+    };
+    const child: VaultChild = new VaultChild(
+      { ...VAULT, e2eePassword: "alpha\nbeta" },
+      {
+        spawner,
+        logger,
+        now: () => 0,
+        sleep: async () => {
+          if (calls === 2) child.requestStop();
+        },
+      },
+    );
+    await child.start();
+    const text = lines.join("\n");
+    expect(text).toContain("key [redacted]");
+    expect(text).toContain("[redacted]!");
+    expect(child.snapshot().lastError).toBe("spawn/exited threw: spawn failed for [redacted]");
+    expect(text).not.toContain("alpha");
+    expect(text).not.toContain("beta");
+  });
+});
+
+describe("VaultChild — a stop signal raised before it was built", () => {
+  test("never spawns ob sync and reports itself stopped", async () => {
+    const sp = createFakeSpawner();
+    const child = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: noSleep,
+      signal: AbortSignal.abort(),
+    });
+    await child.start();
+    await child.awaitExit();
+    expect(sp.calls).toHaveLength(0);
+    expect(child.snapshot().pid).toBeNull();
   });
 });

@@ -20,7 +20,7 @@ import {
 } from "../helpers/fakeWatchdogFs.ts";
 
 const SYNC_DIR = "/cfg/obsidian-headless/sync";
-const VAULT = { slug: "v", path: "/data/vaults/v" };
+const VAULT = { slug: "v", path: "/data/vaults/v", secrets: [] };
 
 const TAIL_ON: SyncWatchdogConfig = {
   stallTimeoutMs: 300_000,
@@ -308,6 +308,22 @@ describe("watchdog — resolution", () => {
     wd.stop();
   });
 
+  test("several matching directories with no sync.log yet warn once, not on every poll", async () => {
+    const fs = createFakeWatchdogFs();
+    const driver = createPollDriver();
+    const log = capture();
+    fs.addDir(SYNC_DIR, ["stale", "fresh"]);
+    seedVaultDir(fs, "stale", { configMtime: 100 });
+    seedVaultDir(fs, "fresh", { configMtime: 900 });
+
+    const wd = start(fs, driver, log);
+    for (let i = 0; i < 4; i++) await driver.nextPoll();
+    await driver.settle();
+    expect(wd.snapshot().watchdog.state).toBe("resolving");
+    expect(log.of("multiple sync directories match this vault")).toHaveLength(1);
+    wd.stop();
+  });
+
   test("an exact mtime tie breaks to the lexicographically greatest directory", async () => {
     const fs = createFakeWatchdogFs();
     const driver = createPollDriver();
@@ -396,6 +412,32 @@ describe("watchdog — tail", () => {
     fs.append(logPathOf("aaa"), "Fully synced\n", 2_000);
     await driver.nextPoll();
     expect(log.tailed()).toEqual(["Fully synced"]);
+    wd.stop();
+  });
+
+  test("sync.log lines are redacted, each line of a password that spans lines too", async () => {
+    const fs = createFakeWatchdogFs();
+    const driver = createPollDriver();
+    const log = capture();
+    fs.addDir(SYNC_DIR, ["aaa"]);
+    seedVaultDir(fs, "aaa", { log: "" });
+
+    const wd = startWatchdog(
+      { ...VAULT, secrets: ["alpha\nbeta"] },
+      {
+        now: driver.now,
+        sleep: driver.sleep,
+        fs,
+        logger: log.logger,
+        syncDir: SYNC_DIR,
+        config: TAIL_ON,
+      },
+      ignoreStall,
+    );
+    await driver.settle();
+    fs.append(logPathOf("aaa"), "key alpha\nbeta ok\n", 2_000);
+    await driver.nextPoll();
+    expect(log.tailed()).toEqual(["key [redacted]", "[redacted] ok"]);
     wd.stop();
   });
 

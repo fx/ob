@@ -12,6 +12,7 @@ import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 const silentLog = createLogger({ level: "error", write: () => undefined });
 
 const FAKE_VAULT = { name: "v", slug: "v", path: "/tmp/v" };
+const noSleep = async (_ms: number): Promise<void> => undefined;
 
 describe("backoffDelay", () => {
   test("zero index returns initial", () => {
@@ -37,8 +38,6 @@ describe("SetupTransientError", () => {
 });
 
 describe("ensureVaultSetup", () => {
-  const noSleep = async (_ms: number): Promise<void> => undefined;
-
   test("skips setup when already configured", async () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 0 });
@@ -88,8 +87,7 @@ describe("ensureVaultSetup", () => {
     };
     await ensureVaultSetup(FAKE_VAULT, { spawner: sp, logger: silentLog, sleep });
     expect(sp.calls).toHaveLength(5);
-    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(7_000);
-    expect(sleeps.every((ms) => ms <= 250)).toBe(true);
+    expect(sleeps).toEqual([1_000, 2_000, 4_000]);
   });
 
   test("throws SetupPermanentError after 5 attempts", async () => {
@@ -141,5 +139,108 @@ describe("ensureVaultSetup", () => {
     }
     expect(err).toBeInstanceOf(SetupPermanentError);
     expect(sp.calls).toHaveLength(3);
+  });
+});
+
+describe("ensureVaultSetup — the vault password never reaches the log", () => {
+  const PASSWORD = "alpha\nbeta";
+
+  function capture(): { logger: ReturnType<typeof createLogger>; text: () => string } {
+    const lines: string[] = [];
+    return {
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      text: () => lines.join("\n"),
+    };
+  }
+
+  test("sync-status output on stdout and stderr is redacted", async () => {
+    const log = capture();
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 0, stdout: ["status alpha"], stderr: ["beta seen"] });
+    await ensureVaultSetup(
+      { ...FAKE_VAULT, e2eePassword: PASSWORD },
+      { spawner: sp, logger: log.logger, sleep: noSleep },
+    );
+    expect(log.text()).toContain("status [redacted]");
+    expect(log.text()).toContain("[redacted] seen");
+    expect(log.text()).not.toMatch(/alpha|beta/);
+  });
+
+  test("an error thrown by sync-status is redacted", async () => {
+    const log = capture();
+    let calls = 0;
+    const spawner = {
+      run: () => {
+        calls++;
+        throw new Error(`cannot run with alpha\nbeta (${calls})`);
+      },
+    };
+    let err: unknown;
+    try {
+      await ensureVaultSetup(
+        { ...FAKE_VAULT, e2eePassword: PASSWORD },
+        {
+          spawner,
+          logger: log.logger,
+          sleep: noSleep,
+          backoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 1 },
+        },
+      );
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(SetupPermanentError);
+    expect((err as Error).message).not.toMatch(/alpha|beta/);
+    expect(log.text()).toContain("sync-status threw");
+    expect(log.text()).not.toMatch(/alpha|beta/);
+  });
+});
+
+describe("ensureVaultSetup — a stop while sync-status drains its output", () => {
+  test("a sync-status that exited 0 is not taken as configured once the stop fires", async () => {
+    const lines: string[] = [];
+    const ctrl = new AbortController();
+    const open = new ReadableStream<Uint8Array>({ start(): void {} });
+    const closed = new ReadableStream<Uint8Array>({
+      start(c): void {
+        c.close();
+      },
+    });
+    const setup = ensureVaultSetup(FAKE_VAULT, {
+      spawner: {
+        run: () => ({
+          pid: 5,
+          stdout: open,
+          stderr: closed,
+          exited: Promise.resolve(0),
+          kill: (): void => undefined,
+        }),
+      },
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      sleep: noSleep,
+      signal: ctrl.signal,
+      drainMs: 200,
+    });
+    await Bun.sleep(30);
+    ctrl.abort();
+    await setup;
+    const msgs = lines.map((l) => (JSON.parse(l) as { msg: string }).msg);
+    expect(msgs).not.toContain("vault already configured");
+    expect(msgs).toContain("sync-setup cancelled by stop signal");
+  });
+});
+
+describe("ensureVaultSetup — a stop signal that fired before setup began", () => {
+  test("runs neither sync-status nor sync-setup and logs nothing", async () => {
+    const lines: string[] = [];
+    const sp = createFakeSpawner();
+    await ensureVaultSetup(FAKE_VAULT, {
+      spawner: sp,
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      sleep: noSleep,
+      signal: AbortSignal.abort(),
+    });
+    expect(sp.calls).toHaveLength(0);
+    expect(lines).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ import { type Logger, createLogger } from "./log.ts";
 import { AuthMissingError, type Supervisor, startSupervisor } from "./obsidian/index.ts";
 
 export const SHUTDOWN_TIMEOUT_MS = 10_000;
+export const STARTUP_STOP_BUDGET_MS = 9_000;
 export const HTTP_IDLE_TIMEOUT_S = 60;
 export const HTTP_MAX_REQUEST_BODY_SIZE = Number.MAX_SAFE_INTEGER;
 
@@ -158,6 +159,7 @@ export type StartIndexerImpl = typeof startIndexer;
 
 export interface MainOptions {
   readonly cleanupTimeoutMs?: number;
+  readonly startupStopBudgetMs?: number;
 }
 
 export async function main(
@@ -170,6 +172,7 @@ export async function main(
   opts: MainOptions = {},
 ): Promise<RunningServer | undefined> {
   const cleanupTimeoutMs = opts.cleanupTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
+  const startupStopBudgetMs = opts.startupStopBudgetMs ?? STARTUP_STOP_BUDGET_MS;
   let env: Record<string, string | undefined>;
   let cfg: Config;
   try {
@@ -194,60 +197,120 @@ export async function main(
     logger.warn("unknown environment variable ignored", { variable });
   }
 
-  let supervisor: Supervisor;
-  try {
-    const supDeps: Parameters<typeof startSupervisor>[1] = { logger };
-    if (env.XDG_CONFIG_HOME !== undefined) {
-      (supDeps as { xdgConfigHome?: string }).xdgConfigHome = env.XDG_CONFIG_HOME;
+  const startup = new AbortController();
+  let signalAt = 0;
+  let running: RunningServer | undefined;
+  let stoppedDuringStartup!: () => void;
+  const startupStopped = new Promise<void>((resolve) => {
+    stoppedDuringStartup = resolve;
+  });
+  const disposeSignals = installSignalHandlers((): Promise<void> => {
+    if (running !== undefined) return running.shutdown();
+    signalAt = performance.now();
+    startup.abort();
+    return startupStopped;
+  }, exit);
+  const aborted = new Promise<"aborted">((resolve) => {
+    startup.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+  });
+  const fail = (code: number): undefined => {
+    disposeSignals();
+    if (startup.signal.aborted) {
+      logger.info("stopped during startup");
+      stoppedDuringStartup();
+      return undefined;
     }
-    if (env.HOME !== undefined) {
-      (supDeps as { homeDir?: string }).homeDir = env.HOME;
+    exit(code);
+    return undefined;
+  };
+  const cleanup = async (stops: Promise<unknown>[]): Promise<void> => {
+    const cleanupEnds = performance.now() + cleanupTimeoutMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let arm!: () => void;
+    const expired = new Promise<void>((resolve) => {
+      arm = (): void => {
+        clearTimeout(timer);
+        const ends = startup.signal.aborted
+          ? Math.min(cleanupEnds, signalAt + startupStopBudgetMs)
+          : cleanupEnds;
+        timer = setTimeout(resolve, Math.max(0, ends - performance.now()));
+      };
+    });
+    arm();
+    startup.signal.addEventListener("abort", arm, { once: true });
+    try {
+      await Promise.race([Promise.allSettled(stops), expired]);
+    } finally {
+      clearTimeout(timer);
+      startup.signal.removeEventListener("abort", arm);
     }
-    supervisor = await startSupervisorImpl(cfg, supDeps);
-  } catch (e) {
+  };
+
+  const supDeps: Parameters<typeof startSupervisor>[1] = { logger, signal: startup.signal };
+  if (env.XDG_CONFIG_HOME !== undefined) {
+    (supDeps as { xdgConfigHome?: string }).xdgConfigHome = env.XDG_CONFIG_HOME;
+  }
+  if (env.HOME !== undefined) {
+    (supDeps as { homeDir?: string }).homeDir = env.HOME;
+  }
+  const supervisorStart = (async (): Promise<Supervisor> => startSupervisorImpl(cfg, supDeps))();
+  const supervisorStarted = await Promise.race([
+    supervisorStart.then(
+      (supervisor) => ({ supervisor }),
+      (error: unknown) => ({ error }),
+    ),
+    aborted,
+  ]);
+  if (supervisorStarted === "aborted" || startup.signal.aborted) {
+    await cleanup([supervisorStart.then((sup) => sup.stop()).catch(() => undefined)]);
+    return fail(0);
+  }
+  if ("error" in supervisorStarted) {
+    const e = supervisorStarted.error;
     if (e instanceof AuthMissingError) {
       logger.error("auth bootstrap failed", { error: e.message });
-      exit(e.exitCode);
-      return undefined;
+      return fail(e.exitCode);
     }
     logger.error("supervisor failed to start", {
       error: e instanceof Error ? e.message : String(e),
     });
-    exit(1);
-    return undefined;
+    return fail(1);
   }
+  const supervisor = supervisorStarted.supervisor;
 
-  let indexer: Indexer;
-  try {
-    indexer = await startIndexerImpl(cfg, { logger });
-  } catch (e) {
+  const indexerStart = startIndexerImpl(cfg, { logger });
+  const started = await Promise.race([
+    indexerStart.then(
+      (indexer) => ({ indexer }),
+      (error: unknown) => ({ error }),
+    ),
+    aborted,
+  ]);
+  if (started === "aborted" || startup.signal.aborted) {
+    const supervisorStopped = supervisor.stop();
+    const indexerStopped = indexerStart.then((idx) => idx.stop()).catch(() => undefined);
+    await cleanup([supervisorStopped, indexerStopped]);
+    return fail(0);
+  }
+  if ("error" in started) {
+    const e = started.error;
     if (e instanceof StoreDimensionMismatchError) {
       logger.error("indexer dimension mismatch", {
         error: e.message,
         tableDim: e.tableDim,
         providerDim: e.providerDim,
       });
-      await withTimeout(
-        supervisor.stop().catch(() => undefined),
-        cleanupTimeoutMs,
-        "supervisor.stop did not resolve within timeout",
-      ).catch(() => undefined);
-      exit(78);
-      return undefined;
+      await cleanup([supervisor.stop()]);
+      return fail(78);
     }
     logger.error("indexer failed to start", {
       error: e instanceof Error ? e.message : String(e),
     });
-    await withTimeout(
-      supervisor.stop().catch(() => undefined),
-      cleanupTimeoutMs,
-      "supervisor.stop did not resolve within timeout",
-    ).catch(() => undefined);
-    exit(1);
-    return undefined;
+    await cleanup([supervisor.stop()]);
+    return fail(1);
   }
+  const indexer = started.indexer;
 
-  let running: RunningServer;
   try {
     const startOpts: StartOptions =
       serveImpl !== undefined
@@ -258,15 +321,9 @@ export async function main(
     logger.error("failed to start http listener", {
       error: e instanceof Error ? e.message : String(e),
     });
-    await withTimeout(
-      Promise.allSettled([supervisor.stop(), indexer.stop()]),
-      cleanupTimeoutMs,
-      "startup cleanup did not resolve within timeout",
-    ).catch(() => undefined);
-    exit(1);
-    return undefined;
+    await cleanup([supervisor.stop(), indexer.stop()]);
+    return fail(1);
   }
-  installSignalHandlers(running.shutdown, exit);
   return running;
 }
 

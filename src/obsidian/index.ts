@@ -52,6 +52,10 @@ export interface SupervisorDeps {
   readonly authFs?: Parameters<typeof ensureAuthToken>[1];
   readonly watchdogFs?: WatchdogFs;
   readonly watchdogMaxTailBytes?: number;
+  readonly oneShotTimeoutMs?: number;
+  readonly killLockDelayMs?: number;
+  readonly outputDrainMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 const DEFAULT_STOP_GRACE_MS = 5_000;
@@ -61,13 +65,25 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const STOPPED: unique symbol = Symbol("stopped");
+
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | typeof STOPPED> {
+  if (signal.aborted) return Promise.resolve(STOPPED);
+  let onAbort!: () => void;
+  const stopped = new Promise<typeof STOPPED>((resolve) => {
+    onAbort = (): void => resolve(STOPPED);
+  });
+  signal.addEventListener("abort", onAbort, { once: true });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
 function defaultMkdir(path: string, opts: { recursive: true; mode: number }): Promise<void> {
   return mkdir(path, opts).then(() => undefined);
 }
 
 export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promise<Supervisor> {
   const spawner = deps.spawner ?? realSpawner;
-  const now = deps.now ?? Date.now;
+  const now = deps.now ?? ((): number => performance.now());
   const sleep = deps.sleep ?? defaultSleep;
   const mkdirImpl = deps.mkdir ?? defaultMkdir;
   const stopGraceMs = deps.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
@@ -81,20 +97,38 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
     }) ?? DEFAULT_CONFIG_BASE;
   const syncDir = join(configBase, "obsidian-headless", "sync");
 
-  if (deps.skipAuthBootstrap !== true) {
+  const abort = new AbortController();
+  const signal = abort.signal;
+  if (deps.signal?.aborted === true) abort.abort();
+  deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+
+  if (deps.skipAuthBootstrap !== true && !signal.aborted) {
     const authInput = { authToken: cfg.obsidianAuthToken, xdgConfigHome: configBase };
     const fsArg = deps.authFs;
-    const result =
-      fsArg !== undefined
-        ? await ensureAuthToken(authInput, fsArg)
-        : await ensureAuthToken(authInput);
-    log.info("auth-token bootstrap", { path: result.path, action: result.action });
-    for (const u of result.unhardened) {
-      log.warn("auth-token mode cannot be changed", { path: u.path, mode: u.mode });
+    const bootstrap =
+      fsArg !== undefined ? ensureAuthToken(authInput, fsArg) : ensureAuthToken(authInput);
+    bootstrap.catch(() => undefined);
+    const result = await untilStopped(bootstrap, signal);
+    if (result !== STOPPED) {
+      log.info("auth-token bootstrap", { path: result.path, action: result.action });
+      for (const u of result.unhardened) {
+        log.warn("auth-token mode cannot be changed", { path: u.path, mode: u.mode });
+      }
     }
   }
 
   const children = new Map<string, VaultChild>();
+  const oneShot = {
+    spawner,
+    logger: log,
+    sleep,
+    signal,
+    killGraceMs: stopGraceMs,
+    ...(deps.setupBackoff !== undefined ? { backoff: deps.setupBackoff } : {}),
+    ...(deps.obBin !== undefined ? { obBin: deps.obBin } : {}),
+    ...(deps.oneShotTimeoutMs !== undefined ? { timeoutMs: deps.oneShotTimeoutMs } : {}),
+    ...(deps.outputDrainMs !== undefined ? { drainMs: deps.outputDrainMs } : {}),
+  };
 
   for (const v of cfg.vaults) {
     const vaultPath = join(cfg.dataDir, "vaults", v.slug);
@@ -109,7 +143,10 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
       logger: log,
       now,
       sleep,
+      signal,
       ...(deps.childBackoff !== undefined ? { backoff: deps.childBackoff } : {}),
+      ...(deps.killLockDelayMs !== undefined ? { killLockDelayMs: deps.killLockDelayMs } : {}),
+      ...(deps.outputDrainMs !== undefined ? { outputDrainMs: deps.outputDrainMs } : {}),
       crashLoop: deps.crashLoop ?? {
         ...DEFAULT_CRASH_LOOP,
         maxCrashes: cfg.syncHealth.maxCrashes,
@@ -128,22 +165,22 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
     children.set(v.slug, child);
   }
 
-  const initState = { stopped: false };
-
   const initPromise = (async (): Promise<void> => {
     for (const child of children.values()) {
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       const vaultPath = child.vault.path;
       const v = child.vault;
       try {
-        await mkdirImpl(vaultPath, { recursive: true, mode: 0o700 });
+        const made = mkdirImpl(vaultPath, { recursive: true, mode: 0o700 });
+        made.catch(() => undefined);
+        if ((await untilStopped(made, signal)) === STOPPED) return;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        log.error("vault directory mkdir failed", { vault: v.slug, error: msg });
+        child.log.error("vault directory mkdir failed", { vault: v.slug, error: msg });
         child.markFailed(`mkdir failed: ${msg}`);
         continue;
       }
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       try {
         await ensureVaultSetup(
           {
@@ -152,18 +189,11 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
             path: vaultPath,
             ...(v.e2eePassword !== undefined ? { e2eePassword: v.e2eePassword } : {}),
           },
-          {
-            spawner,
-            logger: log,
-            sleep,
-            ...(deps.setupBackoff !== undefined ? { backoff: deps.setupBackoff } : {}),
-            ...(deps.obBin !== undefined ? { obBin: deps.obBin } : {}),
-            shouldStop: () => initState.stopped,
-          },
+          oneShot,
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        log.error("vault setup permanently failed", {
+        child.log.error("vault setup permanently failed", {
           vault: v.slug,
           error: msg,
           permanent: e instanceof SetupPermanentError,
@@ -171,7 +201,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         child.markFailed(msg);
         continue;
       }
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       try {
         await applyVaultSyncConfig(
           {
@@ -180,19 +210,12 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
             path: vaultPath,
             ...(v.e2eePassword !== undefined ? { e2eePassword: v.e2eePassword } : {}),
           },
-          {
-            spawner,
-            logger: log,
-            sleep,
-            ...(deps.setupBackoff !== undefined ? { backoff: deps.setupBackoff } : {}),
-            ...(deps.obBin !== undefined ? { obBin: deps.obBin } : {}),
-            shouldStop: () => initState.stopped,
-          },
+          oneShot,
           cfg.syncConfigEnv,
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        log.error("vault sync-config permanently failed", {
+        child.log.error("vault sync-config permanently failed", {
           vault: v.slug,
           error: msg,
           permanent: e instanceof SyncConfigPermanentError,
@@ -200,7 +223,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         child.markFailed(msg);
         continue;
       }
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       void child.start();
     }
   })();
@@ -219,10 +242,8 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
       if (stopPromise !== undefined) return stopPromise;
       stopPromise = (async () => {
         log.info("supervisor stopping", { vaults: children.size });
-        initState.stopped = true;
-        await Promise.allSettled([initPromise]);
+        abort.abort();
         const tasks = Array.from(children.values(), async (child) => {
-          child.requestStop("SIGTERM");
           let timer: ReturnType<typeof setTimeout> | undefined;
           const timeout = new Promise<"timeout">((resolve) => {
             timer = setTimeout(() => resolve("timeout"), stopGraceMs);
@@ -231,14 +252,14 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
             child.awaitExit().then(() => "exited" as const),
             timeout,
           ]);
-          if (timer !== undefined) clearTimeout(timer);
+          clearTimeout(timer);
           if (result === "timeout") {
-            log.warn("forcing SIGKILL on stuck child", { vault: child.vault.slug });
+            child.log.warn("forcing SIGKILL on stuck child", { vault: child.vault.slug });
             child.forceKill();
             await child.awaitExit();
           }
         });
-        await Promise.all(tasks);
+        await Promise.all([initPromise, ...tasks]);
         log.info("supervisor stopped");
       })();
       return stopPromise;

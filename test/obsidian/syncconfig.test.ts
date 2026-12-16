@@ -191,8 +191,7 @@ describe("applyVaultSyncConfig — retries", () => {
       },
     );
     expect(sp.calls).toHaveLength(2);
-    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(1_000);
-    expect(sleeps.every((ms) => ms <= 250)).toBe(true);
+    expect(sleeps).toEqual([1_000]);
   });
 
   test("treats spawner throws as transient (-1 exit) and continues to retry", async () => {
@@ -273,29 +272,64 @@ describe("applyVaultSyncConfig — retries", () => {
 });
 
 describe("applyVaultSyncConfig — cancellation", () => {
-  test("shouldStop short-circuits before the first attempt", async () => {
+  test("an aborted signal short-circuits before the first attempt", async () => {
     const sp = createFakeSpawner();
     await applyVaultSyncConfig(
       FAKE_VAULT,
-      { spawner: sp, logger: silentLog, sleep: noSleep, shouldStop: () => true },
+      { spawner: sp, logger: silentLog, sleep: noSleep, signal: AbortSignal.abort() },
       { fileTypes: "image" },
     );
     expect(sp.calls).toHaveLength(0);
   });
 
-  test("shouldStop short-circuits between attempts", async () => {
+  test("an abort during the backoff stops further attempts", async () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 1 });
-    let attemptsSeen = 0;
-    const shouldStop = (): boolean => {
-      attemptsSeen++;
-      return attemptsSeen > 1;
+    const ctrl = new AbortController();
+    const sleep = async (): Promise<void> => {
+      ctrl.abort();
     };
     await applyVaultSyncConfig(
       FAKE_VAULT,
-      { spawner: sp, logger: silentLog, sleep: noSleep, shouldStop },
+      { spawner: sp, logger: silentLog, sleep, signal: ctrl.signal },
       { fileTypes: "image" },
     );
     expect(sp.calls).toHaveLength(1);
+  });
+});
+
+describe("applyVaultSyncConfig — the vault password never reaches the log", () => {
+  test("output and a permanent failure are redacted, each line of the password too", async () => {
+    const lines: string[] = [];
+    const logger = createLogger({ level: "trace", write: (l) => lines.push(l) });
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 1, stdout: ["using alpha"], stderr: ["beta rejected"] });
+    let calls = 0;
+    const spawner = {
+      run: (cmd: string, args: readonly string[]) => {
+        calls++;
+        if (calls === 1) return sp.run(cmd, args);
+        throw new Error("could not start with alpha\nbeta");
+      },
+    };
+    let err: unknown;
+    try {
+      await applyVaultSyncConfig(
+        { ...FAKE_VAULT, e2eePassword: "alpha\nbeta" },
+        {
+          spawner,
+          logger,
+          sleep: async () => undefined,
+          backoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 2 },
+        },
+        { fileTypes: "image" },
+      );
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(SyncConfigPermanentError);
+    expect((err as Error).message).not.toMatch(/alpha|beta/);
+    expect(lines.join("\n")).toContain("using [redacted]");
+    expect(lines.join("\n")).not.toMatch(/alpha|beta/);
   });
 });

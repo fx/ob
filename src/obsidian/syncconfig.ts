@@ -1,8 +1,8 @@
 import type { SyncConfigEnv } from "../config/index.ts";
-import type { Logger } from "../log.ts";
-import { type Backoff, DEFAULT_BACKOFF, drain, runWithBackoff } from "./backoff.ts";
+import { type Backoff, DEFAULT_BACKOFF, runWithBackoff } from "./backoff.ts";
+import { NEVER_ABORTED, type OneShotDeps, runOneShot } from "./oneshot.ts";
+import { redactingLogger, secretsOf } from "./redact.ts";
 import type { SetupVault } from "./setup.ts";
-import type { Spawner } from "./spawn.ts";
 
 export class SyncConfigPermanentError extends Error {
   readonly attempts: number;
@@ -18,13 +18,9 @@ export class SyncConfigPermanentError extends Error {
   }
 }
 
-export interface SyncConfigDeps {
-  readonly spawner: Spawner;
-  readonly logger: Logger;
+export interface SyncConfigDeps extends OneShotDeps {
   readonly sleep: (ms: number) => Promise<void>;
   readonly backoff?: Backoff;
-  readonly obBin?: string;
-  readonly shouldStop?: () => boolean;
 }
 
 export function buildSyncConfigArgs(env: SyncConfigEnv, vaultPath: string): string[] | null {
@@ -39,39 +35,33 @@ export function buildSyncConfigArgs(env: SyncConfigEnv, vaultPath: string): stri
   return ["sync-config", "--path", vaultPath, ...args];
 }
 
-async function runSyncConfigOnce(
-  spawner: Spawner,
-  obBin: string,
-  argv: readonly string[],
-): Promise<number> {
-  const handle = spawner.run(obBin, argv);
-  const [, , code] = await Promise.all([drain(handle.stdout), drain(handle.stderr), handle.exited]);
-  return code;
-}
-
 export async function applyVaultSyncConfig(
   vault: SetupVault,
-  deps: SyncConfigDeps,
+  configDeps: SyncConfigDeps,
   env: SyncConfigEnv,
 ): Promise<void> {
+  const secrets = secretsOf(vault);
+  const deps: SyncConfigDeps = {
+    ...configDeps,
+    logger: redactingLogger(configDeps.logger, secrets),
+  };
   const argv = buildSyncConfigArgs(env, vault.path);
   if (argv === null) {
     deps.logger.info("skipping sync-config (no OB_SYNC_* vars set)", { vault: vault.slug });
     return;
   }
 
-  const obBin = deps.obBin ?? "ob";
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;
-  const shouldStop = deps.shouldStop ?? ((): boolean => false);
 
   const result = await runWithBackoff({
     opName: "sync-config",
     vaultSlug: vault.slug,
-    attempt: () => runSyncConfigOnce(deps.spawner, obBin, argv),
+    attempt: () => runOneShot({ vault: vault.slug, args: argv, secrets }, deps),
     backoff,
     sleep: deps.sleep,
     logger: deps.logger,
-    shouldStop,
+    signal: deps.signal ?? NEVER_ABORTED,
+    secrets,
   });
 
   if (result.ok === true || result.ok === "cancelled") return;

@@ -1,5 +1,7 @@
 import type { SyncWatchdogConfig } from "../config/index.ts";
 import type { Logger } from "../log.ts";
+import { OUTPUT_DRAIN_MS, forwardOutput } from "./output.ts";
+import { redact, redactingLogger, secretsOf } from "./redact.ts";
 import type { SpawnHandle, Spawner } from "./spawn.ts";
 import {
   DISABLED_SYNC_WATCHDOG,
@@ -70,6 +72,9 @@ export const DEFAULT_STALL_LOOP: StallLoop = {
 
 export const DEFAULT_STALL_KILL_GRACE_MS = 10_000;
 
+export const SIGKILL_EXIT = 137;
+export const SIGKILL_LOCK_DELAY_MS = 6_000;
+
 const raceChildExited = (): true => true;
 const raceGraceElapsed = (): false => false;
 
@@ -91,6 +96,9 @@ export interface ChildDeps {
   readonly stallKillGraceMs?: number;
   readonly obBin?: string;
   readonly watchdog?: ChildWatchdogDeps;
+  readonly signal?: AbortSignal;
+  readonly killLockDelayMs?: number;
+  readonly outputDrainMs?: number;
 }
 
 interface MutableStatus {
@@ -125,39 +133,6 @@ function trimWindow(times: number[], windowStart: number): void {
   }
 }
 
-async function forwardLines(
-  stream: ReadableStream<Uint8Array>,
-  source: "stdout" | "stderr",
-  vault: string,
-  log: Logger,
-): Promise<void> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  const emit = (line: string): void => {
-    if (line === "") return;
-    if (source === "stderr") {
-      log.warn("ob output", { vault, source: "ob", stream: source, line });
-    } else {
-      log.info("ob output", { vault, source: "ob", stream: source, line });
-    }
-  };
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const parts = buf.split("\n");
-      buf = parts.pop() ?? "";
-      for (const p of parts) emit(p);
-    }
-    buf += decoder.decode();
-    if (buf.length > 0) emit(buf);
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 export class VaultChild {
   readonly vault: ChildVault;
   private readonly deps: ChildDeps;
@@ -177,6 +152,8 @@ export class VaultChild {
   private watchdogHandle: WatchdogHandle | null = null;
   private watchdogMemory: WatchdogMemory = EMPTY_WATCHDOG_MEMORY;
   private attemptActivityAt: number | null = null;
+  private readonly secrets: readonly string[];
+  readonly log: Logger;
 
   constructor(vault: ChildVault, deps: ChildDeps) {
     this.vault = vault;
@@ -188,11 +165,15 @@ export class VaultChild {
       consecutiveFailures: 0,
       lastError: null,
     };
+    this.secrets = secretsOf(vault);
+    this.log = redactingLogger(deps.logger, this.secrets);
     this.watchdogConfig = deps.watchdog?.config ?? DISABLED_SYNC_WATCHDOG;
     this.watchdogDeps = watchdogIsDisabled(this.watchdogConfig) ? null : (deps.watchdog ?? null);
     this.stopSignal = new Promise<void>((resolve) => {
       this.resolveStopSignal = resolve;
     });
+    if (deps.signal?.aborted === true) this.requestStop("SIGTERM");
+    deps.signal?.addEventListener("abort", () => this.requestStop("SIGTERM"), { once: true });
   }
 
   snapshot(): VaultStatus {
@@ -208,7 +189,8 @@ export class VaultChild {
       pid: this.status.pid,
       restarts: this.status.restarts,
       consecutiveFailures: this.liveConsecutiveFailures(),
-      lastError: this.status.lastError,
+      lastError:
+        this.status.lastError === null ? null : redact(this.status.lastError, this.secrets),
       lastSyncActivityAt: wd.lastSyncActivityAt,
       watchdog: wd.watchdog,
     };
@@ -227,12 +209,12 @@ export class VaultChild {
     const wd = this.watchdogDeps;
     if (wd === null) return;
     this.watchdogHandle = startWatchdog(
-      { slug: this.vault.slug, path: this.vault.path },
+      { slug: this.vault.slug, path: this.vault.path, secrets: this.secrets },
       {
         now: this.deps.now,
         sleep: this.deps.sleep,
         fs: wd.fs,
-        logger: this.deps.logger,
+        logger: this.log,
         syncDir: wd.syncDir,
         config: wd.config,
         memory: this.watchdogMemory,
@@ -258,7 +240,7 @@ export class VaultChild {
         this.deps.sleep(graceMs).then(raceGraceElapsed, raceGraceElapsed),
       ]);
       if (exitedInTime) return;
-      this.deps.logger.warn("stalled child ignored SIGTERM; sending SIGKILL", {
+      this.log.warn("stalled child ignored SIGTERM; sending SIGKILL", {
         vault: this.vault.slug,
         graceMs,
       });
@@ -283,6 +265,7 @@ export class VaultChild {
 
   start(): Promise<void> {
     if (this.loopPromise !== null) return this.loopPromise;
+    if (this.stopRequested) return Promise.resolve();
     this.loopPromise = this.runLoop();
     return this.loopPromise;
   }
@@ -295,6 +278,7 @@ export class VaultChild {
 
     while (!this.stopRequested) {
       let attemptCode: number;
+      let exitRecorded = false;
       this.childStartedAt = this.deps.now();
       this.stallReason = null;
       this.attemptActivityAt = null;
@@ -309,37 +293,38 @@ export class VaultChild {
         this.status.state = "running";
         this.status.pid = handle.pid;
 
-        this.deps.logger.info("ob sync started", {
+        this.log.info("ob sync started", {
           vault: this.vault.slug,
           pid: handle.pid,
         });
 
-        const stdoutP = forwardLines(handle.stdout, "stdout", this.vault.slug, this.deps.logger);
-        const stderrP = forwardLines(handle.stderr, "stderr", this.vault.slug, this.deps.logger);
+        const output = forwardOutput(handle, {
+          vault: this.vault.slug,
+          logger: this.log,
+          secrets: this.secrets,
+        });
 
         this.beginWatchdog(handle);
         try {
           attemptCode = await handle.exited;
-          await Promise.allSettled([stdoutP, stderrP]);
         } finally {
           this.endWatchdog();
+          this.recordExit();
+          exitRecorded = true;
+          await output.settle(this.deps.outputDrainMs ?? OUTPUT_DRAIN_MS);
         }
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        this.deps.logger.error("ob sync attempt threw", { vault: this.vault.slug, error: msg });
+        const msg = redact(e instanceof Error ? e.message : String(e), this.secrets);
+        this.log.error("ob sync attempt threw", { vault: this.vault.slug, error: msg });
         attemptCode = 127;
         this.status.lastError = `spawn/exited threw: ${msg}`;
       }
-      this.currentHandle = null;
-      this.childExitedAt = this.deps.now();
-      this.status.pid = null;
+      if (!exitRecorded) this.recordExit();
       const stallReason = this.stallReason;
       this.stallReason = null;
 
-      if (this.status.state !== "failed") this.status.state = "starting";
-
       if (this.stopRequested) {
-        this.deps.logger.info("ob sync exited during shutdown", {
+        this.log.info("ob sync exited during shutdown", {
           vault: this.vault.slug,
           code: attemptCode,
         });
@@ -362,7 +347,7 @@ export class VaultChild {
       ) {
         this.status.lastError = `ob sync exited with code ${attemptCode}`;
       }
-      this.deps.logger.warn("ob sync exited", {
+      this.log.warn("ob sync exited", {
         vault: this.vault.slug,
         code: attemptCode,
         restarts: this.status.restarts,
@@ -381,7 +366,7 @@ export class VaultChild {
       if (crashCfg.maxCrashes > 0 && this.crashTimes.length >= crashCfg.maxCrashes) {
         this.status.state = "failed";
         this.status.lastError = `crash-loop: ${this.crashTimes.length} crashes within ${crashCfg.windowMs}ms`;
-        this.deps.logger.error("ob sync crash-loop ceiling reached", {
+        this.log.error("ob sync crash-loop ceiling reached", {
           vault: this.vault.slug,
           crashes: this.crashTimes.length,
           windowMs: crashCfg.windowMs,
@@ -392,7 +377,7 @@ export class VaultChild {
       if (stallCfg.maxStalls > 0 && this.stallTimes.length >= stallCfg.maxStalls) {
         this.status.state = "failed";
         this.status.lastError = `sync stall-loop: ${this.stallTimes.length} stall kills within ${stallCfg.windowMs}ms`;
-        this.deps.logger.error("ob sync stall-loop ceiling reached", {
+        this.log.error("ob sync stall-loop ceiling reached", {
           vault: this.vault.slug,
           stallKills: this.stallTimes.length,
           windowMs: stallCfg.windowMs,
@@ -400,13 +385,23 @@ export class VaultChild {
         return;
       }
 
-      const delay = childBackoffDelay(backoff, this.status.consecutiveFailures - 1);
-      this.deps.logger.info("ob sync restarting", {
+      const backoffMs = childBackoffDelay(backoff, this.status.consecutiveFailures - 1);
+      const lockMs =
+        attemptCode === SIGKILL_EXIT ? (this.deps.killLockDelayMs ?? SIGKILL_LOCK_DELAY_MS) : 0;
+      const delay = Math.max(backoffMs, lockMs);
+      this.log.info("ob sync restarting", {
         vault: this.vault.slug,
         delayMs: delay,
       });
       await Promise.race([this.deps.sleep(delay), this.stopSignal]);
     }
+  }
+
+  private recordExit(): void {
+    this.currentHandle = null;
+    this.childExitedAt = this.deps.now();
+    this.status.pid = null;
+    if (this.status.state !== "failed") this.status.state = "starting";
   }
 
   requestStop(signal: NodeJS.Signals = "SIGTERM"): void {

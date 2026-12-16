@@ -51,7 +51,7 @@
 | 0034 | [site-gates](changes/0034-site-gates.md) | [landing-site](specs/landing-site/) | draft | 0030, 0032 |
 | 0035 | [move-link-scan](changes/0035-move-link-scan.md) | [rest-api](specs/rest-api/) | complete | 0027 |
 | 0036 | [chunker-completeness](changes/0036-chunker-completeness.md) | [vault-indexer](specs/vault-indexer/) | complete | 0025 |
-| 0037 | [process-lifecycle](changes/0037-process-lifecycle.md) | [obsidian-sync](specs/obsidian-sync/) | draft | 0029 |
+| 0037 | [process-lifecycle](changes/0037-process-lifecycle.md) | [obsidian-sync](specs/obsidian-sync/) | complete | 0029 |
 | 0038 | [index-convergence](changes/0038-index-convergence.md) | [vault-indexer](specs/vault-indexer/) | complete | 0025 |
 | 0039 | [store-maintenance](changes/0039-store-maintenance.md) | [vault-indexer](specs/vault-indexer/) | complete | — |
 | 0040 | [bounded-embedding](changes/0040-bounded-embedding.md) | [vault-indexer](specs/vault-indexer/) | complete | 0038 |

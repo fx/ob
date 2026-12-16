@@ -1,0 +1,8 @@
+id: no-wall-clock-in-supervisor
+language: TypeScript
+severity: error
+message: Measure elapsed time with the injected monotonic clock, not Date.now. See docs/specs/obsidian-sync/index.md#sync-stall-watchdog
+files:
+  - src/obsidian/**/*.ts
+rule:
+  pattern: Date.now

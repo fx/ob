@@ -270,6 +270,25 @@ describe("startSupervisor — failure paths", () => {
     await sup.stop();
   });
 
+  test("a failure that carries the vault password is redacted in the log and the status", async () => {
+    const cfg = buildConfig({ vaults: [{ name: "v", slug: "v", e2eePassword: "alpha\nbeta" }] });
+    const lines: string[] = [];
+    const sup = await startSupervisor(cfg, {
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      spawner: createFakeSpawner(),
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      mkdir: async () => {
+        throw new Error("EACCES near alpha\nbeta");
+      },
+    });
+    await waitFor(() => sup.get("v")?.state === "failed", "vault failed");
+    expect(sup.get("v")?.lastError).toBe("mkdir failed: EACCES near [redacted]");
+    expect(lines.join("\n")).toContain("vault directory mkdir failed");
+    expect(lines.join("\n")).not.toMatch(/alpha|beta/);
+    await sup.stop();
+  });
+
   test("mkdir failure with non-Error stringifies", async () => {
     const cfg = buildConfig();
     const sp = createFakeSpawner();
@@ -499,6 +518,54 @@ describe("Supervisor public surface", () => {
       stopGraceMs: 5,
     });
     await waitForCalls(sp, 2);
+    await sup.stop();
+  });
+
+  test("a child that ignores SIGTERM is force-killed without logging the password", async () => {
+    const cfg = buildConfig({
+      vaults: [{ name: "private", slug: "private", e2eePassword: "private" }],
+    });
+    const lines: string[] = [];
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 0 });
+    let resolveExit!: (n: number) => void;
+    const exitWhen = new Promise<number>((r) => {
+      resolveExit = r;
+    });
+    sp.enqueue({
+      exitWhen,
+      onKill: (sig) => {
+        if (sig === "SIGKILL") resolveExit(137);
+      },
+    });
+    const sup = await startSupervisor(cfg, {
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      stopGraceMs: 5,
+    });
+    await waitForCalls(sp, 2);
+    await sup.stop();
+    const forced = lines.find((l) => l.includes("forcing SIGKILL on stuck child"));
+    expect(forced).toBeDefined();
+    expect(forced).toContain('"vault":"[redacted]"');
+    expect(lines.join("\n")).not.toContain("private");
+  });
+
+  test("a stop signal already raised when it starts runs no ob command", async () => {
+    const sp = createFakeSpawner();
+    const raised = new AbortController();
+    raised.abort();
+    const sup = await startSupervisor(buildConfig(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      signal: raised.signal,
+    });
+    await Bun.sleep(20);
+    expect(sp.calls).toHaveLength(0);
     await sup.stop();
   });
 
@@ -1171,5 +1238,165 @@ describe("isAllRunning helper", () => {
         makeVaultStatus({ slug: "b", state: "starting", pid: null }),
       ]),
     ).toBe(false);
+  });
+});
+
+describe("startSupervisor — a stop while the auth bootstrap waits", () => {
+  function pendingAuthFs(): {
+    fs: NonNullable<Parameters<typeof startSupervisor>[1]["authFs"]>;
+    reached: Promise<void>;
+    finish: () => void;
+    fail: (e: Error) => void;
+  } {
+    let reach!: () => void;
+    const reached = new Promise<void>((r) => {
+      reach = r;
+    });
+    let finish!: () => void;
+    let fail!: (e: Error) => void;
+    const gate = new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+    });
+    return {
+      fs: {
+        mkdir: async () => undefined,
+        readFile: async () => {
+          reach();
+          await gate;
+          return "abc";
+        },
+        writeFile: async () => undefined,
+        chmod: async () => undefined,
+        stat: async () => ({ mode: 0o100600 }),
+      },
+      reached,
+      finish,
+      fail,
+    };
+  }
+
+  test("returns at once on the stop signal and starts no vault, even when the bootstrap finishes later", async () => {
+    const auth = pendingAuthFs();
+    const sp = createFakeSpawner();
+    const stop = new AbortController();
+    const starting = startSupervisor(buildConfig(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      xdgConfigHome: makeTmp("ob-xdg-"),
+      homeDir: makeTmp("ob-home-"),
+      authFs: auth.fs,
+      signal: stop.signal,
+    });
+    await auth.reached;
+    stop.abort();
+    const sup = await Promise.race([starting, Bun.sleep(1_000).then(() => null)]);
+    expect(sup).not.toBeNull();
+    auth.finish();
+    await Bun.sleep(20);
+    expect(sp.calls).toHaveLength(0);
+    await sup?.stop();
+  });
+
+  test("a bootstrap that fails after the stop raises nothing", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const auth = pendingAuthFs();
+      const stop = new AbortController();
+      const starting = startSupervisor(buildConfig(), {
+        logger: silentLog,
+        spawner: createFakeSpawner(),
+        sleep: noSleep,
+        xdgConfigHome: makeTmp("ob-xdg-"),
+        homeDir: makeTmp("ob-home-"),
+        authFs: auth.fs,
+        signal: stop.signal,
+      });
+      await auth.reached;
+      stop.abort();
+      const sup = await Promise.race([starting, Bun.sleep(1_000).then(() => null)]);
+      expect(sup).not.toBeNull();
+      auth.fail(new Error("EACCES: token dir"));
+      await Bun.sleep(20);
+      expect(unhandled).toEqual([]);
+      await sup?.stop();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});
+
+describe("startSupervisor — a stop signal that fired before start", () => {
+  test("touches no token, makes no vault directory and spawns nothing", async () => {
+    const touched: string[] = [];
+    const made: string[] = [];
+    const sp = createFakeSpawner();
+    const sup = await startSupervisor(buildConfig(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      xdgConfigHome: makeTmp("ob-xdg-"),
+      homeDir: makeTmp("ob-home-"),
+      authFs: {
+        mkdir: async (path) => {
+          touched.push(`mkdir ${path}`);
+          return undefined;
+        },
+        readFile: async (path) => {
+          touched.push(`readFile ${path}`);
+          return "abc";
+        },
+        writeFile: async (path) => {
+          touched.push(`writeFile ${path}`);
+        },
+        chmod: async (path) => {
+          touched.push(`chmod ${path}`);
+        },
+        stat: async (path) => {
+          touched.push(`stat ${path}`);
+          return { mode: 0o100600 };
+        },
+      },
+      mkdir: async (path) => {
+        made.push(path);
+      },
+      signal: AbortSignal.abort(),
+    });
+    await sup.stop();
+    expect(touched).toEqual([]);
+    expect(made).toEqual([]);
+    expect(sp.calls).toHaveLength(0);
+  });
+});
+
+describe("startSupervisor — a stop while a vault directory is being created", () => {
+  test("stop does not wait on a mkdir that never finishes", async () => {
+    let reach!: () => void;
+    const reached = new Promise<void>((r) => {
+      reach = r;
+    });
+    const sp = createFakeSpawner();
+    const sup = await startSupervisor(buildConfig(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      mkdir: () => {
+        reach();
+        return new Promise<void>(() => undefined);
+      },
+    });
+    await reached;
+    const stopped = await Promise.race([
+      sup.stop().then(() => "stopped" as const),
+      Bun.sleep(1_000).then(() => "waiting" as const),
+    ]);
+    expect(stopped).toBe("stopped");
+    expect(sp.calls).toHaveLength(0);
   });
 });

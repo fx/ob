@@ -1,9 +1,9 @@
-import type { Logger } from "../log.ts";
-import { type Backoff, DEFAULT_BACKOFF, drain, runWithBackoff } from "./backoff.ts";
-import type { Spawner } from "./spawn.ts";
+import { type Backoff, DEFAULT_BACKOFF, runWithBackoff } from "./backoff.ts";
+import { NEVER_ABORTED, type OneShotDeps, runOneShot } from "./oneshot.ts";
+import { redact, redactingLogger, secretsOf } from "./redact.ts";
 import { checkSetupStatus } from "./status.ts";
 
-export { DEFAULT_BACKOFF, backoffDelay, drain } from "./backoff.ts";
+export { DEFAULT_BACKOFF, backoffDelay } from "./backoff.ts";
 export type { Backoff } from "./backoff.ts";
 export type SetupBackoff = Backoff;
 
@@ -39,50 +39,43 @@ export interface SetupVault {
   readonly e2eePassword?: string;
 }
 
-export interface SetupDeps {
-  readonly spawner: Spawner;
-  readonly logger: Logger;
+export interface SetupDeps extends OneShotDeps {
   readonly sleep: (ms: number) => Promise<void>;
   readonly backoff?: Backoff;
-  readonly obBin?: string;
-  readonly shouldStop?: () => boolean;
 }
 
-async function runSetupOnce(spawner: Spawner, obBin: string, vault: SetupVault): Promise<number> {
+function setupArgs(vault: SetupVault): string[] {
   const args = ["sync-setup", "--vault", vault.name, "--path", vault.path];
   if (vault.e2eePassword !== undefined) {
     args.push("--password", vault.e2eePassword);
   }
-  const handle = spawner.run(obBin, args);
-  const [, , code] = await Promise.all([drain(handle.stdout), drain(handle.stderr), handle.exited]);
-  return code;
+  return args;
 }
 
 async function probeStatus(
-  spawner: Spawner,
-  obBin: string,
-  vaultPath: string,
-  log: Logger,
-  vaultSlug: string,
+  vault: SetupVault,
+  deps: SetupDeps,
+  secrets: readonly string[],
 ): Promise<"configured" | "not-configured"> {
   try {
-    return await checkSetupStatus(spawner, { path: vaultPath, obBin });
+    return await checkSetupStatus({ vault: vault.slug, path: vault.path, secrets }, deps);
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    log.warn("sync-status threw — treating as transient launch failure", {
-      vault: vaultSlug,
+    const msg = redact(e instanceof Error ? e.message : String(e), secrets);
+    deps.logger.warn("sync-status threw — treating as transient launch failure", {
+      vault: vault.slug,
       error: msg,
     });
     return "not-configured";
   }
 }
 
-export async function ensureVaultSetup(vault: SetupVault, deps: SetupDeps): Promise<void> {
-  const obBin = deps.obBin ?? "ob";
+export async function ensureVaultSetup(vault: SetupVault, setupDeps: SetupDeps): Promise<void> {
+  if (setupDeps.signal?.aborted === true) return;
+  const secrets = secretsOf(vault);
+  const deps: SetupDeps = { ...setupDeps, logger: redactingLogger(setupDeps.logger, secrets) };
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;
-  const shouldStop = deps.shouldStop ?? ((): boolean => false);
 
-  const status = await probeStatus(deps.spawner, obBin, vault.path, deps.logger, vault.slug);
+  const status = await probeStatus(vault, deps, secrets);
   if (status === "configured") {
     deps.logger.info("vault already configured", { vault: vault.slug });
     return;
@@ -91,11 +84,12 @@ export async function ensureVaultSetup(vault: SetupVault, deps: SetupDeps): Prom
   const result = await runWithBackoff({
     opName: "sync-setup",
     vaultSlug: vault.slug,
-    attempt: () => runSetupOnce(deps.spawner, obBin, vault),
+    attempt: () => runOneShot({ vault: vault.slug, args: setupArgs(vault), secrets }, deps),
     backoff,
     sleep: deps.sleep,
     logger: deps.logger,
-    shouldStop,
+    signal: deps.signal ?? NEVER_ABORTED,
+    secrets,
   });
 
   if (result.ok === true || result.ok === "cancelled") return;

@@ -2,6 +2,7 @@ import { stat as fsStat, readFile, readdir } from "node:fs/promises";
 import { join, resolve as resolvePath } from "node:path";
 import type { SyncWatchdogConfig } from "../config/index.ts";
 import type { Logger } from "../log.ts";
+import { redactingLogger } from "./redact.ts";
 
 export type WatchdogState = "disabled" | "resolving" | "tailing" | "armed";
 
@@ -67,6 +68,7 @@ export const defaultWatchdogFs: WatchdogFs = {
 export interface WatchdogVault {
   readonly slug: string;
   readonly path: string;
+  readonly secrets: readonly string[];
 }
 
 export interface WatchdogDeps {
@@ -134,6 +136,7 @@ export function startWatchdog(
   deps: WatchdogDeps,
   onStall: (reason: string) => void,
 ): WatchdogHandle {
+  const log = redactingLogger(deps.logger, vault.secrets);
   const config = deps.config;
   const maxTailBytes = deps.maxTailBytes ?? DEFAULT_MAX_TAIL_BYTES;
   const initial = deps.memory ?? EMPTY_WATCHDOG_MEMORY;
@@ -149,6 +152,7 @@ export function startWatchdog(
   let discardStraddlingLine = false;
   let decoder = new TextDecoder();
   let warnedUnresolved = false;
+  let warnedCandidates = false;
   let lastActivityObservedAt = 0;
   let anchored = false;
   let observedMtimeMs = 0;
@@ -179,7 +183,7 @@ export function startWatchdog(
       return bytes[0] !== 0x0a;
     } catch (e) {
       if (stopped) return true;
-      deps.logger.warn("sync log boundary probe failed; discarding first line", {
+      log.warn("sync log boundary probe failed; discarding first line", {
         vault: vault.slug,
         logPath: path,
         error: errText(e),
@@ -223,8 +227,9 @@ export function startWatchdog(
 
     if (stopped) return null;
     if (candidates.length === 0) return null;
-    if (candidates.length > 1) {
-      deps.logger.warn("multiple sync directories match this vault", {
+    if (candidates.length > 1 && !warnedCandidates) {
+      warnedCandidates = true;
+      log.warn("multiple sync directories match this vault", {
         vault: vault.slug,
         syncDir: deps.syncDir,
         candidates: candidates.map((c) => c.dir),
@@ -253,7 +258,7 @@ export function startWatchdog(
     anchored = true;
     observedMtimeMs = logStat.mtimeMs;
     discardStraddlingLine = midLine;
-    deps.logger.info("sync log resolved", {
+    log.info("sync log resolved", {
       vault: vault.slug,
       logPath: candidatePath,
       offset,
@@ -268,7 +273,7 @@ export function startWatchdog(
     const elapsedMs = deps.now() - startedAt;
     if (elapsedMs < threshold) return;
     warnedUnresolved = true;
-    deps.logger.warn("sync log still unresolved; this vault is unprotected", {
+    log.warn("sync log still unresolved; this vault is unprotected", {
       vault: vault.slug,
       syncDir: deps.syncDir,
       elapsedMs,
@@ -281,7 +286,7 @@ export function startWatchdog(
     if (stalledForMs < config.stallTimeoutMs) return;
     stallVerdictIssued = true;
     stallKills += 1;
-    deps.logger.error("sync log stalled; killing child", {
+    log.error("sync log stalled; killing child", {
       vault: vault.slug,
       logPath,
       lastSyncActivityAt: mtimeMs,
@@ -296,7 +301,7 @@ export function startWatchdog(
 
   function emit(line: string): void {
     if (line === "") return;
-    deps.logger.info("ob output", {
+    log.info("ob output", {
       vault: vault.slug,
       source: "ob",
       stream: "sync.log",
@@ -316,7 +321,7 @@ export function startWatchdog(
       pending = "";
       decoder = new TextDecoder();
       discardStraddlingLine = midLine;
-      deps.logger.warn("sync log append exceeded the per-poll cap; skipped ahead", {
+      log.warn("sync log append exceeded the per-poll cap; skipped ahead", {
         vault: vault.slug,
         logPath: path,
         skippedBytes,
@@ -329,7 +334,7 @@ export function startWatchdog(
       bytes = await deps.fs.readRange(path, start, st.size);
     } catch (e) {
       if (stopped) return;
-      deps.logger.warn("sync log read failed", {
+      log.warn("sync log read failed", {
         vault: vault.slug,
         logPath: path,
         error: errText(e),
@@ -370,7 +375,7 @@ export function startWatchdog(
       st = await deps.fs.stat(path);
     } catch (e) {
       if (stopped) return;
-      deps.logger.warn("resolved sync log became unreadable; returning to resolving", {
+      log.warn("resolved sync log became unreadable; returning to resolving", {
         vault: vault.slug,
         logPath: path,
         error: errText(e),
@@ -406,13 +411,13 @@ export function startWatchdog(
       try {
         await pollOnce();
       } catch (e) {
-        deps.logger.warn("sync log poll failed", { vault: vault.slug, error: errText(e) });
+        log.warn("sync log poll failed", { vault: vault.slug, error: errText(e) });
       }
       if (stopped) break;
       try {
         await Promise.race([deps.sleep(config.pollIntervalMs), stopSignal]);
       } catch (e) {
-        deps.logger.error("sync log poll loop stopped: sleep failed", {
+        log.error("sync log poll loop stopped: sleep failed", {
           vault: vault.slug,
           error: errText(e),
         });

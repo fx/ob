@@ -247,6 +247,23 @@ describe("startWatcher (real fs)", () => {
     expect(w.lastError()?.message).toBe("string error");
   });
 
+  test("stop settles ready() on a watcher that never became ready", async () => {
+    const root = tmpRoot();
+    let closed = false;
+    const fakeWatch = (() => ({
+      on: (): void => undefined,
+      once: (): void => undefined,
+      close: async (): Promise<void> => {
+        closed = true;
+      },
+    })) as unknown as typeof import("chokidar").watch;
+    const w = startWatcher(root, () => undefined, { watchImpl: fakeWatch });
+    const ready = w.ready();
+    await w.stop();
+    await ready;
+    expect(closed).toBe(true);
+  });
+
   test("lastError() returns null before any error fires", async () => {
     const root = tmpRoot();
     const w = startWatcher(root, () => undefined, { debounceMs: 50 });

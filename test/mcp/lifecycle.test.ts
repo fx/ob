@@ -686,6 +686,26 @@ describe("MCP shutdown", () => {
     expect(h.sweeping()).toBe(false);
   }, 5_000);
 
+  test("an initialize whose client is already gone builds no session", async () => {
+    const h = await harness("life-init-gone");
+    const connects = spyOn(Server.prototype, "connect");
+    try {
+      const res = await h.app.request("/mcp", {
+        method: "POST",
+        headers: { accept: ACCEPT, "content-type": "application/json" },
+        body: INITIALIZE,
+        signal: AbortSignal.abort(),
+      });
+      expect(res.status).toBe(499);
+      await Bun.sleep(0);
+      expect(connects).not.toHaveBeenCalled();
+    } finally {
+      connects.mockRestore();
+    }
+    expect(h.uuids()).toBe(0);
+    expect(h.sweeping()).toBe(false);
+  });
+
   test("an initialize still checking its scope root at shutdown is refused", async () => {
     const h = await harness("life-close-scope");
     const pending = initialize(h.app, "/mcp/v");
