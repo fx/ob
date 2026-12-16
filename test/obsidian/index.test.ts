@@ -553,6 +553,22 @@ describe("Supervisor public surface", () => {
     expect(lines.join("\n")).not.toContain("private");
   });
 
+  test("a stop signal already raised when it starts runs no ob command", async () => {
+    const sp = createFakeSpawner();
+    const raised = new AbortController();
+    raised.abort();
+    const sup = await startSupervisor(buildConfig(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      signal: raised.signal,
+    });
+    await Bun.sleep(20);
+    expect(sp.calls).toHaveLength(0);
+    await sup.stop();
+  });
+
   test("stop returns immediately on a never-started vault (markFailed path)", async () => {
     const cfg = buildConfig();
     const sup = await startSupervisor(cfg, {

@@ -55,6 +55,7 @@ export interface SupervisorDeps {
   readonly oneShotTimeoutMs?: number;
   readonly killLockDelayMs?: number;
   readonly outputDrainMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 const DEFAULT_STOP_GRACE_MS = 5_000;
@@ -100,6 +101,8 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
   const children = new Map<string, VaultChild>();
   const abort = new AbortController();
   const signal = abort.signal;
+  if (deps.signal?.aborted === true) abort.abort();
+  deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const oneShot = {
     spawner,
     logger: log,

@@ -228,7 +228,7 @@ export async function main(
 
   let supervisor: Supervisor;
   try {
-    const supDeps: Parameters<typeof startSupervisor>[1] = { logger };
+    const supDeps: Parameters<typeof startSupervisor>[1] = { logger, signal: startup.signal };
     if (env.XDG_CONFIG_HOME !== undefined) {
       (supDeps as { xdgConfigHome?: string }).xdgConfigHome = env.XDG_CONFIG_HOME;
     }
@@ -260,7 +260,7 @@ export async function main(
     ),
     aborted,
   ]);
-  if (started === "aborted") {
+  if (started === "aborted" || startup.signal.aborted) {
     const supervisorStopped = supervisor.stop();
     const loadedInTime = Promise.race([
       indexerStart.then(

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
 import type { Indexer, IndexerStatus, SearchHit } from "../src/indexer/index.ts";
 import { type Logger, createLogger } from "../src/log.ts";
-import type { Supervisor, VaultStatus } from "../src/obsidian/index.ts";
+import { type Supervisor, type VaultStatus, startSupervisor } from "../src/obsidian/index.ts";
 import {
   HTTP_IDLE_TIMEOUT_S,
   SHUTDOWN_TIMEOUT_MS,
@@ -16,6 +16,7 @@ import {
   startServer,
   withTimeout,
 } from "../src/server.ts";
+import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
 
 const TOKEN = "tk";
@@ -1347,6 +1348,97 @@ describe("main — a signal during startup", () => {
     expect(await result).toBeUndefined();
     expect(supervisorStops).toBe(1);
     expect(indexerStarts).toBe(0);
+  });
+
+  test("SIGTERM while the supervisor is still starting ends its one-shots at once", async () => {
+    const ob = createScriptedOb();
+    ob.plan("sync-status", null, ["hang"]);
+    const { exit, code } = exitWithin(10_000);
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    try {
+      const result = main(
+        { ...startupEnv(), DATA_DIR: mkdtempSync(join(tmpdir(), "ob-server-data-")) },
+        exit,
+        silentLogger(),
+        refuseToServe,
+        async (cfg, deps) => {
+          const sup = await startSupervisor(cfg, {
+            ...deps,
+            obBin: ob.bin,
+            skipAuthBootstrap: true,
+            stopGraceMs: 200,
+            outputDrainMs: 50,
+          });
+          await held;
+          return sup;
+        },
+        async () => readyIndexer(),
+      );
+      const deadline = Date.now() + 5_000;
+      while (ob.invocations().length === 0 && Date.now() < deadline) await Bun.sleep(10);
+      const status = ob.invocations()[0];
+      expect(status?.command).toBe("sync-status");
+      process.emit("SIGTERM");
+      const stopBy = Date.now() + 2_000;
+      while (processAlive(status?.pid ?? 0) && Date.now() < stopBy) await Bun.sleep(10);
+      expect(processAlive(status?.pid ?? 0)).toBe(false);
+      release();
+      expect(await code).toBe(0);
+      expect(await result).toBeUndefined();
+      for (const pid of ob.pids()) expect(processAlive(pid)).toBe(false);
+    } finally {
+      release();
+      ob.cleanup();
+    }
+  });
+
+  test("a signal after the indexer has loaded but before the listener opens stops both", async () => {
+    const { exit, code } = exitWithin(5_000);
+    let finishLoading!: (idx: Indexer) => void;
+    let indexerStarted!: () => void;
+    const loading = new Promise<void>((r) => {
+      indexerStarted = r;
+    });
+    let served = 0;
+    let supervisorStops = 0;
+    let indexerStops = 0;
+    const result = main(
+      startupEnv(),
+      exit,
+      silentLogger(),
+      () => {
+        served++;
+        const stub = { port: 0, hostname: "stub", pendingRequests: 0, stop: async () => undefined };
+        return stub as unknown as ReturnType<typeof Bun.serve>;
+      },
+      async () =>
+        fakeSupervisor([], async () => {
+          supervisorStops++;
+        }),
+      () => {
+        indexerStarted();
+        return new Promise<Indexer>((r) => {
+          finishLoading = r;
+        });
+      },
+    );
+    await loading;
+    finishLoading(
+      fakeIndexer([], async () => {
+        indexerStops++;
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    expect(await result).toBeUndefined();
+    expect(served).toBe(0);
+    expect(supervisorStops).toBe(1);
+    expect(indexerStops).toBe(1);
   });
 
   test("a start that fails after the signal still exits 0", async () => {
