@@ -621,3 +621,115 @@ describe("defaultSleep", () => {
     expect(stop.signal.aborted).toBe(true);
   });
 });
+
+function stalledBody(status: number, attempts: { count: number }, started?: () => void) {
+  const stalled: typeof fetch = async (_input, init) => {
+    attempts.count++;
+    const signal = init?.signal;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        controller.enqueue(new TextEncoder().encode('{"error": "partial'));
+        signal?.addEventListener(
+          "abort",
+          () => controller.error(new DOMException("aborted", "AbortError")),
+          { once: true },
+        );
+        started?.();
+      },
+    });
+    return new Response(body, { status });
+  };
+  return stalled;
+}
+
+describe("a body that never finishes", () => {
+  test("a stalled error body runs out of time and gets the full retry schedule", async () => {
+    const attempts = { count: 0 };
+    const sleeps: number[] = [];
+    const e = buildOpenAIEmbedder(
+      { apiKey: "k", model: "m" },
+      {
+        fetch: stalledBody(400, attempts),
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+        timeoutMs: 5,
+      },
+    );
+    const error = await failure(e.embed(["x"]));
+    expect(error).toBeInstanceOf(EmbedderError);
+    expect(error.message).toBe("OpenAI embeddings failed after retries: no reply within 5 ms");
+    expect(attempts.count).toBe(OPENAI_BACKOFF.maxAttempts);
+    expect(sleeps).toEqual([1_000, 2_000, 4_000, 8_000]);
+  });
+
+  test("a stalled 2xx body runs out of time and is retried", async () => {
+    const attempts = { count: 0 };
+    const stalled = stalledBody(200, attempts);
+    const e = buildOpenAIEmbedder(
+      { apiKey: "k", model: "m" },
+      {
+        fetch: (input, init) =>
+          attempts.count === 0 ? stalled(input, init) : Promise.resolve(jsonOk([[1, 2]])),
+        sleep: async () => undefined,
+        timeoutMs: 5,
+      },
+    );
+    expect(await e.embed(["x"])).toEqual([Float32Array.from([1, 2])]);
+    expect(attempts.count).toBe(1);
+  });
+
+  test("a stop while an error body is read is a cancellation, with no retry", async () => {
+    const attempts = { count: 0 };
+    const reading = gateOpened();
+    const e = buildOpenAIEmbedder(
+      { apiKey: "k", model: "m" },
+      { fetch: stalledBody(400, attempts, reading.open), sleep: async () => undefined },
+    );
+    const stop = new AbortController();
+    const pending = failure(e.embed(["x"], stop.signal));
+    await reading.wait;
+    stop.abort();
+    const error = await pending;
+    expect(error).toBeInstanceOf(EmbedderError);
+    expect(error.message).toBe("OpenAI embeddings request stopped");
+    expect(attempts.count).toBe(1);
+  });
+
+  test("a real server that sends error headers and never finishes the body is retried", async () => {
+    let received = 0;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch() {
+        received++;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller): void {
+            controller.enqueue(new TextEncoder().encode("partial error"));
+          },
+        });
+        return new Response(body, { status: 400 });
+      },
+    });
+    try {
+      const e = buildOpenAIEmbedder(
+        { apiKey: "k", model: "m", baseUrl: `http://127.0.0.1:${server.port}` },
+        { sleep: async () => undefined, timeoutMs: 50 },
+      );
+      const error = await failure(e.embed(["x"]));
+      expect(error.message).toBe("OpenAI embeddings failed after retries: no reply within 50 ms");
+      expect(received).toBe(OPENAI_BACKOFF.maxAttempts);
+    } finally {
+      server.stop(true);
+    }
+  });
+});
+
+function gateOpened(): { readonly wait: Promise<void>; open(): void } {
+  let open: () => void = () => undefined;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}

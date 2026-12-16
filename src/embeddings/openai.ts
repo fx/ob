@@ -149,7 +149,12 @@ export function buildOpenAIEmbedder(input: OpenAIEmbedderInput, deps: OpenAIDeps
         });
         ok = res.ok;
         status = res.status;
-        body = ok ? await res.text() : await res.text().catch(() => "<unreadable>");
+        body = ok
+          ? await res.text()
+          : await res.text().catch((e: unknown) => {
+              if (timedOut || stopped()) throw e;
+              return "<unreadable>";
+            });
       } catch (e) {
         if (stopped()) throw stoppedError();
         lastErr = timedOut ? new Error(`no reply within ${timeoutMs} ms`) : e;
