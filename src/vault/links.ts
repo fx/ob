@@ -138,8 +138,8 @@ class BracketCursor {
 }
 
 interface Destination {
-  readonly raw: string;
   readonly start: number;
+  readonly end: number;
   readonly angle: boolean;
   readonly next: number;
 }
@@ -202,7 +202,7 @@ class DestinationScanner {
         continue;
       }
       if (c === "\n" || c === "<") return null;
-      if (c === ">") return { raw: text.slice(i + 1, j), start: i + 1, angle: true, next: j + 1 };
+      if (c === ">") return { start: i + 1, end: j, angle: true, next: j + 1 };
     }
     return null;
   }
@@ -211,10 +211,9 @@ class DestinationScanner {
     const { depth, space, drop } = this.plainTables();
     const stop = space[i] as number;
     const close = (drop[i] as number) - 1;
-    if (close < stop)
-      return { raw: this.text.slice(i, close), start: i, angle: false, next: close };
+    if (close < stop) return { start: i, end: close, angle: false, next: close };
     if (depth[stop] !== depth[i]) return null;
-    return { raw: this.text.slice(i, stop), start: i, angle: false, next: stop };
+    return { start: i, end: stop, angle: false, next: stop };
   }
 
   private spaceAfterTitle(i: number): number {
@@ -289,8 +288,41 @@ class DestinationScanner {
   }
 }
 
-function isInternal(dest: string): boolean {
-  return !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(dest) && !dest.startsWith("#") && !dest.startsWith("//");
+const SCHEME_START = /[A-Za-z]/;
+
+const SCHEME_REST = /[A-Za-z0-9+.-]/;
+
+function isInternalDestination(text: string, dest: Destination, meter: ScanMeter): boolean {
+  let first = "";
+  for (let k = dest.start, index = 0; k < dest.end; index++) {
+    meter.steps++;
+    let c = text[k] as string;
+    const next = text[k + 1];
+    if (c === "\\" && k + 1 < dest.end && next !== undefined && ESCAPABLE.test(next)) {
+      c = next;
+      k += 2;
+    } else {
+      k++;
+    }
+    if (index === 0) {
+      if (c === "#") return false;
+      if (c !== "/" && !SCHEME_START.test(c)) return true;
+      first = c;
+    } else if (first === "/") {
+      return c !== "/";
+    } else if (c === ":") {
+      return false;
+    } else if (!SCHEME_REST.test(c)) {
+      return true;
+    }
+  }
+  return true;
+}
+
+function pathEnd(text: string, dest: Destination, meter: ScanMeter): number {
+  let k = dest.start;
+  for (; k < dest.end && text[k] !== "#"; k++) meter.steps++;
+  return k;
 }
 
 function scanLinks(
@@ -338,11 +370,10 @@ function scanLinks(
     const dest = destinations.destination(destinations.skipSpace(i + 2));
     const close = dest === null ? -1 : destinations.closingParen(dest.next);
     if (dest === null || close < 0) continue;
-    meter.steps += dest.raw.length;
-    const hash = dest.raw.indexOf("#");
-    const rawPath = hash >= 0 ? dest.raw.slice(0, hash) : dest.raw;
-    const processed = unescapeMd(dest.raw);
-    if (!isInternal(processed) || rawPath === "") continue;
+    if (!isInternalDestination(text, dest, meter)) continue;
+    const rawPath = text.slice(dest.start, pathEnd(text, dest, meter));
+    if (rawPath === "") continue;
+    meter.steps += rawPath.length;
     links.push({
       kind: "md",
       linkpath: percentDecode(unescapeMd(rawPath)),

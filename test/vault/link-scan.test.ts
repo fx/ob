@@ -290,6 +290,9 @@ describe("move link scan: linear lookups", () => {
     ],
     ["wikilinks with aliases and headings", (n) => "[[a|b#c]] [[d#e|f]] ".repeat(n)],
     ["unclosed wikilinks", (n) => "[[a|b#c".repeat(n)],
+    ["nested external destinations", (n) => `${"[a](h:".repeat(n)}x${")".repeat(n)}`],
+    ["nested destinations behind one fragment", (n) => `${"[a](x#".repeat(n)}y${")".repeat(n)}`],
+    ["nested destinations behind //", (n) => `${"[a](//".repeat(n)}y${")".repeat(n)}`],
   ];
 
   for (const [name, scan] of scans) {
@@ -303,6 +306,20 @@ describe("move link scan: linear lookups", () => {
         }
       });
     }
+  }
+
+  for (const [name, scan] of scans) {
+    test(`${name}: nested destinations cost the note's length plus the links it reports`, () => {
+      for (const n of [50, 100, 200, 400, 800]) {
+        const text = `${header}${"[a](".repeat(n)}x${")".repeat(n)}`;
+        const meter: ScanMeter = { steps: 0 };
+        const links = scan(text, meter);
+        const reported = links.reduce((sum, l) => sum + (l.end - l.start), 0);
+        expect(links).toHaveLength(n);
+        expect(reported).toBeGreaterThan(n * n);
+        expect(meter.steps).toBeLessThanOrEqual(4 * (text.length + reported));
+      }
+    });
   }
 
   test("random text over the scanner's delimiters finds the same links as the previous scan", () => {
@@ -325,6 +342,9 @@ describe("move link scan: linear lookups", () => {
       "\n",
       "\n\n",
       "`",
+      ":",
+      "/",
+      "h:",
       "|",
       "#",
       "a",
