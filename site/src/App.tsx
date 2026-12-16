@@ -1,12 +1,4 @@
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  Separator,
-} from "@fx/ui";
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Separator } from "@fx/ui";
 import { Container, Github, Plug, RefreshCw, Search } from "lucide-react";
 import { CommandBlock } from "./components/CommandBlock";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -59,14 +51,7 @@ const SCOPES = [
 const TOOL_GROUPS = [
   {
     title: "Files",
-    tools: [
-      "list_files",
-      "read_file",
-      "write_file",
-      "append_file",
-      "patch_file",
-      "delete_file",
-    ],
+    tools: ["list_files", "read_file", "write_file", "append_file", "patch_file", "delete_file"],
   },
   {
     title: "Folders",
@@ -110,9 +95,9 @@ export function App() {
             Obsidian vaults, for agents.
           </h1>
           <p className="mt-6 max-w-2xl text-lg text-muted-foreground">
-            <span className="text-foreground">ob</span> keeps your Obsidian
-            vaults synced, indexes them for natural-language search, and serves
-            them over REST and MCP, from a single container.
+            <span className="text-foreground">ob</span> keeps your Obsidian vaults synced, indexes
+            them for natural-language search, and serves them over REST and MCP, from a single
+            container.
           </p>
 
           <div className="mt-10">
@@ -120,10 +105,7 @@ export function App() {
           </div>
 
           <div className="mt-6 flex flex-wrap gap-3">
-            <Button
-              nativeButton={false}
-              render={<a href={`${REPOSITORY}#readme`} />}
-            >
+            <Button nativeButton={false} render={<a href={`${REPOSITORY}#readme`} />}>
               Read the docs
             </Button>
             <Button
@@ -164,9 +146,8 @@ export function App() {
             One vault, a folder per agent.
           </h2>
           <p className="mt-4 max-w-2xl text-lg text-muted-foreground">
-            Give each agent its own folder in a shared vault. A scoped URL
-            presents that folder as the vault root, with nothing to provision on
-            the server.
+            Give each agent its own folder in a shared vault. A scoped URL presents that folder as
+            the vault root, with nothing to provision on the server.
           </p>
 
           <div className="mt-10 grid gap-10">
@@ -176,10 +157,7 @@ export function App() {
               </h3>
               <dl className="mt-5 border border-border bg-card text-sm">
                 {SCOPES.map(({ url, sees }) => (
-                  <div
-                    key={url}
-                    className="border-b border-border px-4 py-3 last:border-b-0"
-                  >
+                  <div key={url} className="border-b border-border px-4 py-3 last:border-b-0">
                     <dt>
                       <code className="break-all">{url}</code>
                     </dt>
@@ -202,18 +180,15 @@ export function App() {
           </div>
 
           <p className="mt-8 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Scoping confines a cooperating client. It is not access control. No
-            built-in authentication. Keep it on a private network or behind a
-            proxy that authenticates.
+            Scoping confines a cooperating client. It is not access control. No built-in
+            authentication. Keep it on a private network or behind a proxy that authenticates.
           </p>
         </section>
 
         <Separator />
 
         <section className="py-20">
-          <h2 className="text-sm uppercase tracking-widest text-muted-foreground">
-            MCP tools
-          </h2>
+          <h2 className="text-sm uppercase tracking-widest text-muted-foreground">MCP tools</h2>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
             Twelve tools, with the same names in every scope.
           </p>
