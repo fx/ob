@@ -320,7 +320,7 @@ changes:
     path: changes/0042-config-strictness.md
     description: Configuration mistakes are rejected by name, secrets stay out of messages and child environments, and a read-only token mount is accepted.
     spec: architecture
-    status: draft
+    status: complete
     depends_on: []
   - id: "0043"
     name: docs-parity

@@ -5,7 +5,7 @@
 Reject configuration mistakes by name, keep secrets out of messages and child environments, and start with a read-only token mount.
 
 **Spec:** [Architecture](../specs/architecture/), [Obsidian Sync](../specs/obsidian-sync/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -60,12 +60,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Implement all of the above in `src/config/`, `src/obsidian/bootstrap.ts`, `src/obsidian/spawn.ts` and `src/log.ts`.
-  - [ ] Secret test: for every way to break `VAULTS_JSON` around a marker password (unquoted, unterminated, bad escape, wrong type, the value of an unknown key), the marker is in no output; the unknown key's name is.
-  - [ ] Empty value for every variable gives the same configuration as leaving it out, except the six sync-config ones.
-  - [ ] The environment of a scripted `ob` has neither variable.
-  - [ ] A read-only token with mode `0600` starts silently, with `0644` it starts with one warning.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Implement all of the above in `src/config/`, `src/obsidian/bootstrap.ts`, `src/obsidian/spawn.ts` and `src/log.ts`.
+  - [x] Secret test: for every way to break `VAULTS_JSON` around a marker password (unquoted, unterminated, bad escape, wrong type, the value of an unknown key), the marker is in no output; the unknown key's name is.
+  - [x] Empty value for every variable gives the same configuration as leaving it out, except the six sync-config ones.
+  - [x] The environment of a scripted `ob` has neither variable.
+  - [x] A read-only token with mode `0600` starts silently, with `0644` it starts with one warning.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 
