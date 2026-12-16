@@ -4,6 +4,12 @@ import { join } from "node:path";
 import { buildRealSpawner, realSpawner, spawnFailedHandle } from "../../src/obsidian/spawn.ts";
 import { tempDir } from "../helpers/tmp.ts";
 
+const BUN = process.execPath;
+
+function script(source: string): [string, string[]] {
+  return [BUN, ["--no-env-file", "-e", source]];
+}
+
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
   const chunks: Uint8Array[] = [];
   const reader = stream.getReader();
@@ -21,8 +27,8 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 describe("realSpawner", () => {
-  test("runs `true` and exits 0", async () => {
-    const handle = realSpawner.run("true", []);
+  test("runs a child that exits 0", async () => {
+    const handle = realSpawner.run(...script("process.exit(0)"));
     expect(typeof handle.pid === "number" || handle.pid === null).toBe(true);
     const code = await handle.exited;
     expect(code).toBe(0);
@@ -30,16 +36,16 @@ describe("realSpawner", () => {
     await readAll(handle.stderr);
   });
 
-  test("runs `false` and exits non-zero", async () => {
-    const handle = realSpawner.run("false", []);
+  test("runs a child that exits non-zero", async () => {
+    const handle = realSpawner.run(...script("process.exit(1)"));
     const code = await handle.exited;
     expect(code).not.toBe(0);
     await readAll(handle.stdout);
     await readAll(handle.stderr);
   });
 
-  test("captures stdout from `printf`", async () => {
-    const handle = realSpawner.run("printf", ["hello"]);
+  test("captures the child's stdout", async () => {
+    const handle = realSpawner.run(...script('process.stdout.write("hello")'));
     const out = await readAll(handle.stdout);
     await readAll(handle.stderr);
     await handle.exited;
@@ -47,9 +53,12 @@ describe("realSpawner", () => {
   });
 
   test("merges and prunes opts.env (including undefined values)", async () => {
-    const handle = realSpawner.run("printenv", ["OB_TEST_VAR"], {
-      env: { OB_TEST_VAR: "hello", OB_UNSET_VAR: undefined },
-    });
+    const handle = realSpawner.run(
+      ...script('process.stdout.write(process.env.OB_TEST_VAR ?? "")'),
+      {
+        env: { OB_TEST_VAR: "hello", OB_UNSET_VAR: undefined },
+      },
+    );
     const out = await readAll(handle.stdout);
     await readAll(handle.stderr);
     await handle.exited;
@@ -96,14 +105,14 @@ describe("realSpawner", () => {
   });
 
   test("kill is a no-op after exit and does not throw", async () => {
-    const handle = realSpawner.run("true", []);
+    const handle = realSpawner.run(...script("process.exit(0)"));
     await handle.exited;
     expect(() => handle.kill("SIGTERM")).not.toThrow();
     expect(() => handle.kill("SIGKILL")).not.toThrow();
   });
 
   test("kill swallows a throwing proc.kill (covers the catch branch)", async () => {
-    const handle = realSpawner.run("sleep", ["5"]);
+    const handle = realSpawner.run(...script("setInterval(() => undefined, 1000)"));
     expect(() => handle.kill("SIGBOGUS" as NodeJS.Signals)).not.toThrow();
     handle.kill("SIGKILL");
     await handle.exited;
@@ -112,7 +121,7 @@ describe("realSpawner", () => {
   });
 
   test("kill while running terminates the child", async () => {
-    const handle = realSpawner.run("sleep", ["5"]);
+    const handle = realSpawner.run(...script("setInterval(() => undefined, 1000)"));
     handle.kill("SIGTERM");
     const code = await handle.exited;
     expect(code).not.toBe(0);
@@ -124,7 +133,9 @@ describe("realSpawner", () => {
     const previous = process.env.OB_INHERITED;
     process.env.OB_INHERITED = "yes";
     try {
-      const handle = realSpawner.run("printenv", ["OB_INHERITED"]);
+      const handle = realSpawner.run(
+        ...script('process.stdout.write(process.env.OB_INHERITED ?? "")'),
+      );
       const out = await readAll(handle.stdout);
       await readAll(handle.stderr);
       await handle.exited;
@@ -137,8 +148,12 @@ describe("realSpawner", () => {
 
   test("a scripted ob gets neither VAULTS_JSON nor OPENAI_API_KEY", async () => {
     const dir = tempDir("spawn-env");
-    const script = join(dir, "ob");
-    writeFileSync(script, "#!/bin/sh\nenv\n", { mode: 0o755 });
+    const ob = join(dir, "ob");
+    writeFileSync(
+      ob,
+      `#!${BUN}\nfor (const [k, v] of Object.entries(process.env)) console.log(k + "=" + v);\n`,
+      { mode: 0o755 },
+    );
     const previous = {
       VAULTS_JSON: process.env.VAULTS_JSON,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
@@ -146,7 +161,7 @@ describe("realSpawner", () => {
     process.env.VAULTS_JSON = '[{"name":"v","e2eePassword":"hunter2secret"}]';
     process.env.OPENAI_API_KEY = "sk-marker";
     try {
-      const handle = realSpawner.run(script, ["sync", "--path", dir], {
+      const handle = realSpawner.run(ob, ["sync", "--path", dir], {
         env: { OPENAI_API_KEY: "sk-explicit", XDG_CONFIG_HOME: dir },
       });
       const out = await readAll(handle.stdout);

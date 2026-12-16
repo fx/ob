@@ -20,9 +20,12 @@ function scan(name: string, source: string): { code: number; lines: number[] } {
   const dir = mkdtempSync(join(tmpdir(), "no-undefined-cast-"));
   dirs.push(dir);
   writeFileSync(join(dir, name), source);
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", dir], {
-    cwd: dir,
-  });
+  const r = Bun.spawnSync(
+    [process.execPath, AST_GREP, "scan", "--rule", RULE, "--json=compact", dir],
+    {
+      cwd: dir,
+    },
+  );
   const findings = JSON.parse(r.stdout.toString()) as Finding[];
   return {
     code: r.exitCode,
