@@ -389,7 +389,10 @@ back to the calling user afterwards (both through a root container, no
 mode is changed), so give it a directory used for nothing else. An empty
 value counts as unset, and the test refuses, before any `docker` call,
 a directory that is `/`, your home directory or one containing it, or
-the repository, a directory inside it or one containing it. With a
+the repository, a directory inside it or one containing it. Links are
+judged by where they lead, a dangling one or a chain included, and a
+link loop is refused; a directory inside your home directory, such as
+CI's `$HOME/.cache/ob-models`, is fine. With a
 rootful daemon it hands it back as your own uid and gid; with rootless
 Docker, where root in a container is you on the host, as `0:0`. A daemon
 with `userns-remap` maps both to subordinate ids, so the test refuses to

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
-import { chosenModelDir, modelDirProblem } from "./model-dir.ts";
+import { chosenModelDir, modelDirProblem, resolvedPath } from "./model-dir.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -56,6 +56,56 @@ describe("OB_E2E_MODELS", () => {
     );
   });
 
+  test("a dangling link is judged by where it would lead, however many links it takes", () => {
+    const { repo, home, outside } = layout();
+    const guard = { repo, home };
+    const intoRepo = join(outside, "into-repo");
+    symlinkSync(join(repo, "new"), intoRepo);
+    expect(resolvedPath(intoRepo)).toBe(join(resolvedPath(repo), "new"));
+    expect(modelDirProblem(intoRepo, guard)).toContain("is the repository or inside it");
+    expect(modelDirProblem(join(intoRepo, "models"), guard)).toContain(
+      "is the repository or inside it",
+    );
+
+    const first = join(outside, "first");
+    const second = join(outside, "second");
+    symlinkSync(second, first);
+    symlinkSync(join(repo, "later"), second);
+    expect(resolvedPath(first)).toBe(join(resolvedPath(repo), "later"));
+    expect(modelDirProblem(first, guard)).toContain("is the repository or inside it");
+
+    const relativeLink = join(outside, "relative");
+    symlinkSync("../work/repo/rel", relativeLink);
+    expect(modelDirProblem(relativeLink, guard)).toContain("is the repository or inside it");
+
+    const toParent = join(outside, "to-parent");
+    symlinkSync(join(dirname(repo), "missing", ".."), toParent);
+    expect(modelDirProblem(toParent, guard)).toContain("contains the repository");
+
+    const intoHome = join(outside, "into-home");
+    symlinkSync(join(home, "new"), intoHome);
+    expect(resolvedPath(intoHome)).toBe(join(resolvedPath(home), "new"));
+    expect(modelDirProblem(intoHome, guard)).toBeNull();
+    const throughLink = join(outside, "through-link");
+    symlinkSync(join(repo, "src"), join(outside, "src-link"));
+    symlinkSync(`${outside}/src-link/../fresh`, throughLink);
+    expect(resolvedPath(throughLink)).toBe(join(resolvedPath(repo), "fresh"));
+    expect(modelDirProblem(throughLink, guard)).toContain("is the repository or inside it");
+    const aboveHome = join(outside, "above-home");
+    symlinkSync(join(dirname(home), "gone", "..", ".."), aboveHome);
+    expect(modelDirProblem(aboveHome, guard)).not.toBeNull();
+  });
+
+  test("a link loop is refused", () => {
+    const { repo, home, outside } = layout();
+    const a = join(outside, "a");
+    const b = join(outside, "b");
+    symlinkSync(b, a);
+    symlinkSync(a, b);
+    expect(modelDirProblem(a, { repo, home })).toContain("cannot be resolved");
+    expect(modelDirProblem(join(a, "models"), { repo, home })).toContain("cannot be resolved");
+  });
+
   test("the working directory, which an empty value used to resolve to, is refused here", () => {
     expect(process.cwd()).toBe(REPO_ROOT);
     expect(modelDirProblem(resolve(""), { repo: REPO_ROOT, home: layout().home })).toContain(
@@ -67,7 +117,14 @@ describe("OB_E2E_MODELS", () => {
     const { repo, home, outside } = layout();
     expect(modelDirProblem(outside, { repo, home })).toBeNull();
     expect(modelDirProblem(join(outside, "ob-models"), { repo, home })).toBeNull();
+  });
+
+  test("a directory inside home, such as CI's $HOME/.cache/ob-models, is accepted", () => {
+    const { repo, home } = layout();
     expect(modelDirProblem(join(home, ".cache", "ob-models"), { repo, home })).toBeNull();
+    mkdirSync(join(home, ".cache", "ob-models"), { recursive: true });
+    expect(modelDirProblem(join(home, ".cache", "ob-models"), { repo, home })).toBeNull();
+    expect(modelDirProblem(join(home, ".cache"), { repo, home })).toBeNull();
   });
 
   test("the smoke test checks the directory before its first docker call", () => {
