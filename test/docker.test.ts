@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
 import { waitFor } from "./helpers/wait.ts";
+import { chosenModelDir, modelDirProblem } from "./model-dir.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const E2E_ENABLED = process.env.DOCKER_E2E === "1";
@@ -68,7 +70,13 @@ function stubOb(): string {
 }
 
 function modelCache(): string {
-  const dir = resolve(process.env.OB_E2E_MODELS ?? tempDir("models"));
+  const dir = resolve(chosenModelDir(process.env.OB_E2E_MODELS) ?? tempDir("models"));
+  const problem = modelDirProblem(dir, { repo: REPO_ROOT, home: homedir() });
+  if (problem !== null) {
+    throw new Error(
+      `OB_E2E_MODELS: ${problem}; the smoke test changes the owner of everything in it, so name a directory used for nothing else`,
+    );
+  }
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -146,11 +154,12 @@ describe("docker image (DOCKER_E2E=1)", () => {
 
   beforeAll(async () => {
     if (!E2E_ENABLED) return;
+    const dir = modelCache();
     if (!PREBUILT) await mustDocker(["build", "-t", IMAGE_TAG, "."], BUILD_TIMEOUT_MS);
     const stub = stubOb();
     const path = await imagePath();
     owner = await returnOwner();
-    models = modelCache();
+    models = dir;
     await chownModels(models, IMAGE_OWNER);
     const id = await mustDocker([
       "run",

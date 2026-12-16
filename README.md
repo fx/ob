@@ -386,7 +386,10 @@ names a directory to keep the downloaded model in between runs, and
 `OB_DOCKER_SUDO=""` runs `docker` without `sudo`. The test hands that
 directory and everything in it to the image's uid 1000 for the run and
 back to the calling user afterwards (both through a root container, no
-mode is changed), so give it a directory used for nothing else. With a
+mode is changed), so give it a directory used for nothing else. An empty
+value counts as unset, and the test refuses, before any `docker` call,
+a directory that is `/`, your home directory or one containing it, or
+the repository, a directory inside it or one containing it. With a
 rootful daemon it hands it back as your own uid and gid; with rootless
 Docker, where root in a container is you on the host, as `0:0`. A daemon
 with `userns-remap` maps both to subordinate ids, so the test refuses to
