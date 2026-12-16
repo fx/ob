@@ -480,7 +480,7 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 ##### Scenario: One note rewritten many times
 
 - **GIVEN** an indexed note of 10 chunks
-- **WHEN** it is rewritten 500 times
+- **WHEN** it is rewritten 500 times, and then no write follows for 15 minutes
 - **THEN** the table takes less than ten times the disk space it took after the first write
 
 ### Embedding providers

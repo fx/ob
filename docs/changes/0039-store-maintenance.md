@@ -44,8 +44,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-- After every 50 commits to a table, and once after the initial scan, the store runs LanceDB's `optimize` on the table handle it already uses, in the same queue as index builds.
-- Versions older than 10 minutes are removed. Younger ones stay for searches that are still reading them.
+- After every 50 commits to a table, once after the initial scan, and once 10 minutes after the last commit to a table, the store runs LanceDB's `optimize` on the table handle it already uses, in the same queue as index builds.
+- Versions older than 10 minutes are removed. Younger ones stay for searches that are still reading them. The run after the last commit removes the versions that aged out after it, so a burst of writes followed by quiet still shrinks.
 
 ### Decisions
 
@@ -62,7 +62,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [ ] Upkeep in `src/indexer/store.ts`, with its interval and retention as constants.
-  - [ ] Growth test: 200 rewrites of one note stay under a fixed number of files and versions (605 files today), with retention shortened.
+  - [ ] Growth test: 200 rewrites of one note stay under a fixed number of files and versions (605 files today), with retention shortened; and a burst of rewrites faster than the retention shrinks once the run after the last commit has gone.
   - [ ] Searches and writes running during upkeep all succeed and return full results.
   - [ ] A failing upkeep run is logged, fails no write, and is tried again after the next 50 commits.
   - [ ] After the initial scan of 600 rows, no row is outside the indexes.

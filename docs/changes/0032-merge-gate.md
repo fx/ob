@@ -55,6 +55,7 @@ One `ci.yml` on every pull request, every push to `main`, and every `v*` tag. On
 | `static` | `bun run check:static`: lint, types, actionlint, zizmor, `bun audit` at level high, and every test under `test/docs/` and `test/site/` | never |
 | `title` | pull request title against the Conventional Commits pattern | not a pull request |
 | `test` | `bun run test:cov` | only docs or site files changed |
+| `coverage` | uploads `test`'s `coverage/lcov.info` to Codecov as [Image build and CI](../specs/architecture/index.md#image-build-and-ci) describes: runs no project code, holds the only `id-token: write`, runs even when `test` failed; a failed upload fails it | `test` was left out |
 | `image` | builds, starts, smoke-tests; read-only token | only docs or site files changed |
 | `site` | builds the landing page | no site file changed |
 | `gate` | fails unless every job above succeeded or was left out by this table | never |
@@ -91,7 +92,7 @@ A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test
   - [ ] `test/docker.test.ts` starts the image, waits for `/healthz`, writes a note over REST, and finds it through search.
 - [ ] `.github/dependabot.yml` for `bun` (`/` and `/site`), `github-actions` and `docker`; `minimumReleaseAge` of 7 days in `bunfig.toml`.
 - [ ] Repository owner, by hand: a `RELEASE_PLEASE_TOKEN` secret (a GitHub App token or fine-grained PAT limited to this repository's contents and pull requests), confirmed by a release pull request whose `gate` runs; then the ruleset on `main` (pull request required, `gate` required and up to date, no force push), squash title set to the pull request title, default workflow token read-only. Then prove it with a throwaway pull request that fails a test and cannot be merged.
-- [ ] Tracking: tick this list, set Status to complete, remove the **Planned** markers for this change in the Architecture and Landing Site specs, sync `docs/index.yml` / `docs/index.md`.
+- [ ] Tracking: tick this list, set Status to complete, remove the **Planned** markers for this change in the Architecture and Landing Site specs, rewrite Architecture › Image build and CI for the new job and workflow names, sync `docs/index.yml` / `docs/index.md`.
 
 ## Open Questions
 
