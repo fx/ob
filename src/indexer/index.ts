@@ -142,6 +142,7 @@ interface VaultRuntime {
   live: LiveVault | null;
   unavailable: string | null;
   stopping: boolean;
+  scanning: boolean;
   readonly inFlight: InFlight;
   readyPromise: Promise<void>;
 }
@@ -183,14 +184,21 @@ function errorMessage(e: unknown): string {
 
 async function sweepUnindexable(
   root: string,
+  read: (work: () => Promise<Map<string, unknown>>) => Promise<Map<string, unknown>>,
   store: VaultStore,
   pipeline: Pipeline,
   inFlight: InFlight,
 ): Promise<void> {
-  for (const path of (await store.fingerprints()).keys()) {
+  for (const path of (await read(() => store.fingerprints())).keys()) {
     if (await isIndexablePath(root, path)) continue;
     await inFlight.track(pipeline.upsert(join(root, path), path).catch(() => undefined));
   }
+}
+
+async function quietly(work: () => unknown): Promise<void> {
+  try {
+    await work();
+  } catch {}
 }
 
 export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Indexer> {
@@ -223,12 +231,25 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   };
 
   const teardown = async (live: LiveVault, inFlight: InFlight): Promise<void> => {
-    live.pipeline.markStopped();
-    await live.watcher.stop().catch(() => undefined);
+    const embedding = live.pipeline.markStopped();
+    await quietly(() => live.watcher.stop());
     await inFlight.drain();
-    try {
-      await live.store.close();
-    } catch {}
+    await embedding;
+    await quietly(() => live.store.close());
+  };
+
+  const shutdownVault = async (rt: VaultRuntime): Promise<void> => {
+    rt.stopping = true;
+    const live = rt.live;
+    if (live !== null) {
+      const embedding = live.pipeline.markStopped();
+      await quietly(() => live.watcher.stop());
+      await rt.inFlight.drain();
+      await embedding;
+    }
+    if (rt.scanning) await rt.readyPromise;
+    await rt.inFlight.drain();
+    await quietly(async () => rt.live?.store.close());
   };
 
   const disable = async (rt: VaultRuntime, e: unknown): Promise<void> => {
@@ -249,34 +270,44 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       makeUnavailable(rt, e);
       return;
     }
-    const pipeline = buildPipelineImpl(
-      {
-        slug: vault.slug,
-        root,
-        store,
-        embedder,
-        logger: log,
-        ...(deps.now !== undefined ? { now: deps.now } : {}),
-      },
-      {
-        track: (work) => {
-          void rt.inFlight.track(work);
+    let pipeline: Pipeline | undefined;
+    let watcher: WatcherHandle;
+    try {
+      pipeline = buildPipelineImpl(
+        {
+          slug: vault.slug,
+          root,
+          store,
+          embedder,
+          logger: log,
+          ...(deps.now !== undefined ? { now: deps.now } : {}),
         },
-        ...(deps.retryBaseMs !== undefined ? { retryBaseMs: deps.retryBaseMs } : {}),
-        ...(deps.retryMaxMs !== undefined ? { retryMaxMs: deps.retryMaxMs } : {}),
-      },
-    );
-    const watcher = startWatcherImpl(
-      root,
-      (ev) => {
-        rt.pending++;
-        const task = pipeline.upsert(ev.absPath, ev.relPath);
-        rt.inFlight.track(task.catch(() => undefined)).finally(() => {
-          rt.pending = Math.max(0, rt.pending - 1);
-        });
-      },
-      { logger: log, vault: vault.slug },
-    );
+        {
+          track: (work) => {
+            void rt.inFlight.track(work);
+          },
+          ...(deps.retryBaseMs !== undefined ? { retryBaseMs: deps.retryBaseMs } : {}),
+          ...(deps.retryMaxMs !== undefined ? { retryMaxMs: deps.retryMaxMs } : {}),
+        },
+      );
+      const started = pipeline;
+      watcher = startWatcherImpl(
+        root,
+        (ev) => {
+          rt.pending++;
+          const task = started.upsert(ev.absPath, ev.relPath);
+          rt.inFlight.track(task.catch(() => undefined)).finally(() => {
+            rt.pending = Math.max(0, rt.pending - 1);
+          });
+        },
+        { logger: log, vault: vault.slug },
+      );
+    } catch (e) {
+      await pipeline?.markStopped();
+      await quietly(() => store.close());
+      makeUnavailable(rt, e);
+      return;
+    }
     rt.live = { store, pipeline, watcher };
     try {
       await pipeline.hydrateCounters();
@@ -284,11 +315,17 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       await disable(rt, e);
       return;
     }
+    const read = <T>(work: () => Promise<T>): Promise<T> => {
+      if (rt.stopping) return Promise.reject(new VaultIndexUnavailableError(rt.slug, "stopping"));
+      return rt.inFlight.track(work());
+    };
     rt.readyPromise = (async (): Promise<void> => {
       try {
         await watcher.ready();
+        if (rt.stopping) return;
+        rt.scanning = true;
         rt.state = "scanning";
-        await sweepUnindexable(root, store, pipeline, rt.inFlight);
+        await sweepUnindexable(root, read, store, pipeline, rt.inFlight);
         await scanVaultImpl(
           root,
           async (file, _content, _sha) => {
@@ -297,7 +334,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
             );
           },
           {
-            lookupFingerprint: (relPath) => store.fingerprint(relPath),
+            lookupFingerprint: (relPath) => read(() => store.fingerprint(relPath)),
             onReadError: async (file) => {
               await rt.inFlight.track(
                 pipeline.upsert(file.absPath, file.relPath).catch(() => undefined),
@@ -306,9 +343,9 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
           },
         );
         rt.state = "ready";
-        await store.upkeep?.();
+        await read(async () => store.upkeep?.());
       } catch (e) {
-        await disable(rt, e);
+        if (!rt.stopping) await disable(rt, e);
       }
     })();
   };
@@ -323,6 +360,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         live: null,
         unavailable: null,
         stopping: false,
+        scanning: false,
         inFlight: createInFlight(),
         readyPromise: Promise.resolve(),
       };
@@ -330,11 +368,8 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       await startVault(vault, rt);
     }
   } catch (e) {
-    await Promise.allSettled(
-      Array.from(runtimes.values(), (rt) =>
-        rt.live === null ? undefined : teardown(rt.live, rt.inFlight),
-      ),
-    );
+    for (const rt of runtimes.values()) rt.stopping = true;
+    await Promise.allSettled(Array.from(runtimes.values(), shutdownVault));
     throw e;
   }
 
@@ -462,21 +497,10 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       stopPromise = (async () => {
         for (const rt of runtimes.values()) {
           rt.stopping = true;
-          rt.live?.pipeline.markStopped();
+          void rt.live?.pipeline.markStopped();
         }
         await withTimeout(
-          Promise.allSettled(
-            Array.from(runtimes.values(), async (rt) => {
-              const live = rt.live;
-              if (live !== null) {
-                await live.watcher.stop();
-                await rt.inFlight.drain();
-              }
-              await rt.readyPromise;
-              await rt.inFlight.drain();
-              await rt.live?.store.close();
-            }),
-          ),
+          Promise.allSettled(Array.from(runtimes.values(), shutdownVault)),
           stopTimeoutMs,
         );
       })();

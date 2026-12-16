@@ -15,7 +15,12 @@ import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
 import { type Indexer, VaultIndexUnavailableError, startIndexer } from "../../src/indexer/index.ts";
 import { scanVault } from "../../src/indexer/scanner.ts";
-import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
+import {
+  StoreDimensionMismatchError,
+  type VaultStore,
+  openVaultStore,
+} from "../../src/indexer/store.ts";
+import { startWatcher } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import type { Supervisor } from "../../src/obsidian/index.ts";
 import { vaultPath } from "../../src/vault/path.ts";
@@ -422,5 +427,85 @@ describe("an index call in progress keeps its vault's store open", () => {
     await expectStopped(indexer, "a");
     await expectStopped(indexer, "b");
     expect(held?.events).toEqual(["search start", "search end", "close"]);
+  }, 30_000);
+});
+
+describe("a startup that fails closes each started vault's store after its scan settles", () => {
+  test("a watcher that cannot start fails only its vault and closes its store", async () => {
+    const dataDir = await seededDataDir("watcher-throws");
+    const closed: string[] = [];
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, v, d) => {
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        return {
+          ...store,
+          close: async () => {
+            closed.push(v.slug);
+            await store.close();
+            if (v.slug === "a") throw new Error("close failed");
+          },
+        };
+      },
+      startWatcher: (root, onEvent, opts) => {
+        if (root.endsWith(join("vaults", "a"))) throw new Error("watch limit reached");
+        return startWatcher(root, onEvent, opts);
+      },
+    });
+    cleanup.push(() => indexer.stop());
+    expect(closed).toEqual(["a"]);
+    await expectOnlyAFails(dataDir, indexer);
+    await indexer.stop();
+    expect(closed).toEqual(["a", "b"]);
+  }, 30_000);
+
+  test("a later vault's dimension mismatch waits for an earlier vault's running lookup", async () => {
+    const dataDir = await seededDataDir("startup-mismatch");
+    const events: string[] = [];
+    let enter = (): void => undefined;
+    const entered = new Promise<void>((r) => {
+      enter = r;
+    });
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const starting = startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, v, d) => {
+        if (v.slug === "b") {
+          await entered;
+          throw new StoreDimensionMismatchError(8, d);
+        }
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        return {
+          ...store,
+          fingerprint: async (path) => {
+            events.push("lookup start");
+            enter();
+            await gate;
+            const fp = await store.fingerprint(path);
+            events.push("lookup end");
+            return fp;
+          },
+          close: async () => {
+            events.push("close");
+            await store.close();
+          },
+        };
+      },
+    });
+    const outcome = starting.then(
+      () => "started",
+      (e: unknown) => e,
+    );
+    await entered;
+    await new Promise<void>((r) => setTimeout(r, 100));
+    expect(events).toEqual(["lookup start"]);
+    release();
+    expect(await outcome).toBeInstanceOf(StoreDimensionMismatchError);
+    expect(events).toEqual(["lookup start", "lookup end", "close"]);
   }, 30_000);
 });
