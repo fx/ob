@@ -170,7 +170,9 @@ export function assertSafeRelativePath(path: string): string {
     if (seg.startsWith(".") && seg !== ".") {
       throw new InvalidPathError(path, `hidden segment "${seg}" not allowed`);
     }
-    if (Buffer.byteLength(seg, "utf8") > MAX_SEGMENT_BYTES) {
+  }
+  for (const name of path.split("/")) {
+    if (Buffer.byteLength(name, "utf8") > MAX_SEGMENT_BYTES) {
       throw new InvalidPathError(path, `a segment exceeds ${MAX_SEGMENT_BYTES} bytes`);
     }
   }

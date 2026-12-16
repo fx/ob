@@ -1,5 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import {
+  promises as fs,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -192,7 +199,18 @@ function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
 
 const hasV = (s: string): boolean => s === "v";
 
-const LONG_SEGMENT = "a".repeat(300);
+const SCOPE_SEGMENT = "memory-scope";
+
+async function failingLstat<T>(run: () => Promise<T>): Promise<T> {
+  const spy = spyOn(fs, "lstat").mockRejectedValue(
+    Object.assign(new Error("EIO: injected"), { code: "EIO" }),
+  );
+  try {
+    return await run();
+  } finally {
+    spy.mockRestore();
+  }
+}
 
 function expectOk(result: ReturnType<typeof parseScope>): McpScope {
   if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.rejection)}`);
@@ -408,7 +426,7 @@ describe("assertScopeRootSafe", () => {
   test("surfaces an operational failure as an internal error, not invalid_path", async () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
-    const err = await assertScopeRootSafe(join(root, LONG_SEGMENT), root).then(
+    const err = await failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)).then(
       () => null,
       (e: unknown) => e,
     );
@@ -417,7 +435,7 @@ describe("assertScopeRootSafe", () => {
     const typed = err as Error;
     expect(typed.message).toBe("scope root check failed");
     expect(typed.message).not.toContain(root);
-    expect(typed.message).not.toContain(LONG_SEGMENT);
+    expect(typed.message).not.toContain(SCOPE_SEGMENT);
   });
 
   test("logs the original operational failure when a logger is supplied", async () => {
@@ -434,10 +452,10 @@ describe("assertScopeRootSafe", () => {
       },
     };
     await expect(
-      assertScopeRootSafe(join(root, LONG_SEGMENT), root, logger),
+      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root, logger)),
     ).rejects.toBeInstanceOf(Error);
     expect(logged.length).toBe(1);
-    expect(String(logged[0]?.fields?.err)).toContain("ENAMETOOLONG");
+    expect(String(logged[0]?.fields?.err)).toContain("EIO");
   });
 
   test("does not log a containment rejection as an operational failure", async () => {
@@ -527,7 +545,7 @@ describe("guardToolDefinition", () => {
     const root = fx.root("v");
     const seen: unknown[] = [];
     const wrapped = guardToolDefinition(echoTool(seen), () =>
-      assertScopeRootSafe(join(root, LONG_SEGMENT), root),
+      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)),
     );
     const result = (await wrapped.call({ path: "memory.md" })) as {
       isError?: boolean;
@@ -661,7 +679,7 @@ describe("guardResourceHandler", () => {
     const root = fx.root("v");
     const inner = recordingResources();
     const wrapped = guardResourceHandler(inner, () =>
-      assertScopeRootSafe(join(root, LONG_SEGMENT), root),
+      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)),
     );
     const err = await wrapped.read("obvault://v/note.md").then(
       () => null,

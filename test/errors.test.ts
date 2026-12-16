@@ -98,6 +98,17 @@ describe("assertSafeRelativePath", () => {
     expect(() => assertSafeRelativePath(`a\\${"é".repeat(128)}`)).toThrow(InvalidPathError);
   });
 
+  test("a backslash is part of a name, so the byte limit counts across it", () => {
+    const name = `${"a".repeat(200)}\\${"b".repeat(100)}.md`;
+    expect(() => assertSafeRelativePath(name)).toThrow("a segment exceeds 255 bytes");
+    expect(() => assertSafeRelativePath(`n/${name}`)).toThrow("a segment exceeds 255 bytes");
+    const fits = `${"a".repeat(127)}\\${"b".repeat(127)}`;
+    expect(Buffer.byteLength(fits, "utf8")).toBe(MAX_SEGMENT_BYTES);
+    expect(assertSafeRelativePath(fits)).toBe(fits);
+    expect(() => assertSafeRelativePath("a\\..\\b.md")).toThrow("parent-directory");
+    expect(() => assertSafeRelativePath("a\\.hidden\\b.md")).toThrow("hidden segment");
+  });
+
   test("error carries `code: invalid_path` and the offending path", () => {
     let err: InvalidPathError | undefined;
     try {

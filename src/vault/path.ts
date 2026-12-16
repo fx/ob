@@ -46,6 +46,9 @@ export async function assertNotSymlinkEscape(absPath: string, root: string): Pro
           "path traverses a non-directory",
         );
       }
+      if (err.code === "ENAMETOOLONG") {
+        throw new InvalidPathError(toPosixRelative(absRoot, absPath), "name too long");
+      }
       throw e;
     }
     if (stat.isSymbolicLink()) {

@@ -28,7 +28,7 @@ import { createFolder } from "../../src/vault/folders.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
-import { movePath } from "../../src/vault/paths.ts";
+import { deletePath, movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
 
@@ -330,4 +330,40 @@ describe("publishFile", () => {
     ).rejects.toMatchObject({ code: "EIO" });
     expect(readdirSync(fx.root)).toEqual([]);
   });
+});
+
+test("a path the filesystem calls too long under a deep vault root is invalid_path on every operation", async () => {
+  const fx = makeVaultFixture();
+  let root = fx.root;
+  while (root.length < 3700) root = join(root, "d".repeat(200));
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "s.md"), "S");
+  const deps: VaultServiceDeps = {
+    ...fx.deps,
+    vault: (s) => (s === fx.slug ? { slug: fx.slug, name: fx.slug, root } : null),
+  };
+  const rel = `${"n".repeat(250)}/${"m".repeat(250)}.md`;
+  const ops: [string, () => Promise<unknown>][] = [
+    ["read", () => readFile(deps, fx.slug, rel)],
+    ["write", () => writeFile(deps, fx.slug, rel, { kind: "markdown", content: "x" })],
+    ["patch", () => patchFile(deps, fx.slug, rel, { edits: [{ old: "a", new: "b" }] })],
+    ["append", () => appendFile(deps, fx.slug, rel, new TextEncoder().encode("x"))],
+    ["folder", () => createFolder(deps, fx.slug, rel)],
+    ["delete", () => deletePath(deps, fx.slug, rel)],
+    ["move to", () => movePath(deps, fx.slug, "s.md", { destination: rel })],
+    ["copy to", () => copyPath(deps, fx.slug, "s.md", { destination: rel })],
+    ["move from", () => movePath(deps, fx.slug, rel, { destination: "t.md" })],
+    ["copy from", () => copyPath(deps, fx.slug, rel, { destination: "t.md" })],
+  ];
+  for (const [name, op] of ops) {
+    const err = await op().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect({ name, invalidPath: err instanceof InvalidPathError }).toEqual({
+      name,
+      invalidPath: true,
+    });
+  }
+  expect(readdirSync(root)).toEqual(["s.md"]);
 });

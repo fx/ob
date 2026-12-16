@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { McpFixture } from "../mcp/helpers.ts";
 import { type ParityResult, callMcp, callRestJson, makeParityFixture } from "./helpers.ts";
@@ -12,6 +12,8 @@ afterEach(async () => {
     if (f !== undefined) await f();
   }
 });
+
+const BACKSLASHED = `${"a".repeat(200)}\\${"b".repeat(100)}.md`;
 
 const LONG = `${"é".repeat(127)}x.md`;
 
@@ -80,6 +82,48 @@ test("a segment over 255 bytes is invalid_path on every file and folder operatio
     ["PUT folder", await callRestJson(fx, "PUT", url)],
     ["create_folder", await callMcp(fx, "create_folder", { vault: "v", path: LONG })],
   ]);
+});
+
+test("a backslash does not split a name over 255 bytes: invalid_path on every operation, REST and MCP", async () => {
+  const fx = await makeParityFixture({ label: "p-ip-backslash" });
+  cleanup.push(fx.stop);
+  writeFileSync(join(fx.vaultRoot, "src.md"), "# Src");
+  const enc = encodeURIComponent(BACKSLASHED);
+  const json = { "content-type": "application/json" };
+  const post = (url: string, body: unknown) =>
+    callRestJson(fx, "POST", url, { headers: json, body: JSON.stringify(body) });
+  expectInvalidPath(await everyFileOperation(fx, BACKSLASHED));
+  expectInvalidPath([
+    ["PUT folder", await callRestJson(fx, "PUT", `/v1/vaults/v/folders/${enc}`)],
+    ["create_folder", await callMcp(fx, "create_folder", { vault: "v", path: BACKSLASHED })],
+    ["DELETE", await callRestJson(fx, "DELETE", `/v1/vaults/v/paths/${enc}`)],
+    ["delete", await callMcp(fx, "delete", { vault: "v", path: BACKSLASHED })],
+    [":move to", await post("/v1/vaults/v/paths/src.md:move", { destination: BACKSLASHED })],
+    [
+      "move to",
+      await callMcp(fx, "move", { vault: "v", path: "src.md", destination: BACKSLASHED }),
+    ],
+    [":copy to", await post("/v1/vaults/v/paths/src.md:copy", { destination: BACKSLASHED })],
+    [
+      "copy to",
+      await callMcp(fx, "copy", { vault: "v", path: "src.md", destination: BACKSLASHED }),
+    ],
+    [":move from", await post(`/v1/vaults/v/paths/${enc}:move`, { destination: "dst.md" })],
+    [
+      "move from",
+      await callMcp(fx, "move", { vault: "v", path: BACKSLASHED, destination: "dst.md" }),
+    ],
+    [":copy from", await post(`/v1/vaults/v/paths/${enc}:copy`, { destination: "dst.md" })],
+    [
+      "copy from",
+      await callMcp(fx, "copy", { vault: "v", path: BACKSLASHED, destination: "dst.md" }),
+    ],
+  ]);
+  expect(
+    readdirSync(fx.vaultRoot)
+      .filter((n) => !n.startsWith("."))
+      .sort(),
+  ).toEqual(["src.md"]);
 });
 
 test("a FIFO at the path is invalid_path for a read, a patch and an append, REST and MCP, and does not hang", async () => {
