@@ -299,27 +299,37 @@ function asNumber(v: unknown): number | undefined {
   return undefined;
 }
 
+function release(...handles: ({ close(): void } | undefined)[]): void {
+  for (const handle of handles) {
+    try {
+      handle?.close();
+    } catch {}
+  }
+}
+
 export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<VaultStore> {
   const connect = opts.connect ?? lancedb.connect;
   const dbPath = lanceDbDir(opts.dataDir);
   const db = await connect(dbPath);
-  const names = await db.tableNames();
-  let table: lancedb.Table;
-  if (names.includes(opts.slug)) {
-    table = await db.openTable(opts.slug);
-    const sch = await table.schema();
-    const tableDim = getTableDim(sch);
-    if (tableDim === null) {
-      throw new StoreDimensionMismatchError(0, opts.dim);
+  let opened: lancedb.Table | undefined;
+  let indices: Awaited<ReturnType<lancedb.Table["listIndices"]>>;
+  try {
+    const names = await db.tableNames();
+    if (names.includes(opts.slug)) {
+      opened = await db.openTable(opts.slug);
+      const tableDim = getTableDim(await opened.schema());
+      if (tableDim !== opts.dim) {
+        throw new StoreDimensionMismatchError(tableDim ?? 0, opts.dim);
+      }
+    } else {
+      opened = await db.createEmptyTable(opts.slug, makeSchema(opts.dim));
     }
-    if (tableDim !== opts.dim) {
-      throw new StoreDimensionMismatchError(tableDim, opts.dim);
-    }
-  } else {
-    table = await db.createEmptyTable(opts.slug, makeSchema(opts.dim));
+    indices = await opened.listIndices();
+  } catch (e) {
+    release(opened, db);
+    throw e;
   }
-
-  const indices = await table.listIndices();
+  const table: lancedb.Table = opened;
   let vectorIndexBuilt = indices.some((i) => i.columns.includes("vector"));
   let ftsIndexBuilt = indices.some((i) => i.columns.includes("embed_text"));
   let indexBuildChain: Promise<void> = Promise.resolve();
@@ -375,6 +385,7 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingUpkeep: Promise<boolean> | undefined;
   let closed = false;
+  let closing: Promise<void> | undefined;
 
   async function runUpkeep(mark: boolean): Promise<void> {
     if (closed) return;
@@ -658,14 +669,20 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       if (!closed && idleTimer === undefined) scheduleQuietRun(2 * cutoffSlackMs, true);
     },
     close(): void | Promise<void> {
+      if (closing !== undefined) return closing;
       closed = true;
       if (idleTimer !== undefined) clearTimeout(idleTimer);
       const shut = (): void => {
         table.close();
         db.close();
       };
-      if (pendingUpkeep === undefined) return shut();
-      return pendingUpkeep.then(shut);
+      if (pendingUpkeep === undefined) {
+        closing = Promise.resolve();
+        shut();
+        return;
+      }
+      closing = pendingUpkeep.then(shut);
+      return closing;
     },
   };
 }
