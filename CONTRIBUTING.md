@@ -8,6 +8,24 @@ cuts a `vX.Y.Z` git tag, publishes a GitHub release, and triggers the Docker
 workflow to publish a versioned image. Per-commit titles inside a feature
 branch can be free-form — only the squashed result feeds release-please.
 
+## Before you open a PR
+
+Install the pinned tools and run the same checks CI runs. `mise install` does
+not put the tools on the `PATH`: run the commands through `mise exec --` as
+below, or activate mise in your shell (`mise activate`) and drop the prefix.
+
+```bash
+mise install                    # every tool at the version in mise.toml
+mise exec -- bun install
+mise exec -- bun run check      # or: mise exec -- make build
+```
+
+`bun run check` runs `bun run check:static` (lint, types, actionlint, zizmor,
+`bun audit` at level high, and the tests under `test/docs/` and `test/site/`)
+and then `bun run test:cov`. A tool version changes in `mise.toml`, and in the
+`Dockerfile` argument that copies it where there is one;
+`test/tool-versions.test.ts` fails while the copies differ.
+
 ## Conventional Commit prefixes
 
 | Prefix | Meaning |

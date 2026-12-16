@@ -1,8 +1,12 @@
-.PHONY: build test image image-push lint typecheck
+.PHONY: build static test image image-push lint typecheck
 
 IMAGE ?= ob:dev
 
-build: lint typecheck test
+build:
+	bun run check
+
+static:
+	bun run check:static
 
 lint:
 	bun run lint
