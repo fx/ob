@@ -17,7 +17,7 @@ import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts"
 import { type GuardSite, assertContained, atStep, guardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
-import { lstatDestination, publishFile, publishWithParents } from "./publish.ts";
+import { lstatDestination, publishFile, publishWithParents, warnTempLeft } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
 export interface VaultDescriptor {
@@ -198,6 +198,7 @@ async function publishLocked(
       bytes,
       replace: true,
       uuid,
+      onTempLeft: warnTempLeft(deps.logger, slug, path),
     });
   });
   return { stat: stat as Stats, existed: existing !== null };

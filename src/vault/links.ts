@@ -9,7 +9,7 @@ import { type GuardContext, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
 import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
-import { publishFile } from "./publish.ts";
+import { publishFile, warnTempLeft } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
 export interface FoundLink {
@@ -463,7 +463,7 @@ async function rewriteNote(
         `a link in "${local}" has no form that resolves to its target`,
       );
     }
-    await writeNote(g, abs, local, new TextEncoder().encode(plan.text), deps);
+    await writeNote(g, abs, local, new TextEncoder().encode(plan.text), deps, slug);
     return { links: plan.links, reindex: await tryReindexResult(deps, slug, local) };
   });
 }
@@ -474,7 +474,17 @@ async function writeNote(
   local: VaultPath,
   bytes: Uint8Array,
   deps: VaultServiceDeps,
+  slug: string,
 ): Promise<void> {
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
-  await publishFile({ g, site: "rewrite", dstAbs: abs, dst: local, bytes, replace: true, uuid });
+  await publishFile({
+    g,
+    site: "rewrite",
+    dstAbs: abs,
+    dst: local,
+    bytes,
+    replace: true,
+    uuid,
+    onTempLeft: warnTempLeft(deps.logger, slug, local),
+  });
 }

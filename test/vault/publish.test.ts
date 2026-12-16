@@ -26,7 +26,7 @@ import {
   writeFile,
 } from "../../src/vault/files.ts";
 import { createFolder } from "../../src/vault/folders.ts";
-import type { GuardSite } from "../../src/vault/guarded.ts";
+import type { GuardSite, PublishSite } from "../../src/vault/guarded.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, movePath } from "../../src/vault/paths.ts";
@@ -341,6 +341,67 @@ describe("response metadata describes the published bytes", () => {
   });
 });
 
+describe("a temp file left behind by a failed publish", () => {
+  const cases: [PublishSite, (fx: VaultFixture, deps: VaultServiceDeps) => Promise<unknown>][] = [
+    ["write", (fx, d) => writeFile(d, fx.slug, "x.md", { kind: "markdown", content: "X" })],
+    ["copy", (fx, d) => copyPath(d, fx.slug, "a.md", { destination: "x.md" })],
+    ["rewrite", (fx, d) => movePath(d, fx.slug, "a.md", { destination: "b.md" })],
+  ];
+  const temps = (root: string): string[] =>
+    readdirSync(root).filter((n) => /^\.[0-9a-f-]+\.tmp$/.test(n));
+  const tempWarnings = (fx: VaultFixture) =>
+    fx.logCalls.warn.filter((w) => typeof w.fields?.temp === "string");
+
+  for (const [site, op] of cases) {
+    test(`${site}: a temp it cannot remove after a failed stat is reported, and the stat error stands`, async () => {
+      const fx = makeVaultFixture();
+      put(fx.root, "a.md", "A");
+      put(fx.root, "n.md", "[[a]]");
+      const deps = stepping(fx, (at) => {
+        if (at === `${site}.statTmp`) throw errno("EIO");
+        if (at === `${site}.unlinkTmp`) throw errno("EACCES");
+      });
+      const outcome = await op(fx, deps).then(
+        (r) => r,
+        (e: unknown) => e,
+      );
+      if (site === "rewrite") {
+        expect((outcome as { links: { failed: { path: string }[] } }).links.failed).toEqual([
+          expect.objectContaining({ path: "n.md" }),
+        ]);
+      } else {
+        expect(outcome).toMatchObject({ code: "EIO" });
+      }
+      const left = temps(fx.root);
+      expect(left).toHaveLength(1);
+      expect(tempWarnings(fx)).toEqual([
+        {
+          msg: expect.any(String),
+          fields: expect.objectContaining({
+            vault: fx.slug,
+            temp: left[0],
+            error: expect.stringContaining("EACCES"),
+          }),
+        },
+      ]);
+    });
+
+    test(`${site}: a temp already gone after a failed stat is not reported`, async () => {
+      const fx = makeVaultFixture();
+      put(fx.root, "a.md", "A");
+      put(fx.root, "n.md", "[[a]]");
+      const deps = stepping(fx, (at, paths) => {
+        if (at !== `${site}.statTmp`) return;
+        unlinkSync(paths[0] as string);
+        throw errno("EIO");
+      });
+      await op(fx, deps).catch(() => undefined);
+      expect(temps(fx.root)).toEqual([]);
+      expect(tempWarnings(fx)).toEqual([]);
+    });
+  }
+});
+
 describe("publishFile", () => {
   test("a temp file whose stat fails is removed", async () => {
     const fx = makeVaultFixture();
@@ -356,6 +417,7 @@ describe("publishFile", () => {
         bytes: new Uint8Array([1]),
         replace: true,
         uuid: () => "u",
+        onTempLeft: () => undefined,
       }),
     ).rejects.toMatchObject({ code: "EIO" });
     expect(readdirSync(fx.root)).toEqual([]);

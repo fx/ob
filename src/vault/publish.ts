@@ -1,6 +1,7 @@
 import { promises as fs, type Stats } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { AlreadyExistsError, InvalidPathError } from "../errors.ts";
+import type { Logger } from "../log.ts";
 import { type GuardContext, type PublishSite, guarded } from "./guarded.ts";
 import { ParentVanishedError, ensureParents, errnoOf, removeCreatedParents } from "./parents.ts";
 
@@ -13,7 +14,7 @@ export interface PublishArgs {
   readonly replace: boolean;
   readonly uuid: () => string;
   readonly onNoHardLinks?: () => void;
-  readonly onTempLeft?: (error: unknown) => void;
+  readonly onTempLeft: (tmp: string, error: unknown) => void;
 }
 
 export class PostPublicationError extends Error {
@@ -43,6 +44,26 @@ export async function lstatDestination(abs: string, rel: string): Promise<Stats 
   }
 }
 
+export function warnTempLeft(
+  logger: Logger | undefined,
+  slug: string,
+  dst: string,
+): (tmp: string, error: unknown) => void {
+  return (tmp, error) =>
+    logger?.warn("a write could not remove its temp file", {
+      vault: slug,
+      path: dst,
+      temp: basename(tmp),
+      error: error instanceof Error ? error.message : String(error),
+    });
+}
+
+function tempLeft(a: PublishArgs, tmp: string): (error: unknown) => void {
+  return (error) => {
+    if (errnoOf(error) !== "ENOENT") a.onTempLeft(tmp, error);
+  };
+}
+
 export function tempSibling(dstAbs: string, uuid: string, suffix: string): string {
   return join(dirname(dstAbs), `.${uuid}.${suffix}`);
 }
@@ -62,15 +83,11 @@ export async function publishFile(a: PublishArgs): Promise<Stats> {
     }
     linked = await publishTemp(a, tmp);
   } catch (e) {
-    await guarded(g, `${site}.unlinkTmp`, [tmp], () => fs.unlink(tmp)).catch(() => undefined);
+    await guarded(g, `${site}.unlinkTmp`, [tmp], () => fs.unlink(tmp)).catch(tempLeft(a, tmp));
     throw e;
   }
   if (linked) {
-    try {
-      await guarded(g, `${site}.unlinkTmp`, [tmp], () => fs.unlink(tmp));
-    } catch (e) {
-      a.onTempLeft?.(e);
-    }
+    await guarded(g, `${site}.unlinkTmp`, [tmp], () => fs.unlink(tmp)).catch(tempLeft(a, tmp));
   }
   return stat;
 }

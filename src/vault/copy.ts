@@ -33,6 +33,7 @@ import {
   publishFile,
   publishWithParents,
   tempSibling,
+  warnTempLeft,
 } from "./publish.ts";
 
 export interface CopyPathOptions {
@@ -116,12 +117,7 @@ async function copyFileLocked(
       replace: overwrite,
       uuid,
       onNoHardLinks: () => warnNoHardLinks(deps, slug),
-      onTempLeft: (e) =>
-        deps.logger?.warn("copy published but could not remove its temp file", {
-          vault: slug,
-          path: dst,
-          error: e instanceof Error ? e.message : String(e),
-        }),
+      onTempLeft: warnTempLeft(deps.logger, slug, dst),
     });
   });
   const dropOk = dstSt !== null ? await tryDrop(deps, slug, dst) : true;
