@@ -1,6 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { type Dirent, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { type Dirent, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import type { Config } from "../../src/config/index.ts";
@@ -16,12 +15,19 @@ import {
   openVaultStore,
 } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { lanceScratchSweeper, tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+
+let sweepLanceScratch = (): void => undefined;
+beforeAll(() => {
+  sweepLanceScratch = lanceScratchSweeper();
+});
+afterAll(() => sweepLanceScratch());
 
 const DIM = 16;
 
 function tmpDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-upkeep-${label}-`));
+  return tempDir(`upkeep-${label}`);
 }
 
 function capturing(): { logger: Logger; lines: Record<string, unknown>[] } {

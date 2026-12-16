@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildRealSpawner, realSpawner, spawnFailedHandle } from "../../src/obsidian/spawn.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
   const chunks: Uint8Array[] = [];
@@ -136,7 +136,7 @@ describe("realSpawner", () => {
   });
 
   test("a scripted ob gets neither VAULTS_JSON nor OPENAI_API_KEY", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ob-spawn-env-"));
+    const dir = tempDir("spawn-env");
     const script = join(dir, "ob");
     writeFileSync(script, "#!/bin/sh\nenv\n", { mode: 0o755 });
     const previous = {
