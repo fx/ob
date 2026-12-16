@@ -226,7 +226,6 @@ jobs:
         run: |
           export OB_E2E_MODELS="$HOME/.cache/ob-models"
           mkdir -p "$OB_E2E_MODELS"
-          chmod -R a+rwX "$OB_E2E_MODELS"
           bun test --no-env-file --timeout 600000 test/docker.test.ts
 
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.model.outputs.cache-hit != 'true'
@@ -288,8 +287,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      image_current: ${{ steps.fresh.outputs.image_current }}
       site_current: ${{ steps.fresh.outputs.site_current }}
+      main_sha: ${{ steps.fresh.outputs.main_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -312,8 +311,13 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
+          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if ! [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "could not read the tip of main" >&2
+            exit 1
+          fi
           compare=$(mktemp)
-          gh api "repos/$REPO/compare/$SHA...main" > "$compare"
+          gh api "repos/$REPO/compare/$SHA...$tip" > "$compare"
           current=$(bun --no-env-file test/ci.ts fresh < "$compare")
           printf '%s\n' "$current"
           for name in image_current site_current; do
@@ -322,7 +326,7 @@ jobs:
               exit 1
             fi
           done
-          printf '%s\n' "$current" >> "$GITHUB_OUTPUT"
+          printf '%s\nmain_sha=%s\n' "$current" "$tip" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [gate, image]
@@ -330,6 +334,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
+      contents: read
       packages: write
     steps:
       - uses: actions/download-artifact@v4
@@ -337,16 +342,8 @@ jobs:
           name: image
           path: ${{ runner.temp }}/image
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - env:
           ID: ${{ needs.image.outputs.id }}
-          TAGS: ${{ needs.image.outputs.tags }}
-          MAIN_CURRENT: ${{ needs.gate.outputs.image_current }}
         run: |
           docker load --input "$RUNNER_TEMP/image/image.tar.gz"
           loaded=$(docker image inspect --format '{{.Id}}' ob:test)
@@ -354,25 +351,81 @@ jobs:
             echo "loaded image $loaded is not the tested image $ID" >&2
             exit 1
           fi
+
+      - env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TAGS: ${{ needs.image.outputs.tags }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
           while IFS= read -r tag; do
-            [ -n "$tag" ] || continue
             case "$tag" in
-              *:main)
-                case "$MAIN_CURRENT" in
-                  true) ;;
-                  false)
-                    echo "a newer commit on main changes the image, and its run moves $tag"
-                    continue
-                    ;;
-                  *)
-                    echo "gate did not report image_current for $tag" >&2
-                    exit 1
-                    ;;
-                esac
-                ;;
+              "" | *:main) continue ;;
             esac
             docker tag ob:test "$tag"
             docker push "$tag"
+          done <<< "$TAGS"
+
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - if: github.ref == 'refs/heads/main'
+        uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+          cache: false
+
+      - id: compare
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: gh api "repos/$REPO/compare/$SHA...main" > "$RUNNER_TEMP/compare.json"
+
+      - id: fresh
+        if: github.ref == 'refs/heads/main'
+        run: |
+          current=$(bun --no-env-file test/ci.ts fresh < "$RUNNER_TEMP/compare.json")
+          printf '%s\n' "$current"
+          image=$(sed -n 's/^image_current=\(true\|false\)$/\1/p' <<< "$current")
+          if [ -z "$image" ]; then
+            echo "fresh did not report image_current" >&2
+            exit 1
+          fi
+          echo "image_current=$image" >> "$GITHUB_OUTPUT"
+
+      - if: github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TAGS: ${{ needs.image.outputs.tags }}
+          MAIN_CURRENT: ${{ steps.fresh.outputs.image_current }}
+        run: |
+          case "$MAIN_CURRENT" in
+            true) ;;
+            false)
+              echo "a newer commit on main changes the image, and its run moves :main"
+              exit 0
+              ;;
+            *)
+              echo "the recheck did not report image_current" >&2
+              exit 1
+              ;;
+          esac
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          while IFS= read -r tag; do
+            case "$tag" in
+              *:main)
+                docker tag ob:test "$tag"
+                docker push "$tag"
+                ;;
+            esac
           done <<< "$TAGS"
 
   release:
@@ -423,11 +476,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CHECKED: ${{ needs.gate.outputs.main_sha }}
+        run: |
+          if ! [[ "$CHECKED" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "gate did not report the main it checked" >&2
+            exit 1
+          fi
+          status=$(gh api "repos/$REPO/compare/$CHECKED...main" --jq .status)
+          if [ "$status" != identical ]; then
+            echo "main moved on from $CHECKED after gate checked it ($status); rerun all jobs to decide again" >&2
+            exit 1
+          fi
+
       - id: deployment
         uses: actions/deploy-pages@v4

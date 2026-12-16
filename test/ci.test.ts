@@ -14,6 +14,8 @@ import {
   TITLE,
 } from "./ci.ts";
 
+const PROJECT_CODE = /\bbunx?\b|\bnode\b|\bnpm\b|\bmake\b/;
+
 const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
 interface Step {
@@ -449,15 +451,35 @@ describe("ci.yml", () => {
     expect(holders("id-token", "write")).toEqual(["coverage", "deploy-site"]);
   });
 
-  test("jobs that can write packages, deploy or obtain an id-token run no project code", () => {
+  test("jobs that can write packages, deploy or obtain an id-token run no project code, but publish's recheck", () => {
     for (const name of ["publish", "deploy-site", "coverage", "release"]) {
-      const steps = job(name).steps ?? [];
-      const runs = steps.flatMap((s) => (typeof s.run === "string" ? [s.run] : []));
+      const runners = (job(name).steps ?? []).filter(
+        (s) => typeof s.run === "string" && PROJECT_CODE.test(s.run),
+      );
       expect(
-        runs.filter((r) => /\bbunx?\b|\bnode\b|\bnpm\b|\bmake\b/.test(r)),
+        runners.map((s) => s.id),
         name,
-      ).toEqual([]);
+      ).toEqual(name === "publish" ? ["fresh"] : []);
     }
+  });
+
+  test("publish's recheck runs with no token in reach", () => {
+    const steps = job("publish").steps ?? [];
+    const fresh = steps.find((s) => s.id === "fresh");
+    expect(fresh?.env).toBeUndefined();
+    expect(fresh?.run).not.toContain("${{");
+    for (const s of steps) {
+      const env = Object.values(s.env ?? {}).join(" ");
+      if (/github\.token|secrets\./.test(env)) {
+        expect(PROJECT_CODE.test(s.run ?? ""), s.id ?? s.run).toBe(false);
+      }
+      const run = s.run ?? "";
+      const login = run.indexOf("docker login");
+      if (login > -1) {
+        expect(run.indexOf("trap 'docker logout ghcr.io' EXIT"), run).toBeGreaterThan(login);
+      }
+    }
+    expect(steps.filter((s) => s.uses?.startsWith("docker/login-action@") === true)).toEqual([]);
   });
 
   test("every checkout leaves no credentials behind", () => {
@@ -550,11 +572,16 @@ describe("ci.yml", () => {
       REPO: "${{ github.repository }}",
       SHA: "${{ github.sha }}",
     });
-    expect(step?.run).toContain('gh api "repos/$REPO/compare/$SHA...main" > "$compare"');
-    expect(step?.run).toContain('bun --no-env-file test/ci.ts fresh < "$compare"');
+    const run = step?.run ?? "";
+    const tip = run.indexOf('tip=$(gh api "repos/$REPO/commits/main" --jq .sha)');
+    const compare = run.indexOf('gh api "repos/$REPO/compare/$SHA...$tip" > "$compare"');
+    expect(tip).toBeGreaterThan(-1);
+    expect(compare).toBeGreaterThan(tip);
+    expect(run).toContain('bun --no-env-file test/ci.ts fresh < "$compare"');
+    expect(run).toContain('printf \'%s\\nmain_sha=%s\\n\' "$current" "$tip" >> "$GITHUB_OUTPUT"');
     expect(j.outputs).toEqual({
-      image_current: "${{ steps.fresh.outputs.image_current }}",
       site_current: "${{ steps.fresh.outputs.site_current }}",
+      main_sha: "${{ steps.fresh.outputs.main_sha }}",
     });
   });
 
@@ -567,35 +594,68 @@ describe("ci.yml", () => {
     expect(readers).toEqual([]);
   });
 
-  test("publish moves the rolling :main tag only when no newer commit on main changes the image", () => {
+  test("publish pushes its own tags first, then decides about :main again just before pushing it", () => {
     const steps = job("publish").steps ?? [];
-    const push = steps.find((s) => s.run?.includes("docker push") === true);
-    expect(push?.env?.MAIN_CURRENT).toBe("${{ needs.gate.outputs.image_current }}");
-    const run = push?.run ?? "";
-    const main = run.indexOf("*:main)");
+    const at = (find: (s: Step) => boolean): number => steps.findIndex(find);
+    const others = at((s) => s.run?.includes('"" | *:main) continue ;;') === true);
+    const checkout = at((s) => s.uses?.startsWith("actions/checkout@") === true);
+    const compare = at((s) => s.id === "compare");
+    const fresh = at((s) => s.id === "fresh");
+    const main = at((s) => s.env?.MAIN_CURRENT !== undefined);
+    expect(others).toBeGreaterThan(-1);
+    expect(checkout).toBeGreaterThan(others);
+    expect(compare).toBeGreaterThan(checkout);
+    expect(fresh).toBe(compare + 1);
+    expect(main).toBe(fresh + 1);
+    for (const i of [checkout, compare, fresh, main]) {
+      expect(steps[i]?.if).toBe("github.ref == 'refs/heads/main'");
+    }
+    expect(steps[compare]?.run).toBe(
+      'gh api "repos/$REPO/compare/$SHA...main" > "$RUNNER_TEMP/compare.json"',
+    );
+    expect(steps[compare]?.env?.SHA).toBe("${{ github.sha }}");
+    expect(steps[fresh]?.run).toContain(
+      'current=$(bun --no-env-file test/ci.ts fresh < "$RUNNER_TEMP/compare.json")',
+    );
+    expect(steps[main]?.env?.MAIN_CURRENT).toBe("${{ steps.fresh.outputs.image_current }}");
+    const run = steps[main]?.run ?? "";
     const check = run.indexOf('case "$MAIN_CURRENT" in');
     const current = run.indexOf("true) ;;", check);
-    const skip = run.indexOf("false)", check);
-    const cont = run.indexOf("continue", skip);
-    const missing = run.indexOf("*)", cont);
+    const skip = run.indexOf("false)", current);
+    const done = run.indexOf("exit 0", skip);
+    const missing = run.indexOf("*)", done);
     const fail = run.indexOf("exit 1", missing);
+    const login = run.indexOf("docker login");
     const pushAt = run.indexOf('docker push "$tag"');
-    expect(main).toBeGreaterThan(-1);
-    expect(check).toBeGreaterThan(main);
+    expect(check).toBeGreaterThan(-1);
     expect(current).toBeGreaterThan(check);
     expect(skip).toBeGreaterThan(current);
-    expect(cont).toBeGreaterThan(skip);
-    expect(missing).toBeGreaterThan(cont);
+    expect(done).toBeGreaterThan(skip);
+    expect(missing).toBeGreaterThan(done);
     expect(fail).toBeGreaterThan(missing);
-    expect(pushAt).toBeGreaterThan(fail);
+    expect(login).toBeGreaterThan(fail);
+    expect(pushAt).toBeGreaterThan(login);
+    expect(run.slice(login)).toContain("*:main)");
   });
 
-  test("deploy-site runs only when no newer commit on main changes the site", () => {
+  test("deploy-site deploys only if main has not moved since gate decided", () => {
     const j = job("deploy-site");
     expect(topLevelTerms(unwrap(j.if ?? ""), "&&")).toContain(
       "needs.gate.outputs.site_current == 'true'",
     );
-    expect((j.steps ?? []).map((s) => s.uses?.split("@")[0])).toEqual(["actions/deploy-pages"]);
+    const steps = j.steps ?? [];
+    expect(steps.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/deploy-pages"]);
+    const check = steps[0];
+    expect(check?.env?.CHECKED).toBe("${{ needs.gate.outputs.main_sha }}");
+    const run = check?.run ?? "";
+    const valid = run.indexOf('if ! [[ "$CHECKED" =~ ^[0-9a-f]{40}$ ]]; then');
+    const ask = run.indexOf('status=$(gh api "repos/$REPO/compare/$CHECKED...main" --jq .status)');
+    const moved = run.indexOf('if [ "$status" != identical ]; then', ask);
+    expect(valid).toBeGreaterThan(-1);
+    expect(run.indexOf("exit 1", valid)).toBeLessThan(ask);
+    expect(ask).toBeGreaterThan(valid);
+    expect(moved).toBeGreaterThan(ask);
+    expect(run.indexOf("exit 1", moved)).toBeGreaterThan(moved);
   });
 
   test("release fails without its token and has no fallback", () => {
