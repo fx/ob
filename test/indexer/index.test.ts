@@ -883,7 +883,6 @@ describe("startIndexer round-trip", () => {
     let openCount = 0;
     let firstStoreClosed = false;
     let firstWatcherStopped = false;
-    let firstStop: (() => Promise<void>) | undefined;
     let firstClose: (() => void) | undefined;
 
     const fakeStore = (which: string): import("../../src/indexer/store.ts").VaultStore => {
@@ -935,7 +934,6 @@ describe("startIndexer round-trip", () => {
     expect(openCount).toBe(2);
     expect(firstWatcherStopped).toBe(true);
     expect(firstStoreClosed).toBe(true);
-    void firstStop;
     void firstClose;
   });
 

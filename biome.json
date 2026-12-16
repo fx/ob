@@ -9,18 +9,18 @@
     "includes": [
       "**/src/**",
       "**/test/**",
-      "!**/node_modules/**",
-      "!**/dist/**",
-      "!**/data/**",
-      "!**/coverage/**",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/data",
+      "!**/coverage",
       "!**/*.md",
       "!**/bun.lockb",
       "!**/bun.lock",
       "!**/package-lock.json",
       "!**/yarn.lock",
       "!**/pnpm-lock.yaml",
-      "!**/.tailscale/**",
-      "!**/site/**"
+      "!**/.tailscale",
+      "!**/site"
     ]
   },
   "formatter": {
@@ -38,7 +38,8 @@
       },
       "suspicious": {
         "noExplicitAny": "error",
-        "noSkippedTests": "error"
+        "noSkippedTests": "error",
+        "noUnassignedVariables": "error"
       },
       "style": {
         "noRestrictedImports": {
@@ -49,7 +50,11 @@
               "js-yaml": "Frontmatter is read and written only through src/frontmatter.ts."
             }
           }
-        }
+        },
+        "noCommonJs": "error"
+      },
+      "correctness": {
+        "noUndeclaredDependencies": "error"
       }
     }
   },
@@ -74,6 +79,45 @@
         "rules": {
           "style": {
             "noRestrictedImports": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 47
+              }
+            },
+            "noExcessiveLinesPerFunction": {
+              "level": "error",
+              "options": {
+                "maxLines": 319
+              }
+            }
+          },
+          "style": {
+            "noExcessiveLinesPerFile": {
+              "level": "error",
+              "options": {
+                "maxLines": 877
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["test/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noTemplateCurlyInString": "off"
           }
         }
       }

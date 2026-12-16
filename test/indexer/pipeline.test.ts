@@ -474,8 +474,8 @@ describe("buildPipeline", () => {
   test("default readFile + statMtimeMs are used when none injected (real fs)", async () => {
     const dir = tmpDir("pipe-default-fs");
     const root = join(dir, "vault");
-    require("node:fs").mkdirSync(root, { recursive: true });
-    require("node:fs").writeFileSync(join(root, "real.md"), "# H\n\nbody");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "real.md"), "# H\n\nbody");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const pipe = buildPipeline({
       slug: "v",
@@ -1001,7 +1001,7 @@ describe("per-path serialisation (LDKd)", () => {
     expect(events).toEqual(["read 0", "embed", "store version 0", "read 1", "embed"]);
     for (let i = 1; i < 4; i++) {
       gates[i]?.();
-      await settle(i + 2 > 4 ? 4 : i + 2);
+      await settle(Math.min(i + 2, 4));
     }
     await Promise.all([...first, late]);
     expect(events.slice(5)).toEqual([

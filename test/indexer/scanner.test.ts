@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   mkdirSync,
   renameSync,
   rmSync,
@@ -192,11 +193,11 @@ describe("readIndexable", () => {
   test("a read fault other than a non-indexable entry propagates", async () => {
     const root = tmpRoot();
     writeMd(root, "a.md");
-    require("node:fs").chmodSync(join(root, "a.md"), 0o000);
+    chmodSync(join(root, "a.md"), 0o000);
     try {
       await expect(readIndexable(root, "a.md")).rejects.toMatchObject({ code: "EACCES" });
     } finally {
-      require("node:fs").chmodSync(join(root, "a.md"), 0o644);
+      chmodSync(join(root, "a.md"), 0o644);
     }
   });
 });
@@ -258,11 +259,11 @@ describe("scanVault", () => {
     writeMd(root, "a.md");
     const summary = await scanVault(root, async () => undefined, {
       lookupFingerprint: async () => {
-        require("node:fs").chmodSync(join(root, "a.md"), 0o000);
+        chmodSync(join(root, "a.md"), 0o000);
         return undefined;
       },
     });
-    require("node:fs").chmodSync(join(root, "a.md"), 0o644);
+    chmodSync(join(root, "a.md"), 0o644);
     expect(summary.errors).toBe(1);
   });
 
@@ -275,7 +276,7 @@ describe("scanVault", () => {
       root,
       async (file) => {
         seen.push(file.relPath);
-        require("node:fs").rmSync(join(root, file.relPath === "a.md" ? "b.md" : "a.md"));
+        rmSync(join(root, file.relPath === "a.md" ? "b.md" : "a.md"));
       },
       { concurrency: 1 },
     );

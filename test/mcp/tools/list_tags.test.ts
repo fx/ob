@@ -103,10 +103,8 @@ describe("list_tags", () => {
       required: ["vault"],
       additionalProperties: false,
     });
-    expect(Object.keys((t?.inputSchema as { properties: object }).properties).sort()).toEqual([
-      "limit",
-      "prefix",
-      "vault",
-    ]);
+    expect(
+      Object.keys((t?.inputSchema as { properties: object } | undefined)?.properties ?? {}).sort(),
+    ).toEqual(["limit", "prefix", "vault"]);
   });
 });

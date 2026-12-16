@@ -204,14 +204,8 @@ describe("grep", () => {
       required: ["vault", "pattern"],
       additionalProperties: false,
     });
-    expect(Object.keys((t?.inputSchema as { properties: object }).properties).sort()).toEqual([
-      "context",
-      "ignoreCase",
-      "limit",
-      "pattern",
-      "prefix",
-      "regex",
-      "vault",
-    ]);
+    expect(
+      Object.keys((t?.inputSchema as { properties: object } | undefined)?.properties ?? {}).sort(),
+    ).toEqual(["context", "ignoreCase", "limit", "pattern", "prefix", "regex", "vault"]);
   });
 });
