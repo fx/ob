@@ -19,23 +19,12 @@ RUN npm config set prefix /opt/node-globals \
 FROM oven/bun:${BUN_VERSION}@${BUN_DIGEST} AS bun-deps
 WORKDIR /app
 COPY package.json bun.lock ./
+COPY test/check-natives.ts /tmp/check-natives.ts
 RUN bun install --frozen-lockfile --production \
- && rm -rf \
-    node_modules/@lancedb/lancedb-linux-x64-musl \
-    node_modules/@lancedb/lancedb-linux-arm64-gnu \
-    node_modules/@lancedb/lancedb-linux-arm64-musl \
-    node_modules/@lancedb/lancedb-darwin-x64 \
-    node_modules/@lancedb/lancedb-darwin-arm64 \
-    node_modules/@lancedb/lancedb-win32-x64-msvc \
-    node_modules/@img/sharp-darwin-arm64 \
-    node_modules/@img/sharp-darwin-x64 \
-    node_modules/@img/sharp-linux-arm \
-    node_modules/@img/sharp-linux-arm64 \
-    node_modules/@img/sharp-linux-s390x \
-    node_modules/@img/sharp-linuxmusl-x64 \
-    node_modules/@img/sharp-linuxmusl-arm64 \
-    node_modules/@img/sharp-win32-x64 \
-    node_modules/@img/sharp-wasm32
+ && find node_modules/onnxruntime-node/bin -mindepth 2 -maxdepth 3 -type d \
+      ! -path '*/linux' ! -path '*/linux/x64' -prune -exec rm -rf {} + \
+ && rm -rf node_modules/onnxruntime-web \
+ && bun /tmp/check-natives.ts node_modules
 
 FROM oven/bun:${BUN_VERSION}@${BUN_DIGEST} AS runtime
 ARG GIT_SHA

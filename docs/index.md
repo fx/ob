@@ -47,7 +47,7 @@
 | 0030 | [strict-static-checks](changes/0030-strict-static-checks.md) | [architecture](specs/architecture/) | draft | 0025, 0027 |
 | 0031 | [test-gates](changes/0031-test-gates.md) | [architecture](specs/architecture/) | draft | — |
 | 0032 | [merge-gate](changes/0032-merge-gate.md) | [architecture](specs/architecture/) | draft | 0031 |
-| 0033 | [image-contents](changes/0033-image-contents.md) | [architecture](specs/architecture/) | draft | — |
+| 0033 | [image-contents](changes/0033-image-contents.md) | [architecture](specs/architecture/) | complete | — |
 | 0034 | [site-gates](changes/0034-site-gates.md) | [landing-site](specs/landing-site/) | draft | 0030, 0032 |
 | 0035 | [move-link-scan](changes/0035-move-link-scan.md) | [rest-api](specs/rest-api/) | draft | 0027 |
 | 0036 | [chunker-completeness](changes/0036-chunker-completeness.md) | [vault-indexer](specs/vault-indexer/) | draft | 0025 |

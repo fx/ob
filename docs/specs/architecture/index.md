@@ -128,6 +128,7 @@ test/             # bun test specs mirroring src/ structure
 docs/             # this folder (specs + changes)
 site/             # standalone static landing site for ob.fx.gd — own package + lockfile, never in the image (see Landing Site spec)
 Dockerfile
+.dockerignore     # everything but the files the Dockerfile copies
 biome.json
 no-comments.yml   # ast-grep rules for the comment ban (see Code Comments)
 tsconfig.json
@@ -139,6 +140,8 @@ package.json
 - New top-level directories MUST NOT be added without a change document amending this spec.
 
 The repo-owned coverage gate script, `test/check-coverage.ts`, lives under `test/` for that reason, named without `.test.ts` so `bun test` does not collect it.
+
+The image's native check, `test/check-natives.ts`, lives there for the same reason, and the `Dockerfile` copies it into the dependency stage (see [Image build and CI](#image-build-and-ci)).
 
 ### Shared Service Core
 
@@ -387,7 +390,7 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 ### Image build and CI
 
 - **Toolchain versions move together.** Bun is pinned in `mise.toml`, in the `Dockerfile`'s `BUN_VERSION`, and in the `bun-version` of the CI, Docker and Pages workflows; Node in `mise.toml` and `NODE_VERSION`; `obsidian-headless` in `mise.toml` and `OBSIDIAN_HEADLESS_VERSION`. A bump changes every copy in one PR, so development, CI and the image run the same toolchain.
-- **The image carries linux/amd64 glibc natives only.** The dependency stage installs only those natives. Today it deletes a hand-kept list of packages after the install, which misses some foreign binaries; [Change 0033](../../changes/0033-image-contents.md) has the lockfile select them instead.
+- **The image carries linux/amd64 glibc natives only.** `bun.lock` carries the `os`, `cpu` and `libc` fields the native packages declare, so the dependency stage installs only the linux x64 glibc packages. What the lockfile cannot select lies inside packages that ship every platform at once, and the stage deletes it by one rule, everything but this platform: every `onnxruntime-node` binary folder other than `linux/x64`, and `onnxruntime-web`, which the Node build of Transformers.js bundles rather than imports. The stage then runs `test/check-natives.ts` over `node_modules`. It reads every regular file without following links and fails the build on an ELF, Mach-O or PE file that is not a 64-bit little-endian x86-64 Linux ELF, or that links against musl (a `ld-musl-` interpreter, or a needed `libc.so` or `libc.musl-` library); it also fails when it finds no native file at all, since that means it looked in the wrong place. A check, not a list of package names, decides whether the tree is right, because a list goes stale without a signal. `.dockerignore` excludes everything but the files the `Dockerfile` copies.
 - **The health check allows a slow first start.** Its 60 s start period covers the first vault sync setup and model download, so a cold container is not marked unhealthy while they run.
 - **The Docker workflow pushes the image it tested.** It builds once into the local daemon, runs `test/docker.test.ts` against that image (`OB_IMAGE_PREBUILT=1`), and pushes the tags only after the smoke test passes.
 - **CI verifies the hadolint download.** The binary is checked against the `.sha256` file published with its release before it is installed, so a tampered or truncated download fails the job.
@@ -434,5 +437,6 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 | 2026-12-16 | Planned: documentation checks, strict configuration input with no secret in messages, and a clean stop during startup. Recorded: a failed shutdown can be tried again. | [0037](../../changes/0037-process-lifecycle.md), [0042](../../changes/0042-config-strictness.md), [0043](../../changes/0043-docs-parity.md) |
 | 2026-12-16 | New planned section [Test trustworthiness](#test-trustworthiness). | [0031 — Test gates](../../changes/0031-test-gates.md) |
 | 2026-12-15 | New planned sections [Static checks](#static-checks) and [Merge gate](#merge-gate), and an explicit dependency direction in Shared Service Core. Retires Biome as the only TypeScript linter once 0030 lands. | [0030 — Strict static checks](../../changes/0030-strict-static-checks.md), [0032 — Merge gate](../../changes/0032-merge-gate.md), [0033 — Image contents](../../changes/0033-image-contents.md) |
+| 2026-12-16 | Image build and CI: the lockfile selects the native packages through their `libc` field, the dependency stage deletes the `onnxruntime` files of other platforms by rule instead of a hand-kept list of packages, and `test/check-natives.ts` fails the build on a native file for another platform or libc. `.dockerignore` limits the build context to the files the `Dockerfile` copies. | [0033 — Image contents](../../changes/0033-image-contents.md) |
 | 2026-12-15 | Data flow: a REST write reindexes the note before it responds, and chokidar's later event for the same write stops at the unchanged `sha256`; the sentence had credited chokidar with the reindex. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |
 | 2026-12-16 | Project Layout: `src/frontmatter.ts` exists. Testing & Lint records why `noRestrictedImports` bans `gray-matter` and `js-yaml` outside it. | [0025](../../changes/0025-frontmatter-safety.md) |
