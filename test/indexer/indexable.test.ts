@@ -122,7 +122,7 @@ async function seedRows(dataDir: string, paths: readonly string[]): Promise<void
       },
     ]);
   }
-  store.close();
+  void store.close();
   writePipelineVersion(dataDir, PIPELINE_VERSION);
 }
 
@@ -188,7 +188,7 @@ describe("startup sweep", () => {
     await first.stop();
     const store = await openVaultStore({ dataDir, slug: "v", dim: DIM });
     await store.drop("b/y.md");
-    store.close();
+    void store.close();
     await seedRows(dataDir, ["a//x.md", "./a/x.md", "b//y.md"]);
     const embedder = countingEmbedder();
     const indexer = await start(dataDir, { embedder });

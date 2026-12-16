@@ -37,7 +37,7 @@ describe("per-file TMPDIR", () => {
       "big.md",
       Array.from({ length: 300 }, (_, i) => row(i)),
     );
-    store.close();
+    void store.close();
     const scratch = readdirSync(tmpdir()).filter((e) => e.startsWith(".tmp") && !ownBefore.has(e));
     expect(scratch.length).toBeGreaterThan(0);
     const leaked = readdirSync(parent).filter((e) => e.startsWith(".tmp") && !parentBefore.has(e));

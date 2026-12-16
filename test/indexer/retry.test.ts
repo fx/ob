@@ -241,8 +241,8 @@ describe("failed paths are retried", () => {
       { sleep: async () => undefined, batchWindowMs: 1, ...retry },
     );
     cleanup.push(async () => {
-      pipe.markStopped();
-      store.close();
+      void pipe.markStopped();
+      void store.close();
     });
     return { root, store, pipe };
   }
@@ -339,8 +339,8 @@ describe("failed paths are retried", () => {
       { sleep: async () => undefined, batchWindowMs: 50, retryBaseMs: 10, retryMaxMs: 40 },
     );
     cleanup.push(async () => {
-      pipe.markStopped();
-      store.close();
+      void pipe.markStopped();
+      void store.close();
     });
     const names = ["bad1", "bad2", "good1", "good2"];
     for (const name of names) {
@@ -421,8 +421,8 @@ describe("failed paths are retried", () => {
       { sleep: async () => undefined, retryBaseMs: 10 },
     );
     cleanup.push(async () => {
-      pipe.markStopped();
-      store.close();
+      void pipe.markStopped();
+      void store.close();
     });
     await expect(pipe.remove("gone.md")).rejects.toThrow("store busy");
     await waitFor(() => pipe.unindexed() === 0);
@@ -435,7 +435,7 @@ describe("failed paths are retried", () => {
     emb.up = false;
     await expect(pipe.upsert(join(root, "a.md"), "a.md")).rejects.toBeDefined();
     const calls = emb.calls.length;
-    pipe.markStopped();
+    void pipe.markStopped();
     await quietPeriod(100);
     expect(emb.calls.length).toBe(calls);
   });

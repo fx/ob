@@ -17,13 +17,13 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  mock.module(PDF_TEXT_PATH, () => ({
+  void mock.module(PDF_TEXT_PATH, () => ({
     extractPdfMarkdown: REAL_EXTRACT,
   }));
 });
 
 test("read_file does NOT map a non-extraction error to extraction_failed", async () => {
-  mock.module(PDF_TEXT_PATH, () => ({
+  void mock.module(PDF_TEXT_PATH, () => ({
     extractPdfMarkdown: () => {
       throw new TypeError("unexpected boom");
     },

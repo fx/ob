@@ -6,12 +6,12 @@ import { loadPdfFixture } from "../helpers/loadPdfFixture.ts";
 const REAL_UNPDF = { ...unpdf };
 
 afterAll(() => {
-  mock.module("unpdf", () => REAL_UNPDF);
+  void mock.module("unpdf", () => REAL_UNPDF);
 });
 
 test("a throwing destroy() is swallowed and the extraction still returns", async () => {
   let destroyCalls = 0;
-  mock.module("unpdf", () => ({
+  void mock.module("unpdf", () => ({
     ...REAL_UNPDF,
     getDocumentProxy: async (...args: Parameters<typeof unpdf.getDocumentProxy>) => {
       const pdf = await REAL_UNPDF.getDocumentProxy(...args);

@@ -69,7 +69,7 @@ describe("buildPipeline", () => {
     const abs = join(root, "a.md");
     expect(await pipe.upsert(abs, "a.md")).toEqual({ indexed: false });
     expect(pipe.counters.errors).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("upsert with an in-memory readFile + sha override succeeds", async () => {
@@ -90,7 +90,7 @@ describe("buildPipeline", () => {
     expect(pipe.counters.documents.has("a.md")).toBe(true);
     expect(pipe.counters.lastIndexedAt).toBe(12345);
     expect(pipe.counters.chunks).toBeGreaterThan(0);
-    store.close();
+    void store.close();
   });
 
   test("upsert with empty content (no chunks) succeeds without an error", async () => {
@@ -106,7 +106,7 @@ describe("buildPipeline", () => {
     });
     await pipe.upsert("/abs/empty.md", "empty.md");
     expect(pipe.counters.errors).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("embedder failure → error counter; row not written", async () => {
@@ -129,7 +129,7 @@ describe("buildPipeline", () => {
     await expect(pipe.upsert("/abs/a.md", "a.md")).rejects.toBeDefined();
     expect(pipe.counters.errors).toBe(1);
     expect(pipe.counters.documents.size).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("store retry exhausted → error counter, document not added", async () => {
@@ -167,7 +167,7 @@ describe("buildPipeline", () => {
     await expect(pipe.upsert("/abs/a.md", "a.md")).rejects.toBeDefined();
     expect(pipe.counters.errors).toBe(1);
     expect(pipe.counters.documents.size).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("store retry succeeds on the second attempt — row written", async () => {
@@ -228,7 +228,7 @@ describe("buildPipeline", () => {
     await pipe.remove("a.md");
     expect(pipe.counters.documents.has("a.md")).toBe(false);
     expect(pipe.counters.lastIndexedAt).toBe(999);
-    store.close();
+    void store.close();
   });
 
   test("remove: drop failure increments error counter", async () => {
@@ -276,7 +276,7 @@ describe("buildPipeline", () => {
     });
     await expect(pipe.upsert("/abs/x.md", "x.md")).rejects.toBeDefined();
     expect(pipe.counters.errors).toBe(1);
-    store.close();
+    void store.close();
   });
 
   test("a vector the embedder didn't return fails the upsert instead of storing a stand-in", async () => {
@@ -298,7 +298,7 @@ describe("buildPipeline", () => {
     expect(pipe.counters.errors).toBe(1);
     expect(pipe.counters.documents.has("p.md")).toBe(false);
     expect(await store.chunkCount()).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("non-Error thrown from readFile is stringified into the warn", async () => {
@@ -315,7 +315,7 @@ describe("buildPipeline", () => {
     });
     await expect(pipe.upsert("/abs/a.md", "a.md")).rejects.toBeDefined();
     expect(pipe.counters.errors).toBe(1);
-    store.close();
+    void store.close();
   });
 
   test("non-Error thrown from embedder is stringified", async () => {
@@ -337,7 +337,7 @@ describe("buildPipeline", () => {
     });
     await expect(pipe.upsert("/abs/a.md", "a.md")).rejects.toBeDefined();
     expect(pipe.counters.errors).toBe(1);
-    store.close();
+    void store.close();
   });
 
   test("non-Error thrown from store.upsert is stringified", async () => {
@@ -488,7 +488,7 @@ describe("buildPipeline", () => {
     expect(pipe.counters.documents.has("real.md")).toBe(true);
     const fp = await store.fingerprint("real.md");
     expect(typeof fp?.mtimeMs).toBe("number");
-    store.close();
+    void store.close();
   });
 
   test("default sleep timer is invoked when retrying", async () => {
@@ -558,7 +558,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     expect(embedCalls).toBe(1);
     expect(totalTexts).toBe(5);
     expect(pipe.counters.documents.size).toBe(5);
-    store.close();
+    void store.close();
   });
 
   test("re-kick path runs when nested timer fires during flush", async () => {
@@ -601,7 +601,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     resolveFirst([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([a, b]);
     expect(batches.map((t) => t.map((x) => x.includes("b.md")))).toEqual([[false], [true]]);
-    store.close();
+    void store.close();
   });
 
   test("submission during a flush re-arms the timer (covers re-kick path)", async () => {
@@ -642,7 +642,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     await Promise.all([upsertA, upsertB]);
     expect(firstCalled).toBe(true);
     expect(secondCalled).toBe(true);
-    store.close();
+    void store.close();
   });
 
   test("more than 32 chunks across submissions flush eagerly", async () => {
@@ -667,7 +667,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     });
     await pipe.upsert("/abs/a.md", "a.md");
     expect(embedCalls).toBeGreaterThanOrEqual(1);
-    store.close();
+    void store.close();
   });
 
   test("reaching the cap while the window timer is pending flushes at once", async () => {
@@ -836,7 +836,7 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
     await pipe.upsert("/abs/a.md", "a.md");
     const fp = await store.fingerprint("a.md");
     expect(fp?.mtimeMs).toBe(FROZEN_MTIME);
-    store.close();
+    void store.close();
   });
 
   test("an injected read without a stat takes the file's own time in whole milliseconds", async () => {
@@ -855,7 +855,7 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
     await pipe.upsert(abs, "a.md");
     const fp = await store.fingerprint("a.md");
     expect(fp?.mtimeMs).toBe(1_700_000_000_456);
-    store.close();
+    void store.close();
   });
 
   test("stat failure falls back to now() but still writes the row", async () => {
@@ -875,7 +875,7 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
     await pipe.upsert("/abs/a.md", "a.md");
     const fp = await store.fingerprint("a.md");
     expect(fp?.mtimeMs).toBe(42);
-    store.close();
+    void store.close();
   });
 });
 
@@ -944,7 +944,7 @@ describe("per-path serialisation (LDKd)", () => {
     await Promise.all([pipe.upsert("/abs/a.md", "a.md"), pipe.upsert("/abs/a.md", "a.md")]);
     const fp = await store.fingerprint("a.md");
     expect(fp).not.toBeUndefined();
-    store.close();
+    void store.close();
   });
 
   test("upserts of one path run one at a time, in arrival order", async () => {
@@ -1014,7 +1014,7 @@ describe("per-path serialisation (LDKd)", () => {
       "store version 3",
     ]);
     expect((await real.fingerprint("a.md"))?.sha256).toBe("version 3");
-    real.close();
+    void real.close();
   });
 
   test("new content with an older time than the stored rows is still written", async () => {
@@ -1069,7 +1069,7 @@ describe("hydrateCounters (LDKZ)", () => {
     await pipe1.upsert("/abs/b.md", "b.md");
     expect(pipe1.counters.documents.size).toBe(2);
     expect(pipe1.counters.chunks).toBeGreaterThan(0);
-    store1.close();
+    void store1.close();
 
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     const pipe2 = buildPipeline({
@@ -1082,7 +1082,7 @@ describe("hydrateCounters (LDKZ)", () => {
     await pipe2.hydrateCounters();
     expect(pipe2.counters.documents.size).toBe(2);
     expect(pipe2.counters.chunks).toBeGreaterThan(0);
-    store2.close();
+    void store2.close();
   });
 
   test("hydrate on an empty store leaves counters at 0", async () => {
@@ -1097,7 +1097,7 @@ describe("hydrateCounters (LDKZ)", () => {
     await pipe.hydrateCounters();
     expect(pipe.counters.documents.size).toBe(0);
     expect(pipe.counters.chunks).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("a hydrate that cannot read the table rejects and leaves counters at 0", async () => {
@@ -1159,7 +1159,7 @@ describe("markStopped (LDKr)", () => {
       readFile: async () => "# H\n\nbody",
       statMtimeMs: fakeStat,
     });
-    pipe.markStopped();
+    void pipe.markStopped();
     await pipe.upsert("/abs/a.md", "a.md");
     expect(writes).toBe(0);
     expect(pipe.counters.errors).toBe(0);
@@ -1198,7 +1198,7 @@ describe("markStopped (LDKr)", () => {
       statMtimeMs: fakeStat,
     });
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
-    pipe.markStopped();
+    void pipe.markStopped();
     resolveRead("# H\n\nbody");
     await inFlight;
     expect(writes).toBe(0);
@@ -1236,7 +1236,7 @@ describe("markStopped (LDKr)", () => {
     expect(embedCalls).toBe(0);
     expect(pipe.counters.errors).toBe(0);
     expect(await store.fingerprint("a.md")).toBeUndefined();
-    store.close();
+    void store.close();
   });
 
   test("markStopped during remove short-circuits", async () => {
@@ -1265,7 +1265,7 @@ describe("markStopped (LDKr)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
     });
-    pipe.markStopped();
+    void pipe.markStopped();
     await pipe.remove("a.md");
     expect(drops).toBe(0);
   });
@@ -1307,7 +1307,7 @@ describe("markStopped (LDKr)", () => {
       expect(pipe.counters.documents.has("a.md")).toBe(false);
       expect(embedded.some((t) => t.includes("OUTSIDE"))).toBe(false);
       expect(pipe.counters.errors).toBe(0);
-      store.close();
+      void store.close();
     });
 
     test("a note under node_modules or behind a symlinked folder is never read", async () => {
@@ -1322,7 +1322,7 @@ describe("markStopped (LDKr)", () => {
         indexed: false,
       });
       expect(embedded).toEqual([]);
-      store.close();
+      void store.close();
     });
 
     test("without a root, the default read refuses a symlink leaf and a non-regular file", async () => {
@@ -1337,7 +1337,7 @@ describe("markStopped (LDKr)", () => {
       expect(await pipe.upsert(join(vault, "link.md"), "link.md")).toEqual({ indexed: false });
       expect(await pipe.upsert(join(vault, "dir.md"), "dir.md")).toEqual({ indexed: false });
       expect(pipe.counters.errors).toBe(0);
-      store.close();
+      void store.close();
     });
 
     test("a read fault that is not a missing or non-regular file rejects and is counted", async () => {
@@ -1354,7 +1354,7 @@ describe("markStopped (LDKr)", () => {
       });
       await expect(pipe.upsert("/abs/a.md", "a.md")).rejects.toThrow("permission denied");
       expect(pipe.counters.errors).toBe(1);
-      store.close();
+      void store.close();
     });
   });
 
@@ -1410,7 +1410,7 @@ describe("markStopped (LDKr)", () => {
       const results = await Promise.all([bare.upsert(fifo, "f.md"), rooted.upsert(fifo, "f.md")]);
       expect(results).toEqual([{ indexed: false }, { indexed: false }]);
       await expect(readRegularNoFollow(fifo)).rejects.toBeDefined();
-      store.close();
+      void store.close();
     });
   });
 });

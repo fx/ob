@@ -296,7 +296,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         (ev) => {
           rt.pending++;
           const task = started.enqueue(ev.absPath, ev.relPath);
-          rt.inFlight.track(task.catch(() => undefined)).finally(() => {
+          void rt.inFlight.track(task.catch(() => undefined)).finally(() => {
             rt.pending = Math.max(0, rt.pending - 1);
           });
         },

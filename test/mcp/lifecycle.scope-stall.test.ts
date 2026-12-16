@@ -12,7 +12,7 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  mock.module(SCOPE_PATH, () => REAL);
+  void mock.module(SCOPE_PATH, () => REAL);
 });
 
 const ACCEPT = "application/json, text/event-stream";
@@ -41,7 +41,7 @@ async function stalled(label: string): Promise<Stalled> {
   const gate = new Promise<void>((resolve) => {
     open = resolve;
   });
-  mock.module(SCOPE_PATH, () => ({
+  void mock.module(SCOPE_PATH, () => ({
     ...REAL,
     assertScopeRootSafe: async (): Promise<void> => {
       entered++;

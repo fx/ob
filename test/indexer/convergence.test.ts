@@ -75,7 +75,7 @@ async function storedHashes(dataDir: string, slug: string): Promise<Map<string, 
     for (const [path, fp] of await store.fingerprints()) out.set(path, fp.sha256);
     return out;
   } finally {
-    store.close();
+    void store.close();
   }
 }
 

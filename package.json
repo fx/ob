@@ -51,6 +51,8 @@
     "@types/bun": "1.4.4",
     "@types/js-yaml": "3.12.10",
     "fast-check": "4.11.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
   },
   "overrides": {

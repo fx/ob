@@ -82,7 +82,7 @@ function row(path: string, dim: number): StoreRow {
 async function seedTable(dataDir: string, slug: string, dim: number): Promise<void> {
   const store = await openVaultStore({ dataDir, slug, dim });
   await store.upsert("a.md", [row("a.md", dim)]);
-  store.close();
+  void store.close();
 }
 
 async function tableNames(dataDir: string): Promise<string[]> {

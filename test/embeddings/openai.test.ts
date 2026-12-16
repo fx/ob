@@ -717,7 +717,7 @@ describe("a body that never finishes", () => {
       expect(error.message).toBe("OpenAI embeddings failed after retries: no reply within 50 ms");
       expect(received).toBe(OPENAI_BACKOFF.maxAttempts);
     } finally {
-      server.stop(true);
+      void server.stop(true);
     }
   });
 });

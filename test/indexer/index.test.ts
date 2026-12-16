@@ -643,7 +643,7 @@ describe("startIndexer round-trip", () => {
     cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     const store = await openVaultStore({ dataDir, slug: "v", dim: 4 });
     expect(typeof store.dim).toBe("number");
-    store.close();
+    void store.close();
   }, 20_000);
 
   describe("reindex/drop path validation (LDKg)", () => {
@@ -883,7 +883,6 @@ describe("startIndexer round-trip", () => {
     let openCount = 0;
     let firstStoreClosed = false;
     let firstWatcherStopped = false;
-    let firstClose: (() => void) | undefined;
 
     const fakeStore = (which: string): import("../../src/indexer/store.ts").VaultStore => {
       const store: import("../../src/indexer/store.ts").VaultStore = {
@@ -904,7 +903,6 @@ describe("startIndexer round-trip", () => {
           if (which === "first") firstStoreClosed = true;
         },
       };
-      if (which === "first") firstClose = store.close.bind(store);
       return store;
     };
 
@@ -934,7 +932,6 @@ describe("startIndexer round-trip", () => {
     expect(openCount).toBe(2);
     expect(firstWatcherStopped).toBe(true);
     expect(firstStoreClosed).toBe(true);
-    void firstClose;
   });
 
   test("scenario: rolling forward triggers automatic rebuild (change 0007)", async () => {
@@ -959,7 +956,7 @@ describe("startIndexer round-trip", () => {
       },
     ]);
     expect(await seedStore.chunkCount()).toBe(1);
-    seedStore.close();
+    void seedStore.close();
     writePipelineVersion(dataDir, 1);
 
     const indexer = await startIndexer(cfg, {
