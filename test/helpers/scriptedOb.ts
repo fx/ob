@@ -38,10 +38,18 @@ export function processAlive(pid: number): boolean {
   return state !== "Z" && state !== "X";
 }
 
-export function createScriptedOb(): ScriptedOb {
-  const dir = mkdtempSync(join(tmpdir(), "ob-scripted-"));
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", () => "'\\''")}'`;
+}
+
+export function obWrapper(planDir: string, script: string): string {
+  return `#!/bin/sh\nOB_SCRIPT_PLAN=${shellQuote(planDir)} exec bash ${shellQuote(script)} "$@"\n`;
+}
+
+export function createScriptedOb(parent: string = tmpdir()): ScriptedOb {
+  const dir = mkdtempSync(join(parent, "ob-scripted-"));
   const bin = join(dir, "ob");
-  writeFileSync(bin, `#!/bin/sh\nOB_SCRIPT_PLAN='${dir}' exec bash '${SCRIPT}' "$@"\n`);
+  writeFileSync(bin, obWrapper(dir, SCRIPT));
   chmodSync(bin, 0o755);
   const pidDir = join(dir, "pids");
 
