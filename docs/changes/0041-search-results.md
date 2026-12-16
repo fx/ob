@@ -5,7 +5,7 @@
 Return what is stored: hits with their heading path, links and tags, an answer for queries made of punctuation, and full-text search that works without the embedder.
 
 **Spec:** [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -56,12 +56,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Decoder, query check, and embedding only when needed, in `src/indexer/store.ts` and `src/indexer/index.ts`.
-  - [ ] Round trip on a real table: a row with every field set comes back equal, through all three modes, REST and MCP.
-  - [ ] Punctuation, blank, quote, CJK and emoji queries in all three modes, below and above 256 rows.
-  - [ ] `fts` with an embedder that throws.
-  - [ ] ast-grep rule: no `undefined as unknown as` (2 hits today, both real).
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Decoder, query check, and embedding only when needed, in `src/indexer/store.ts` and `src/indexer/index.ts`.
+  - [x] Round trip on a real table: a row with every field set comes back equal, through all three modes, REST and MCP.
+  - [x] Punctuation, blank, quote, CJK and emoji queries in all three modes, below and above 256 rows.
+  - [x] `fts` with an embedder that throws.
+  - [x] ast-grep rule: no `undefined as unknown as` (2 hits today, both real).
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 
