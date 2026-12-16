@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeFifo } from "../helpers/fifo.ts";
 import type { McpFixture } from "../mcp/helpers.ts";
 import { type ParityResult, callMcp, callRestJson, makeParityFixture } from "./helpers.ts";
 
@@ -122,7 +122,7 @@ test("a FIFO at the path is invalid_path for a read, a write, a patch, an append
   const fx = await makeParityFixture({ label: "p-ip-fifo" });
   cleanup.push(fx.stop);
   for (const name of ["pipe.md", "pipe.png"]) {
-    expect(spawnSync("mkfifo", [join(fx.vaultRoot, name)]).status).toBe(0);
+    makeFifo(join(fx.vaultRoot, name));
     const results: Answer[] = [
       ...(await everyFileOperation(fx, name)),
       ["DELETE", await callRestJson(fx, "DELETE", `/v1/vaults/v/paths/${name}`)],

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -31,6 +30,7 @@ import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
+import { makeFifo } from "../helpers/fifo.ts";
 import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -278,8 +278,8 @@ describe("folders and FIFOs in place of a file", () => {
 
   test("a FIFO does not hang a read, a patch or an append", async () => {
     const fx = makeVaultFixture();
-    const made = spawnSync("mkfifo", [join(fx.root, "pipe.md")]);
-    expect(made.status).toBe(0);
+    makeFifo(join(fx.root, "pipe.md"));
+    expect(lstatSync(join(fx.root, "pipe.md")).isFIFO()).toBe(true);
     await expect(readFile(fx.deps, fx.slug, "pipe.md")).rejects.toBeInstanceOf(InvalidPathError);
     await expect(
       patchFile(fx.deps, fx.slug, "pipe.md", { edits: [{ old: "a", new: "b" }] }),
@@ -294,7 +294,7 @@ describe("folders and FIFOs in place of a file", () => {
     const { result } = await whileLocked(
       fx,
       "pipe.md",
-      () => expect(spawnSync("mkfifo", [join(fx.root, "pipe.md")]).status).toBe(0),
+      () => makeFifo(join(fx.root, "pipe.md")),
       () => writeFile(fx.deps, fx.slug, "pipe.md", { kind: "markdown", content: "X" }),
     );
     await expect(result).rejects.toBeInstanceOf(InvalidPathError);
@@ -310,7 +310,7 @@ describe("folders and FIFOs in place of a file", () => {
       "pipe.md",
       () => {
         unlinkSync(join(fx.root, "pipe.md"));
-        expect(spawnSync("mkfifo", [join(fx.root, "pipe.md")]).status).toBe(0);
+        makeFifo(join(fx.root, "pipe.md"));
       },
       () => deletePath(fx.deps, fx.slug, "pipe.md"),
     );

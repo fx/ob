@@ -24,9 +24,12 @@ function scan(files: Record<string, string>): { code: number; findings: Finding[
   for (const [name, source] of Object.entries(files)) {
     writeFileSync(join(dir, "src", "vault", name), source);
   }
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", "src/vault"], {
-    cwd: dir,
-  });
+  const r = Bun.spawnSync(
+    [process.execPath, AST_GREP, "scan", "--rule", RULE, "--json=compact", "src/vault"],
+    {
+      cwd: dir,
+    },
+  );
   return { code: r.exitCode, findings: JSON.parse(r.stdout.toString()) as Finding[] };
 }
 
@@ -106,9 +109,12 @@ test("a guarded call on the paths it names passes", () => {
 });
 
 test("src/vault passes the rule", () => {
-  const r = Bun.spawnSync([AST_GREP, "scan", "--rule", RULE, "--json=compact", "src/vault"], {
-    cwd: ROOT,
-  });
+  const r = Bun.spawnSync(
+    [process.execPath, AST_GREP, "scan", "--rule", RULE, "--json=compact", "src/vault"],
+    {
+      cwd: ROOT,
+    },
+  );
   expect(JSON.parse(r.stdout.toString())).toEqual([]);
   expect(r.exitCode).toBe(0);
 });

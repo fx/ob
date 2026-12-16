@@ -21,6 +21,7 @@ import { SCOPED_INSTRUCTIONS, VAULT_WIDE_COUNTS_NOTE } from "../../src/mcp/scope
 import type { Supervisor } from "../../src/obsidian/index.ts";
 import type { VaultDescriptor } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 import { waitFor } from "./helpers.ts";
@@ -1189,7 +1190,7 @@ describe("scoped error envelopes", () => {
     mkdirSync(join(scope, "dir.md"));
     symlinkSync(join(out, "x.md"), join(scope, "link.md"));
     symlinkSync(out, join(scope, "linkdir"));
-    expect(Bun.spawnSync(["mkfifo", join(scope, "pipe.md")]).exitCode).toBe(0);
+    makeFifo(join(scope, "pipe.md"));
     const url = "/mcp/v/private/scope";
     const sid = await openSession(fx.app, url);
     const edits = [{ old: "absent", new: "x" }];
