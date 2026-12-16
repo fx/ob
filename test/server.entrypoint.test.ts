@@ -1,37 +1,91 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { STARTUP_STOP_BUDGET_MS } from "../src/server.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
+import { tempDir } from "./helpers/tmp.ts";
 
 const SERVER_ENTRY = resolve(import.meta.dir, "..", "src", "server.ts");
+const DIM = 4;
 
-function tmpHomeEnv(): Record<string, string> {
-  const dir = mkdtempSync(join(tmpdir(), "ob-entry-"));
-  return {
-    XDG_CONFIG_HOME: dir,
-    HOME: dir,
-    DATA_DIR: join(dir, "data"),
-  };
-}
+type ServerProc = import("bun").Subprocess<"ignore", "pipe", "pipe">;
 
-interface SpawnedServer {
-  readonly proc: import("bun").Subprocess<"ignore", "pipe", "pipe">;
-  readonly port: number;
+interface EmbeddingStub {
+  readonly url: string;
+  readonly requests: () => number;
   readonly stop: () => Promise<void>;
 }
 
-async function readUntilListening(
-  proc: import("bun").Subprocess<"ignore", "pipe", "pipe">,
-  timeoutMs = 5000,
-): Promise<number> {
+function startEmbeddingStub(): EmbeddingStub {
+  let requests = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      requests++;
+      const body = (await req.json()) as { input: string[] };
+      return Response.json({
+        data: body.input.map((_, index) => ({
+          index,
+          embedding: Array.from({ length: DIM }, (_, i) => (i === index % DIM ? 1 : 0.5)),
+        })),
+      });
+    },
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    requests: () => requests,
+    stop: () => server.stop(true),
+  };
+}
+
+function stubOb(dir: string): string {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const ob = join(bin, "ob");
+  writeFileSync(
+    ob,
+    [
+      `#!${process.execPath}`,
+      'if (process.argv[2] === "sync") {',
+      "  setInterval(() => undefined, 60_000);",
+      '  process.on("SIGTERM", () => process.exit(0));',
+      "}",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(ob, 0o755);
+  return bin;
+}
+
+function isolatedEnv(extra: Record<string, string>): Record<string, string> {
+  const dir = tempDir("entry");
+  return {
+    PATH: stubOb(dir),
+    HOME: dir,
+    XDG_CONFIG_HOME: join(dir, "config"),
+    DATA_DIR: join(dir, "data"),
+    TMPDIR: dir,
+    ...extra,
+  };
+}
+
+function spawnEntry(env: Record<string, string>): ServerProc {
+  return Bun.spawn([process.execPath, "--no-env-file", SERVER_ENTRY], {
+    cwd: env.HOME,
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+    stdin: "ignore",
+  });
+}
+
+async function readUntilListening(proc: ServerProc): Promise<number> {
   const decoder = new TextDecoder();
   const reader = proc.stdout.getReader();
-  const deadline = Date.now() + timeoutMs;
   let buf = "";
   try {
-    while (Date.now() < deadline) {
+    while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -44,61 +98,50 @@ async function readUntilListening(
   } finally {
     reader.releaseLock();
   }
-  throw new Error(`server did not log "server listening" within ${timeoutMs}ms; got: ${buf}`);
-}
-
-async function spawnServer(env: Record<string, string>): Promise<SpawnedServer> {
-  const proc = Bun.spawn(["bun", SERVER_ENTRY], {
-    env: { ...process.env, ...env },
-    stdout: "pipe",
-    stderr: "pipe",
-    stdin: "ignore",
-  });
-  const port = await readUntilListening(proc);
-  const stop = async (): Promise<void> => {
-    if (proc.exitCode === null) proc.kill("SIGTERM");
-    await proc.exited;
-  };
-  return { proc, port, stop };
+  throw new Error(`server exited before it logged "server listening"; got: ${buf}`);
 }
 
 describe("src/server.ts entrypoint (import.meta.main guard)", () => {
   const cleanup: Array<() => Promise<void>> = [];
   afterAll(async () => {
-    for (const fn of cleanup) await fn();
+    for (const fn of cleanup.splice(0).reverse()) await fn();
   });
 
-  test("boots when invoked directly and serves /healthz", async () => {
-    const s = await spawnServer({
+  test("boots when invoked directly and serves /healthz, without network, .env or a real ob", async () => {
+    const embeddings = startEmbeddingStub();
+    cleanup.push(embeddings.stop);
+    const env = isolatedEnv({
       OBSIDIAN_AUTH_TOKEN: "tk",
       VAULTS_JSON: '[{"name":"entry"}]',
       HTTP_PORT: "0",
       HTTP_HOST: "127.0.0.1",
       LOG_LEVEL: "info",
-      ...tmpHomeEnv(),
+      EMBEDDING_PROVIDER: "openai",
+      OPENAI_API_KEY: "test-key",
+      OPENAI_BASE_URL: embeddings.url,
     });
-    cleanup.push(s.stop);
-    const res = await fetch(`http://127.0.0.1:${s.port}/healthz`);
+    writeFileSync(
+      join(env.HOME as string, ".env"),
+      "OB_HEALTHZ_SYNC_FAILURE_THRESHOLD=not-a-number\n",
+    );
+    const proc = spawnEntry(env);
+    cleanup.push(async () => {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      await proc.exited;
+    });
+    const port = await readUntilListening(proc);
+    const res = await fetch(`http://127.0.0.1:${port}/healthz`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
-    await s.stop();
-    expect(s.proc.exitCode).toBe(0);
-  }, 15_000);
+    expect(embeddings.requests()).toBeGreaterThan(0);
+    proc.kill("SIGTERM");
+    expect(await proc.exited).toBe(0);
+  }, 30_000);
 
   test("exits 78 when invoked directly with bad config", async () => {
-    const proc = Bun.spawn(["bun", SERVER_ENTRY], {
-      env: {
-        ...process.env,
-        OBSIDIAN_AUTH_TOKEN: "",
-        VAULTS_JSON: "",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-      stdin: "ignore",
-    });
-    await proc.exited;
-    expect(proc.exitCode).toBe(78);
-  }, 15_000);
+    const proc = spawnEntry(isolatedEnv({ OBSIDIAN_AUTH_TOKEN: "", VAULTS_JSON: "" }));
+    expect(await proc.exited).toBe(78);
+  }, 30_000);
 
   test("SIGTERM while the embedder loads ends every ob child, opens no port and exits 0 within 10 s", async () => {
     const ob = createScriptedOb();
@@ -122,10 +165,9 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
     const port = probe.port;
     probe.stop(true);
 
-    const proc = Bun.spawn(["bun", SERVER_ENTRY], {
-      env: {
-        ...process.env,
-        PATH: `${ob.dir}:${process.env.PATH ?? ""}`,
+    const proc = spawnEntry(
+      isolatedEnv({
+        PATH: ob.dir,
         OBSIDIAN_AUTH_TOKEN: "tk",
         VAULTS_JSON: '[{"name":"entry"}]',
         HTTP_PORT: String(port),
@@ -135,12 +177,8 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
         EMBEDDING_MODEL: "m",
         OPENAI_API_KEY: "k",
         OPENAI_BASE_URL: `http://127.0.0.1:${embeddings.port}`,
-        ...tmpHomeEnv(),
-      },
-      stdout: "pipe",
-      stderr: "ignore",
-      stdin: "ignore",
-    });
+      }),
+    );
     const output = new Response(proc.stdout).text();
     cleanup.push(async () => {
       if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");

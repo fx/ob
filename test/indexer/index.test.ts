@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder, buildMapEmbedder } from "../../src/embeddings/fake.ts";
@@ -24,6 +23,7 @@ import { startWatcher } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { writeFile as writeVaultFile } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -31,7 +31,7 @@ function silent(): Logger {
 }
 
 function tmpDataDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-indexer-${label}-`));
+  return tempDir(`indexer-${label}`);
 }
 
 function makeConfig(over: Partial<Config> = {}): Config {
@@ -298,8 +298,9 @@ describe("startIndexer round-trip", () => {
       embedder: buildHashEmbedder(4),
     });
     cleanup.push(async () => indexer.stop());
-    await indexer.reindex("missing", vaultPath("x.md"));
-    await indexer.drop("missing", vaultPath("x.md"));
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    expect(await indexer.reindex("missing", vaultPath("x.md"))).toEqual({ indexed: false });
+    await expect(indexer.drop("missing", vaultPath("x.md"))).resolves.toBeUndefined();
   }, 20_000);
 
   test("reindex: writing a file via REST hooks lands in search results", async () => {
@@ -518,6 +519,7 @@ describe("startIndexer round-trip", () => {
     });
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "failed");
+    expect(indexer.status("v")?.state).toBe("failed");
   });
 
   test("watcher upsert through the pipeline accounts pending and writes the file", async () => {
@@ -611,7 +613,9 @@ describe("startIndexer round-trip", () => {
     });
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
+    expect(await indexer.indexedPaths("v", "")).toEqual(["old.md"]);
     await indexer.drop("v", vaultPath("old.md"));
+    expect(await indexer.indexedPaths("v", "")).toEqual([]);
   }, 20_000);
 
   test("default openStore opens the configured vault path", async () => {
@@ -722,8 +726,10 @@ describe("startIndexer round-trip", () => {
     test("reindex of unknown slug is a silent no-op (no validation needed)", async () => {
       const { indexer, teardown } = await buildIndexer();
       try {
-        await indexer.reindex("missing", vaultPath("../escape"));
-        await indexer.drop("missing", vaultPath("../escape"));
+        expect(await indexer.reindex("missing", vaultPath("../escape"))).toEqual({
+          indexed: false,
+        });
+        await expect(indexer.drop("missing", vaultPath("../escape"))).resolves.toBeUndefined();
       } finally {
         await teardown();
       }
@@ -733,8 +739,8 @@ describe("startIndexer round-trip", () => {
       const { indexer, teardown } = await buildIndexer();
       try {
         await waitForRoot(indexer);
-        await indexer.reindex("v", vaultPath("notes/legit.md"));
-        await indexer.drop("v", vaultPath("notes/legit.md"));
+        expect(await indexer.reindex("v", vaultPath("notes/legit.md"))).toEqual({ indexed: false });
+        await expect(indexer.drop("v", vaultPath("notes/legit.md"))).resolves.toBeUndefined();
       } finally {
         await teardown();
       }

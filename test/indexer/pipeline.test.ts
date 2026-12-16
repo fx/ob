@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { EmbedderError } from "../../src/errors.ts";
@@ -9,13 +8,15 @@ import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
 import { readRegularNoFollow } from "../../src/indexer/scanner.ts";
 import { type StoreRow, type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { makeFifo } from "../helpers/fifo.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
 function tmpDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-pipeline-${label}-`));
+  return tempDir(`pipeline-${label}`);
 }
 
 function fakeEmbedder(dim = 4): Embedder {
@@ -35,6 +36,31 @@ function fakeEmbedder(dim = 4): Embedder {
 }
 
 const fakeStat = async (): Promise<number> => 1000;
+
+function macrotask(): Promise<void> {
+  return new Promise<void>((r) => setImmediate(r));
+}
+
+function signalledStat(relPath: string): {
+  statMtimeMs: (abs: string) => Promise<number>;
+  reached: Promise<void>;
+} {
+  let reach!: () => void;
+  const reached = new Promise<void>((r) => {
+    reach = r;
+  });
+  return {
+    statMtimeMs: async (abs: string): Promise<number> => {
+      if (abs.endsWith(`/${relPath}`)) reach();
+      return 1000;
+    },
+    reached,
+  };
+}
+
+async function waitUntil(predicate: () => boolean): Promise<void> {
+  while (!predicate()) await macrotask();
+}
 
 describe("buildPipeline", () => {
   test("upsert: read → chunk → embed → store, increments counters", async () => {
@@ -543,20 +569,21 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     let resolveFirst!: (vs: Float32Array[]) => void;
     let firstStarted = false;
-    let secondStarted = false;
+    const batches: string[][] = [];
     const slow: Embedder = {
       dim: 4,
       embed: (texts) => {
+        batches.push(texts);
         if (!firstStarted) {
           firstStarted = true;
           return new Promise<Float32Array[]>((resolve) => {
             resolveFirst = resolve;
           });
         }
-        secondStarted = true;
         return Promise.resolve(texts.map(() => Float32Array.from([1, 0, 0, 0])));
       },
     };
+    const bStat = signalledStat("b.md");
     const pipe = buildPipeline(
       {
         slug: "v",
@@ -564,18 +591,19 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
         embedder: slow,
         logger: silent(),
         readFile: async (p) => `# H\n\nbody for ${p}`,
-        statMtimeMs: fakeStat,
+        statMtimeMs: bStat.statMtimeMs,
       },
-      { batchWindowMs: 1 },
+      { batchWindowMs: 1, batchMaxChunks: 1 },
     );
     const a = pipe.upsert("/abs/a.md", "a.md");
-    await new Promise((r) => setTimeout(r, 20));
+    await waitUntil(() => firstStarted);
     const b = pipe.upsert("/abs/b.md", "b.md");
-    await new Promise((r) => setTimeout(r, 30));
+    await bStat.reached;
+    await macrotask();
+    expect(batches).toHaveLength(1);
     resolveFirst([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([a, b]);
-    expect(firstStarted).toBe(true);
-    expect(secondStarted).toBe(true);
+    expect(batches.map((t) => t.map((x) => x.includes("b.md")))).toEqual([[false], [true]]);
     store.close();
   });
 
@@ -598,17 +626,21 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
         return Promise.resolve(texts.map(() => Float32Array.from([1, 0, 0, 0])));
       },
     };
+    const bStat = signalledStat("b.md");
     const pipe = buildPipeline({
       slug: "v",
       store,
       embedder: slow,
       logger: silent(),
       readFile: async (p) => `# H\n\nbody for ${p}`,
-      statMtimeMs: fakeStat,
+      statMtimeMs: bStat.statMtimeMs,
     });
     const upsertA = pipe.upsert("/abs/a.md", "a.md");
-    await new Promise((r) => setTimeout(r, 150));
+    await waitUntil(() => firstCalled);
     const upsertB = pipe.upsert("/abs/b.md", "b.md");
+    await bStat.reached;
+    await macrotask();
+    expect(secondCalled).toBe(false);
     resolveFirstEmbed([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([upsertA, upsertB]);
     expect(firstCalled).toBe(true);
@@ -1078,6 +1110,7 @@ describe("markStopped (LDKr)", () => {
     };
     const dir = tmpDir("pipe-drain");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const aStat = signalledStat("a.md");
     const pipe = buildPipeline(
       {
         slug: "v",
@@ -1085,12 +1118,14 @@ describe("markStopped (LDKr)", () => {
         embedder: counting,
         logger: silent(),
         readFile: async () => "# H\n\nbody",
-        statMtimeMs: fakeStat,
+        statMtimeMs: aStat.statMtimeMs,
       },
       { batchWindowMs: 10_000 },
     );
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
-    await new Promise((r) => setTimeout(r, 20));
+    await aStat.reached;
+    await macrotask();
+    expect(embedCalls).toBe(0);
     await pipe.markStopped();
     expect(await inFlight).toEqual({ indexed: false });
     expect(embedCalls).toBe(0);
@@ -1135,7 +1170,7 @@ describe("markStopped (LDKr)", () => {
       const dir = tmpDir(label);
       const root = join(dir, "vault");
       mkdirSync(root, { recursive: true });
-      const outside = mkdtempSync(join(tmpdir(), "ob-pipeline-outside-"));
+      const outside = tempDir("pipeline-outside");
       writeFileSync(join(outside, "secret.md"), "# S\n\nOUTSIDE");
       const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
       const embedded: string[] = [];
@@ -1187,7 +1222,7 @@ describe("markStopped (LDKr)", () => {
 
     test("without a root, the default read refuses a symlink leaf and a non-regular file", async () => {
       const dir = tmpDir("noroot");
-      const outside = mkdtempSync(join(tmpdir(), "ob-pipeline-outside-"));
+      const outside = tempDir("pipeline-outside");
       writeFileSync(join(outside, "secret.md"), "# S\n\nOUTSIDE");
       const vault = join(dir, "vault");
       mkdirSync(join(vault, "dir.md"), { recursive: true });
@@ -1257,7 +1292,7 @@ describe("markStopped (LDKr)", () => {
       const vault = join(dir, "vault");
       mkdirSync(vault, { recursive: true });
       const fifo = join(vault, "f.md");
-      expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+      makeFifo(fifo);
       const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
       const bare = buildPipeline({ slug: "v", store, embedder: fakeEmbedder(4), logger: silent() });
       const rooted = buildPipeline({

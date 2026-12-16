@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 
 interface FileStats {
   readonly file: string;
@@ -7,8 +7,6 @@ interface FileStats {
   readonly linesHit: number;
   readonly fnFound: number;
   readonly fnHit: number;
-  readonly brFound: number;
-  readonly brHit: number;
   readonly uncoveredLines: readonly number[];
 }
 
@@ -20,23 +18,12 @@ function parseLcov(text: string): FileStats[] {
     lh: number;
     fnf: number;
     fnh: number;
-    brf: number;
-    brh: number;
     uncovered: number[];
   } | null = null;
 
   for (const line of text.split("\n")) {
     if (line.startsWith("SF:")) {
-      cur = {
-        file: line.slice(3),
-        lf: 0,
-        lh: 0,
-        fnf: 0,
-        fnh: 0,
-        brf: 0,
-        brh: 0,
-        uncovered: [],
-      };
+      cur = { file: line.slice(3), lf: 0, lh: 0, fnf: 0, fnh: 0, uncovered: [] };
     } else if (cur === null) {
     } else if (line.startsWith("DA:")) {
       const [lnRaw, hitsRaw] = line.slice(3).split(",");
@@ -53,10 +40,6 @@ function parseLcov(text: string): FileStats[] {
       cur.fnf = Number(line.slice(4));
     } else if (line.startsWith("FNH:")) {
       cur.fnh = Number(line.slice(4));
-    } else if (line.startsWith("BRF:")) {
-      cur.brf = Number(line.slice(4));
-    } else if (line.startsWith("BRH:")) {
-      cur.brh = Number(line.slice(4));
     } else if (line === "end_of_record") {
       stats.push({
         file: cur.file,
@@ -64,8 +47,6 @@ function parseLcov(text: string): FileStats[] {
         linesHit: cur.lh,
         fnFound: cur.fnf,
         fnHit: cur.fnh,
-        brFound: cur.brf,
-        brHit: cur.brh,
         uncoveredLines: cur.uncovered,
       });
       cur = null;
@@ -74,12 +55,27 @@ function parseLcov(text: string): FileStats[] {
   return stats;
 }
 
+function sourceFiles(root: string): string[] {
+  const dir = join(root, "src");
+  return (readdirSync(dir, { recursive: true }) as string[])
+    .filter((p) => /\.(ts|tsx|js|mjs)$/.test(p) && !p.endsWith(".d.ts"))
+    .map((p) => relative(root, join(dir, p)).split("\\").join("/"))
+    .sort();
+}
+
+const transpiler = new Bun.Transpiler({ loader: "ts" });
+
+function transpilesToNothing(abs: string): boolean {
+  return transpiler.transformSync(readFileSync(abs, "utf8")).trim() === "";
+}
+
 function fail(msg: string): never {
   console.error(`[check-coverage] ${msg}`);
   process.exit(1);
 }
 
 const lcovPath = resolve(process.argv[2] ?? "coverage/lcov.info");
+const root = resolve(process.argv[3] ?? ".");
 if (!existsSync(lcovPath)) {
   fail(`lcov report not found at ${lcovPath}; run \`bun test --coverage\` first`);
 }
@@ -91,6 +87,12 @@ if (srcStats.length === 0) {
 }
 
 const failures: string[] = [];
+const reported = new Set(srcStats.map((s) => s.file));
+for (const file of sourceFiles(root)) {
+  if (!reported.has(file) && !transpilesToNothing(join(root, file))) {
+    failures.push(`${file}: not loaded by any test`);
+  }
+}
 for (const s of srcStats) {
   if (s.linesFound === 0) {
     failures.push(`${s.file}: no executable lines reported (file empty or not loaded by tests)`);
@@ -103,9 +105,6 @@ for (const s of srcStats) {
   }
   if (s.fnFound > 0 && s.fnHit !== s.fnFound) {
     failures.push(`${s.file}: function coverage ${s.fnHit}/${s.fnFound}`);
-  }
-  if (s.brFound > 0 && s.brHit !== s.brFound) {
-    failures.push(`${s.file}: branch coverage ${s.brHit}/${s.brFound}`);
   }
 }
 

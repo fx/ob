@@ -28,6 +28,7 @@ describe("VaultChild snapshot defaults", () => {
   test("starts in 'starting' with no pid and zero restarts", () => {
     const sp = createFakeSpawner();
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -45,6 +46,7 @@ describe("VaultChild snapshot defaults", () => {
   test("markFailed transitions to failed without spawning", () => {
     const sp = createFakeSpawner();
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -68,6 +70,7 @@ describe("VaultChild.start() — happy path", () => {
     });
     sp.enqueue({ exitWhen, stdout: ["hello"], stderr: ["warn"], pid: 4242 });
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -228,6 +231,7 @@ describe("VaultChild — consecutiveFailures (watchdog off)", () => {
       },
     };
     const child: VaultChild = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: throwing,
       logger: silentLog,
       now: () => 0,
@@ -442,6 +446,7 @@ describe("VaultChild.requestStop / forceKill", () => {
       },
     });
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -458,6 +463,7 @@ describe("VaultChild.requestStop / forceKill", () => {
   test("forceKill before start is a no-op", () => {
     const sp = createFakeSpawner();
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -481,6 +487,7 @@ describe("VaultChild.requestStop / forceKill", () => {
       },
     });
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
@@ -498,12 +505,14 @@ describe("VaultChild.requestStop / forceKill", () => {
   test("awaitExit before start resolves immediately", async () => {
     const sp = createFakeSpawner();
     const child = new VaultChild(VAULT, {
+      crashLoop: { ...DEFAULT_CRASH_LOOP, maxCrashes: 10 },
       spawner: sp,
       logger: silentLog,
       now: () => 0,
       sleep: noSleep,
     });
-    await child.awaitExit();
+    await expect(child.awaitExit()).resolves.toBeUndefined();
+    expect(sp.calls).toHaveLength(0);
   });
 });
 

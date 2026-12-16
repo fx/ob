@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InvalidInputError, VaultNotFoundError } from "../../src/errors.ts";
 import type { VaultServiceDeps } from "../../src/vault/files.ts";
@@ -36,6 +27,7 @@ import {
   splitLines,
   windowLine,
 } from "../../src/vault/grepWorker.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
 
 function put(root: string, rel: string, content: string | Uint8Array): void {
@@ -760,7 +752,7 @@ async function hangAtLine3(
 describe("grep — containment and growth", () => {
   test("a parent swapped for a symlink to outside between walk and open is skipped", async () => {
     const { deps, root } = vault({ "notes/a.md": "inside\n", "z.md": "OUTSIDE? no\n" });
-    const outside = mkdtempSync(join(tmpdir(), "ob-grep-outside-"));
+    const outside = tempDir("grep-outside");
     writeFileSync(join(outside, "a.md"), "SECRET OUTSIDE\n");
     const reads: string[] = [];
     const fake = inProcess({
@@ -1311,7 +1303,7 @@ describe("grep — unreadable entries", () => {
     const fx = makeVaultFixture();
     put(fx.root, "p/a.md", "N\n");
     put(fx.root, "p/q/b.md", "N\n");
-    const outside = mkdtempSync(join(tmpdir(), "ob-grep-outside-"));
+    const outside = tempDir("grep-outside");
     put(outside, "q/secret.md", "N\n");
     const fake = inProcess({
       beforeRead: async (path) => {

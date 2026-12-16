@@ -43,6 +43,7 @@ import type { VaultDescriptor } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, listPaths } from "../../src/vault/paths.ts";
 import { type StatusDeps, listVaults, vaultStatus } from "../../src/vault/status.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { makeVaultStatus } from "../helpers/vaultStatus.ts";
 
 interface IndexerCalls {
@@ -55,6 +56,7 @@ interface IndexerCalls {
   readonly status: string[];
   readonly list: number[];
   readonly stop: number[];
+  readonly supervisorStop: number[];
 }
 
 function emptyCalls(): IndexerCalls {
@@ -68,6 +70,7 @@ function emptyCalls(): IndexerCalls {
     status: [],
     list: [],
     stop: [],
+    supervisorStop: [],
   };
 }
 
@@ -115,7 +118,7 @@ interface ScopeFixture {
 }
 
 function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-scope-"));
+  const dataDir = tempDir("scope");
   for (const s of slugs) mkdirSync(join(dataDir, "vaults", s), { recursive: true });
   const root = (slug: string): string => join(dataDir, "vaults", slug);
 
@@ -171,7 +174,9 @@ function makeScopeFixture(slugs: readonly string[] = ["v"]): ScopeFixture {
   const supervisor: Supervisor = {
     list: () => slugs.map(syncStatus),
     get: (s) => (slugs.includes(s) ? syncStatus(s) : null),
-    stop: async () => undefined,
+    stop: async () => {
+      calls.supervisorStop.push(1);
+    },
   };
 
   const deps: McpRoutesDeps = {
@@ -381,25 +386,25 @@ describe("assertScopeRootSafe", () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
     mkdirSync(join(root, "agents", "a"), { recursive: true });
-    await assertScopeRootSafe(join(root, "agents", "a"), root);
+    await expect(assertScopeRootSafe(join(root, "agents", "a"), root)).resolves.toBeUndefined();
   });
 
   test("accepts the vault-root scope", async () => {
     const fx = makeScopeFixture();
-    await assertScopeRootSafe(fx.root("v"), fx.root("v"));
+    await expect(assertScopeRootSafe(fx.root("v"), fx.root("v"))).resolves.toBeUndefined();
   });
 
   test("accepts a scope root that does not exist yet", async () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
-    await assertScopeRootSafe(join(root, "agents", "new"), root);
+    await expect(assertScopeRootSafe(join(root, "agents", "new"), root)).resolves.toBeUndefined();
   });
 
   test("rejects a symlinked scope root without leaking the prefix", async () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
     mkdirSync(join(root, "agents"), { recursive: true });
-    const outside = mkdtempSync(join(tmpdir(), "ob-outside-"));
+    const outside = tempDir("outside");
     symlinkSync(outside, join(root, "agents", "evil"));
 
     const err = await assertScopeRootSafe(join(root, "agents", "evil"), root).then(
@@ -418,7 +423,7 @@ describe("assertScopeRootSafe", () => {
   test("rejects a scope root nested under a symlinked ancestor", async () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
-    const outside = mkdtempSync(join(tmpdir(), "ob-outside-"));
+    const outside = tempDir("outside");
     symlinkSync(outside, join(root, "agents"));
     await expect(assertScopeRootSafe(join(root, "agents", "a"), root)).rejects.toBeInstanceOf(
       InvalidPathError,
@@ -464,7 +469,7 @@ describe("assertScopeRootSafe", () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
     mkdirSync(join(root, "agents"), { recursive: true });
-    symlinkSync(mkdtempSync(join(tmpdir(), "ob-outside-")), join(root, "agents", "evil"));
+    symlinkSync(tempDir("outside"), join(root, "agents", "evil"));
     const logged: string[] = [];
     const logger = {
       trace: () => undefined,
@@ -571,7 +576,7 @@ describe("guardToolDefinition", () => {
     const before = (await wrapped.call({ path: "memory.md" })) as { isError?: boolean };
     expect(before.isError).toBeUndefined();
 
-    const outside = mkdtempSync(join(tmpdir(), "ob-outside-"));
+    const outside = tempDir("outside");
     writeFileSync(join(outside, "passwd"), "secret");
     rmSync(scopeRoot, { recursive: true });
     symlinkSync(outside, scopeRoot);
@@ -671,7 +676,7 @@ describe("guardResourceHandler", () => {
     expect(inner.listed.length).toBe(1);
 
     rmSync(scopeRoot, { recursive: true });
-    symlinkSync(mkdtempSync(join(tmpdir(), "ob-outside-")), scopeRoot);
+    symlinkSync(tempDir("outside"), scopeRoot);
     await expect(wrapped.list(undefined)).rejects.toThrow();
     expect(inner.listed.length).toBe(1);
   });
@@ -1170,6 +1175,7 @@ describe("scopeStatusDeps", () => {
   test("delegates supervisor.stop", async () => {
     const fx = makeScopeFixture();
     await scopeStatusDeps(fx.statusDeps, AGENTS_A).supervisor.stop();
+    expect(fx.calls.supervisorStop).toEqual([1]);
   });
 
   test("the real status tools see one vault and refuse the other", async () => {

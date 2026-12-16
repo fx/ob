@@ -36,7 +36,8 @@
         "noUselessConstructor": "off"
       },
       "suspicious": {
-        "noExplicitAny": "error"
+        "noExplicitAny": "error",
+        "noSkippedTests": "error"
       },
       "nursery": {
         "noRestrictedImports": {

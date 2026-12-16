@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import type { Config } from "../../src/config/index.ts";
@@ -23,6 +22,7 @@ import {
 import { type WatcherEvent, type WatcherHandle, startWatcher } from "../../src/indexer/watcher.ts";
 import { type LogFields, type Logger, createLogger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 const DIM = 4;
@@ -87,10 +87,10 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 
 }
 
 function fixtureDirs(label: string): { dataDir: string; root: string; outside: string } {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-indexable-${label}-`));
+  const dataDir = tempDir(`indexable-${label}`);
   const root = join(dataDir, "vaults", "v");
   mkdirSync(root, { recursive: true });
-  const outside = mkdtempSync(join(tmpdir(), `ob-indexable-outside-${label}-`));
+  const outside = tempDir(`indexable-outside-${label}`);
   writeFileSync(join(outside, "secret.md"), "# Secret\n\nOUTSIDE-CONTENT");
   return { dataDir, root, outside };
 }
@@ -437,7 +437,7 @@ describe("the scanner, the watcher, and reindex agree", () => {
       writeFileSync(join(root, rel), "# T\n\nbody");
     }
     symlinkSync(join(outside, "secret.md"), join(root, "link.md"));
-    const real = mkdtempSync(join(tmpdir(), "ob-indexable-linkdir-"));
+    const real = tempDir("indexable-linkdir");
     writeFileSync(join(real, "f.md"), "# F\n\nbody");
     symlinkSync(real, join(root, "linkdir"));
     mkdirSync(join(root, ".hidden"), { recursive: true });

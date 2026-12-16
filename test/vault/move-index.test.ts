@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
@@ -12,6 +11,7 @@ import { copyPath } from "../../src/vault/copy.ts";
 import { type VaultServiceDeps, appendFile, patchFile, writeFile } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 const DIM = 4;
@@ -73,7 +73,7 @@ async function fixture(
   label: string,
   extra: { openStore?: (dataDir: string) => Promise<VaultStore> } = {},
 ) {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-move-index-${label}-`));
+  const dataDir = tempDir(`move-index-${label}`);
   const root = join(dataDir, "vaults", "v");
   mkdirSync(root, { recursive: true });
   const cfg: Config = {
@@ -232,13 +232,14 @@ describe("move indexing against the real index", () => {
 
   test("a folder carrying a symlink ref.md to an outside note indexes nothing for it", async () => {
     const fx = await fixture("symlink-folder");
-    const out = mkdtempSync(join(tmpdir(), "ob-move-index-out-"));
+    const out = tempDir("move-index-out");
     writeFileSync(join(out, "secret.md"), "# S\n\nOUTSIDE-SECRET");
     fx.put("f/real.md", "# R\n\nreal");
     symlinkSync(join(out, "secret.md"), join(fx.root, "f", "ref.md"));
     await movePath(fx.deps, "v", "f", { destination: "g" });
-    await new Promise((r) => setTimeout(r, 500));
-    expect(await fx.indexer.indexedPaths("v", "")).toEqual(["g/real.md"]);
+    fx.put("g/zz-after.md", "# Z\n\nwritten after the move");
+    await waitFor(async () => (await fx.indexer.indexedPaths("v", "")).includes("g/zz-after.md"));
+    expect(await fx.indexer.indexedPaths("v", "")).toEqual(["g/real.md", "g/zz-after.md"]);
     expect(fx.embedder.texts.some((t) => t.includes("OUTSIDE-SECRET"))).toBe(false);
   }, 20_000);
 });

@@ -3,13 +3,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   rmdirSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import {
@@ -19,10 +17,11 @@ import {
   stagingInterior,
 } from "../../src/vault/guarded.ts";
 import { ensureParents, errnoOf, removeCreatedParents } from "../../src/vault/parents.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { guardAt } from "./helpers.ts";
 
 function root(): string {
-  return mkdtempSync(join(tmpdir(), "ob-parents-"));
+  return tempDir("parents");
 }
 
 describe("ensureParents", () => {
@@ -43,7 +42,7 @@ describe("ensureParents", () => {
     await expect(
       ensureParents(guardAt(r), join(r, "f.md", "y", "x.md"), "f.md/y/x.md"),
     ).rejects.toBeInstanceOf(InvalidPathError);
-    const out = mkdtempSync(join(tmpdir(), "ob-parents-out-"));
+    const out = tempDir("parents-out");
     symlinkSync(out, join(r, "link"));
     await expect(
       ensureParents(guardAt(r), join(r, "link", "x.md"), "link/x.md"),
@@ -53,7 +52,7 @@ describe("ensureParents", () => {
 
   test("a symlink above the nearest existing parent is refused under the destination's name", async () => {
     const r = root();
-    const out = mkdtempSync(join(tmpdir(), "ob-parents-out-"));
+    const out = tempDir("parents-out");
     mkdirSync(join(out, "sub"));
     symlinkSync(out, join(r, "link"));
     const err = await ensureParents(
@@ -124,7 +123,7 @@ describe("removeCreatedParents", () => {
 describe("guarded", () => {
   test("checks every path's chain immediately before the call", async () => {
     const r = root();
-    const out = mkdtempSync(join(tmpdir(), "ob-parents-out-"));
+    const out = tempDir("parents-out");
     mkdirSync(join(r, "ok"));
     symlinkSync(out, join(r, "bad"));
     let ran = false;

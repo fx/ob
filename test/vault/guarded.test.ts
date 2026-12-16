@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DocNotFoundError, InvalidPathError } from "../../src/errors.ts";
 import {
@@ -21,6 +12,7 @@ import {
 } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { type VaultPath, vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { guardAt, makeVaultFixture } from "./helpers.ts";
 
 function readAt(
@@ -32,14 +24,14 @@ function readAt(
 }
 
 function tree(): string {
-  const root = mkdtempSync(join(tmpdir(), "ob-guarded-"));
-  mkdirSync(join(root, "a"));
+  const root = join(tempDir("guarded"), "vault");
+  mkdirSync(join(root, "a"), { recursive: true });
   writeFileSync(join(root, "a", "x.md"), "hello");
   return root;
 }
 
 function outside(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ob-guarded-out-"));
+  const dir = tempDir("guarded-out");
   writeFileSync(join(dir, "x.md"), "SECRET");
   return dir;
 }

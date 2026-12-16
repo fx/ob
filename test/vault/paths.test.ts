@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DocNotFoundError,
@@ -24,6 +23,7 @@ import {
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -39,7 +39,7 @@ function withHooks(fx: VaultFixture, hooks: PathOpHooks): VaultServiceDeps {
 const tags = (items: readonly PathEntry[]): string[] => items.map((i) => `${i.type}:${i.path}`);
 
 function outsideDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ob-outside-"));
+  const dir = tempDir("outside");
   writeFileSync(join(dir, "x.md"), "SECRET OUTSIDE");
   return dir;
 }

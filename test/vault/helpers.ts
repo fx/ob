@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SearchHit, TagListing, TagListingOptions } from "../../src/indexer/index.ts";
 import { isIndexablePath } from "../../src/indexer/scanner.ts";
@@ -8,6 +7,7 @@ import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/v
 import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
 import { type ScanHooks, type WorkerMessage, scan } from "../../src/vault/grepWorker.ts";
 import { type GuardContext, guardContext } from "../../src/vault/guarded.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 export interface FakeIndexerCalls {
   readonly reindex: { slug: string; path: string }[];
@@ -47,7 +47,7 @@ export interface VaultFixture {
 }
 
 export function makeVaultFixture(): VaultFixture {
-  const dir = mkdtempSync(join(tmpdir(), "ob-vault-"));
+  const dir = tempDir("vault");
   const slug = "v";
   const root = join(dir, "vaults", slug);
   mkdirSync(root, { recursive: true });

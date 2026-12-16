@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
@@ -8,6 +7,8 @@ import { buildHttpApp } from "../../src/http/index.ts";
 import { type Indexer, startIndexer } from "../../src/indexer/index.ts";
 import type { Logger } from "../../src/log.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
+import { stopWhenSettled } from "../helpers/indexer.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -40,12 +41,13 @@ export interface HttpFixture {
 export async function makeHttpFixture(
   label = "http",
   status: Partial<VaultStatus> = {},
-  opts: { readonly clock?: () => number } = {},
+  opts: { readonly clock?: () => number; readonly seed?: (vaultRoot: string) => void } = {},
 ): Promise<HttpFixture> {
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-${label}-`));
+  const dataDir = tempDir(label);
   const slug = "v";
   const vaultRoot = join(dataDir, "vaults", slug);
   mkdirSync(vaultRoot, { recursive: true });
+  opts.seed?.(vaultRoot);
 
   const cfg: Config = {
     obsidianAuthToken: undefined,
@@ -82,9 +84,7 @@ export async function makeHttpFixture(
     dataDir,
     slug,
     vaultRoot,
-    stop: async (): Promise<void> => {
-      await indexer.stop();
-    },
+    stop: (): Promise<void> => stopWhenSettled(indexer, [slug]),
   };
 }
 

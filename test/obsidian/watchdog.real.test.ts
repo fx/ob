@@ -1,14 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
@@ -18,6 +9,7 @@ import {
   startWatchdog,
 } from "../../src/obsidian/watchdog.ts";
 import { type PollDriver, createPollDriver } from "../helpers/fakeWatchdogFs.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 const TAIL_ON: SyncWatchdogConfig = {
   stallTimeoutMs: 300_000,
@@ -32,7 +24,7 @@ interface Tree {
 }
 
 function makeTree(): Tree {
-  const root = mkdtempSync(join(tmpdir(), "ob-wd-"));
+  const root = tempDir("wd");
   const syncDir = join(root, "config", "obsidian-headless", "sync");
   const vaultPath = join(root, "data", "vaults", "v");
   mkdirSync(syncDir, { recursive: true });

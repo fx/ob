@@ -9,8 +9,8 @@
   "scripts": {
     "dev": "bun --watch src/server.ts",
     "start": "bun src/server.ts",
-    "test": "bun test --timeout 30000",
-    "test:cov": "bun test --coverage --timeout 30000 && bun test/check-coverage.ts",
+    "test": "bun test --parallel --randomize --timeout 8000",
+    "test:cov": "tmp=$(mktemp -d) && trap 'rm -rf \"$tmp\"' EXIT && TMPDIR=\"$tmp\" bun test --coverage --parallel --randomize --timeout 8000 && bun test/check-coverage.ts && bun test/check-tmpdir.ts \"$tmp\"",
     "typecheck": "tsc --noEmit",
     "lint": "biome check && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && hadolint Dockerfile",
     "lint:fix": "biome check --write && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && hadolint Dockerfile",

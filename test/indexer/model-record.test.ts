@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Schema } from "apache-arrow";
@@ -34,6 +25,7 @@ import {
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -41,7 +33,7 @@ function silent(): Logger {
 }
 
 function tmpDataDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-model-${label}-`));
+  return tempDir(`model-${label}`);
 }
 
 function makeConfig(over: Partial<Config> = {}): Config {

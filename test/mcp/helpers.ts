@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
@@ -14,6 +13,8 @@ import type { ToolDefinition } from "../../src/mcp/tool.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
 import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
 import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
+import { stopWhenSettled } from "../helpers/indexer.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -58,7 +59,7 @@ export interface McpFixtureOptions {
 
 export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpFixture> {
   const label = opts.label ?? "mcp";
-  const dataDir = mkdtempSync(join(tmpdir(), `ob-${label}-`));
+  const dataDir = tempDir(label);
   const slugs = opts.slugs ?? ["v"];
   const slug = slugs[0] ?? "";
   for (const s of slugs) mkdirSync(join(dataDir, "vaults", s), { recursive: true });
@@ -139,9 +140,7 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
     registry,
     resources,
     serviceDeps,
-    stop: async (): Promise<void> => {
-      await indexer.stop();
-    },
+    stop: (): Promise<void> => stopWhenSettled(indexer, slugs),
     callTool: async (
       name: string,
       args: unknown,

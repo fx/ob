@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
@@ -9,6 +7,7 @@ import { type Chunk, chunkMarkdown } from "../../src/indexer/chunker.ts";
 import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
 import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -26,7 +25,7 @@ function capturing(): { logger: Logger; lines: Record<string, unknown>[] } {
 }
 
 function tmpDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-incremental-${label}-`));
+  return tempDir(`incremental-${label}`);
 }
 
 interface Counting extends Embedder {

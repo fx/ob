@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as nodeFs from "node:fs";
 import { promises as fs } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import {
@@ -11,6 +10,7 @@ import {
   safeJoin,
   vaultPath,
 } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 describe("vaultPath", () => {
   test("strips trailing slashes and drops empty and dot segments", () => {
@@ -101,7 +101,7 @@ describe("assertNotSymlinkEscape", () => {
 });
 
 describe("checkContainedDirectory", () => {
-  const tmp = (): string => nodeFs.mkdtempSync(join(tmpdir(), "ob-contained-"));
+  const tmp = (): string => tempDir("contained");
 
   test("a contained real directory is `dir`, with its own lstat", async () => {
     const root = tmp();

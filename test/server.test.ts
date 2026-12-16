@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
 import type { Indexer, IndexerStatus, SearchHit } from "../src/indexer/index.ts";
@@ -24,6 +22,7 @@ import {
 } from "../src/server.ts";
 import { createFakeSpawner } from "./helpers/fakeSpawner.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
+import { tempDir } from "./helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
 
 const TOKEN = "tk";
@@ -81,7 +80,7 @@ function readyIndexer(slugs: string[] = ["v"]): Indexer {
 }
 
 function tmpEnv(): Record<string, string> {
-  const dir = mkdtempSync(join(tmpdir(), "ob-server-test-"));
+  const dir = tempDir("server-test");
   return { XDG_CONFIG_HOME: dir, HOME: dir };
 }
 
@@ -137,10 +136,14 @@ describe("startServer", () => {
 
   test("uses default logger when none supplied", async () => {
     const originalWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = (() => true) as unknown as typeof process.stdout.write;
+    const lines: string[] = [];
+    process.stdout.write = ((chunk: string) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
     try {
       const running = startServer({
-        config: baseConfig({ logLevel: "error" }),
+        config: baseConfig({ logLevel: "info" }),
         supervisor: fakeSupervisor(),
         indexer: readyIndexer(),
       });
@@ -148,6 +151,7 @@ describe("startServer", () => {
     } finally {
       process.stdout.write = originalWrite;
     }
+    expect(lines.some((l) => l.includes('"server listening"'))).toBe(true);
   });
 
   test("uses injected serveImpl when provided", async () => {

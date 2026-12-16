@@ -3,7 +3,6 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -13,7 +12,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AlreadyExistsError,
@@ -25,6 +23,7 @@ import { copyPath } from "../../src/vault/copy.ts";
 import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { movePath } from "../../src/vault/paths.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -42,7 +41,7 @@ function stepping(fx: VaultFixture, step: Step): VaultServiceDeps {
 }
 
 function outsideDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ob-outside-"));
+  const dir = tempDir("outside");
   writeFileSync(join(dir, "keep.md"), "OUTSIDE");
   return dir;
 }

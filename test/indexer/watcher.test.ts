@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type WatcherEvent, startWatcher } from "../../src/indexer/watcher.ts";
+import { tempDir } from "../helpers/tmp.ts";
 
 function tmpRoot(): string {
-  return mkdtempSync(join(tmpdir(), "ob-watcher-test-"));
+  return tempDir("watcher-test");
 }
 
 const cleanup: (() => Promise<void>)[] = [];
