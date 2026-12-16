@@ -39,6 +39,7 @@
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
     "@biomejs/biome": "1.9.4",
+    "@stryker-mutator/core": "10.1.1",
     "@types/bun": "1.1.14",
     "@types/js-yaml": "3.12.10",
     "fast-check": "4.11.0",

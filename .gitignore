@@ -9,3 +9,5 @@ coverage/
 /vault/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
+reports/
+.stryker-tmp/
