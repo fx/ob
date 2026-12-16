@@ -24,8 +24,6 @@ const LEVEL_RANK: Record<LogLevel, number> = {
   error: 50,
 };
 
-const LEVELS: readonly LogLevel[] = ["trace", "debug", "info", "warn", "error"];
-
 function defaultWrite(line: string): void {
   process.stdout.write(`${line}\n`);
 }
@@ -86,5 +84,3 @@ export function createLogger(opts: LoggerOptions): Logger {
   };
   return logger;
 }
-
-export const __testing = { LEVEL_RANK, LEVELS };

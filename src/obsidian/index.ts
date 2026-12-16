@@ -20,14 +20,9 @@ import { defaultWatchdogFs, type WatchdogFs } from "./watchdog.ts";
 
 export { AuthMissingError } from "./bootstrap.ts";
 export type { VaultState, VaultStatus } from "./child.ts";
-export { SetupPermanentError, SetupTransientError } from "./setup.ts";
-export type { Spawner, SpawnHandle, SpawnOpts } from "./spawn.ts";
+export type { Spawner } from "./spawn.ts";
 export { SyncConfigPermanentError } from "./syncconfig.ts";
-export type {
-  WatchdogFs,
-  WatchdogState,
-  WatchdogStatus,
-} from "./watchdog.ts";
+export type { WatchdogFs } from "./watchdog.ts";
 
 export interface Supervisor {
   list(): VaultStatus[];
