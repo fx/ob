@@ -235,7 +235,7 @@ describe("serializeNote", () => {
       {
         name: "keys needing quotes",
         frontmatter: JSON.parse(
-          '{"see":"also","yes":"yes","null":null,"1":2,"a\\nb":"x","":"empty","<<":1,"__proto__":3}',
+          '{"see: also":"x","see":"also","yes":"yes","null":null,"1":2,"-2.5":"n","2024-01-01":"d","a\\nb":"x","":"empty","<<":1,"__proto__":3}',
         ) as Record<string, unknown>,
         content: "body\n",
       },
