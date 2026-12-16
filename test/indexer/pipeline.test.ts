@@ -665,8 +665,89 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     expect(va.length).toBe(1);
     expect(vb.length).toBe(1);
     expect(batches).toEqual([["a", "b"]]);
-    await batcher.drain();
-    expect(batches.length).toBe(1);
+  });
+
+  test("stopping during a flush waits for it, cancels queued work and sends nothing more", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const batches: string[][] = [];
+    const slow: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        batches.push(texts);
+        await gate;
+        return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+      },
+    };
+    const chunk = (embedText: string): Chunk => ({
+      index: 0,
+      headingPath: [],
+      text: embedText,
+      embedText,
+      frontmatter: {},
+      links: [],
+      tags: [],
+    });
+    const batcher = new EmbedBatcher(slow, 1, 32);
+    const sent = batcher.submit([chunk("a")]);
+    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    const queued = batcher.submit([chunk("b")]);
+    const queuedSettled = queued.then(
+      () => "resolved",
+      (e: unknown) => e,
+    );
+    let stopped = false;
+    const stopping = batcher.stop().then(() => {
+      stopped = true;
+    });
+    expect(await queuedSettled).toBeInstanceOf(EmbedderError);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect((await sent).length).toBe(1);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(batches).toEqual([["a"]]);
+    await expect(batcher.submit([chunk("c")])).rejects.toBeInstanceOf(EmbedderError);
+    expect(batches).toEqual([["a"]]);
+  });
+
+  test("a failed batch stops trying notes alone once stopped", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const batches: string[][] = [];
+    const failing: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        batches.push(texts);
+        await gate;
+        throw new EmbedderError("down");
+      },
+    };
+    const chunk = (embedText: string): Chunk => ({
+      index: 0,
+      headingPath: [],
+      text: embedText,
+      embedText,
+      frontmatter: {},
+      links: [],
+      tags: [],
+    });
+    const batcher = new EmbedBatcher(failing, 1, 32);
+    const results = Promise.allSettled([
+      batcher.submit([chunk("a")]),
+      batcher.submit([chunk("b")]),
+    ]);
+    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    const stopping = batcher.stop();
+    release();
+    await stopping;
+    expect((await results).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(batches).toEqual([["a", "b"]]);
   });
 });
 
@@ -985,7 +1066,7 @@ describe("markStopped (LDKr)", () => {
     expect(writes).toBe(0);
   });
 
-  test("markStopped while a submission is pending drains the batcher", async () => {
+  test("markStopped while a submission is queued cancels it without embedding", async () => {
     let embedCalls = 0;
     const counting: Embedder = {
       dim: 4,
@@ -1009,9 +1090,11 @@ describe("markStopped (LDKr)", () => {
     );
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
     await new Promise((r) => setTimeout(r, 20));
-    pipe.markStopped();
-    await inFlight;
-    expect(embedCalls).toBe(1);
+    await pipe.markStopped();
+    expect(await inFlight).toEqual({ indexed: false });
+    expect(embedCalls).toBe(0);
+    expect(pipe.counters.errors).toBe(0);
+    expect(await store.fingerprint("a.md")).toBeUndefined();
     store.close();
   });
 

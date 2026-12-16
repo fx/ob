@@ -92,7 +92,7 @@ export interface Pipeline {
   remove(relPath: string, opts?: DropOptions): Promise<void>;
   readonly counters: PipelineCounters;
   unindexed(): number;
-  markStopped(): void;
+  markStopped(): Promise<void>;
   hydrateCounters(): Promise<void>;
 }
 
@@ -119,7 +119,8 @@ export class EmbedBatcher {
   private queue: QueuedEmbed[] = [];
   private queuedChunks = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private flushing = false;
+  private flushing: Promise<void> | null = null;
+  private stopped = false;
 
   constructor(embedder: Embedder, windowMs: number, maxChunks: number) {
     this.embedder = embedder;
@@ -129,6 +130,7 @@ export class EmbedBatcher {
 
   submit(chunks: readonly Chunk[], triedAlone = false): Promise<Float32Array[]> {
     if (chunks.length === 0) return Promise.resolve([]);
+    if (this.stopped) return Promise.reject(new EmbedderError("embedding stopped"));
     return new Promise<Float32Array[]>((resolve, reject) => {
       this.queue.push({ chunks, triedAlone, resolve, reject });
       this.queuedChunks += chunks.length;
@@ -151,12 +153,17 @@ export class EmbedBatcher {
     }, this.windowMs);
   }
 
-  async drain(): Promise<void> {
+  async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    await this.flush();
+    const queued = this.queue;
+    this.queue = [];
+    this.queuedChunks = 0;
+    for (const item of queued) item.reject(new EmbedderError("embedding stopped"));
+    await this.flushing;
   }
 
   private async embedChecked(chunks: readonly Chunk[]): Promise<Float32Array[]> {
@@ -169,13 +176,22 @@ export class EmbedBatcher {
     return vectors;
   }
 
-  private async flush(): Promise<void> {
-    if (this.flushing) return;
-    if (this.queue.length === 0) return;
-    this.flushing = true;
+  private flush(): Promise<void> {
+    if (this.flushing !== null || this.stopped || this.queue.length === 0) return Promise.resolve();
     const batch = this.queue;
     this.queue = [];
     this.queuedChunks = 0;
+    const run = this.send(batch).finally(() => {
+      this.flushing = null;
+      if (!this.stopped && this.queue.length > 0 && this.timer === null) {
+        this.armTimer();
+      }
+    });
+    this.flushing = run;
+    return run;
+  }
+
+  private async send(batch: QueuedEmbed[]): Promise<void> {
     try {
       const vectors = await this.embedChecked(batch.flatMap((item) => item.chunks));
       let cursor = 0;
@@ -187,32 +203,31 @@ export class EmbedBatcher {
     } catch (e) {
       if (batch.length === 1) {
         batch[0]?.reject(e);
-      } else {
-        let failures = 0;
-        let last: unknown = e;
-        const order = [
-          ...batch.filter((item) => !item.triedAlone),
-          ...batch.filter((item) => item.triedAlone),
-        ];
-        for (const item of order) {
-          if (failures >= SINGLE_FAILURE_LIMIT) {
-            item.reject(new EmbedSkippedError(last));
-            continue;
-          }
-          try {
-            item.resolve(await this.embedChecked(item.chunks));
-            failures = 0;
-          } catch (one) {
-            item.reject(one);
-            failures++;
-            last = one;
-          }
-        }
+        return;
       }
-    } finally {
-      this.flushing = false;
-      if (this.queue.length > 0 && this.timer === null) {
-        this.armTimer();
+      let failures = 0;
+      let last: unknown = e;
+      const order = [
+        ...batch.filter((item) => !item.triedAlone),
+        ...batch.filter((item) => item.triedAlone),
+      ];
+      for (const item of order) {
+        if (this.stopped) {
+          item.reject(new EmbedderError("embedding stopped"));
+          continue;
+        }
+        if (failures >= SINGLE_FAILURE_LIMIT) {
+          item.reject(new EmbedSkippedError(last));
+          continue;
+        }
+        try {
+          item.resolve(await this.embedChecked(item.chunks));
+          failures = 0;
+        } catch (one) {
+          item.reject(one);
+          failures++;
+          last = one;
+        }
       }
     }
   }
@@ -403,6 +418,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     try {
       vectors = await vectorsFor(relPath, chunks, unchanged !== undefined);
     } catch (e) {
+      if (stopped) return { indexed: false };
       return fail("indexer: embed failed", relPath, e);
     }
     if (stopped) return { indexed: false };
@@ -517,13 +533,13 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     unindexed(): number {
       return failed.size;
     },
-    markStopped(): void {
+    markStopped(): Promise<void> {
       stopped = true;
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      void batcher.drain();
+      return batcher.stop();
     },
     async hydrateCounters(): Promise<void> {
       const fps = await deps.store.fingerprints();
