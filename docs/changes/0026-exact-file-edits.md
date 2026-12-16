@@ -5,7 +5,7 @@
 Make text edits write exactly what the caller sent and touch nothing else: literal replacement text in `PATCH`, refusal of text that is not UTF-8, and strict input on MCP `write_file`.
 
 **Spec:** [REST API](../specs/rest-api/), [MCP Server](../specs/mcp-server/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -61,11 +61,11 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Literal `PATCH`: function replacements in `applyEdits`. Tests on REST and MCP: every `$` form, with and without `replaceAll`, and `$` in `old`.
-- [ ] Byte preservation: strict decode in `patchFile`, 415 on failure. Tests: a file holding each byte `0x80`–`0xFF` is refused and unchanged; a UTF-8 file with a byte-order mark, CRLF and a NUL keeps every byte outside the edit.
-- [ ] `write_file`: invalid base64 is `invalid_input`; base64 to a `.md` path keeps every byte; `frontmatter` on a non-Markdown path is `unsupported_media_type`. Extend `test/parity/write_file.test.ts` with the last one.
-- [ ] Add the ast-grep rule to `bun run lint`, with a test that it reports a variable and a template literal and accepts a string literal and an arrow function.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Literal `PATCH`: function replacements in `applyEdits`. Tests on REST and MCP: every `$` form, with and without `replaceAll`, and `$` in `old`.
+- [x] Byte preservation: strict decode in `patchFile`, 415 on failure. Tests: a file holding each byte `0x80`–`0xFF` is refused and unchanged; a UTF-8 file with a byte-order mark, CRLF and a NUL keeps every byte outside the edit.
+- [x] `write_file`: invalid base64 is `invalid_input`; base64 to a `.md` path keeps every byte; `frontmatter` on a non-Markdown path is `unsupported_media_type`. Extend `test/parity/write_file.test.ts` with the last one.
+- [x] Add the ast-grep rule to `bun run lint`, with a test that it reports a variable and a template literal and accepts a string literal and an arrow function.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 
