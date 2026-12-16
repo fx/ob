@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { openVaultStore, type StoreRow } from "../src/indexer/store.ts";
 import { isolateTmpdir, nativeTmpdir, tempDir } from "./helpers/tmp.ts";
+import { waitFor } from "./helpers/wait.ts";
 
 function row(i: number): StoreRow {
   return {
@@ -28,20 +29,33 @@ describe("per-file TMPDIR", () => {
     expect(nativeTmpdir()).toBe(dir);
   });
 
-  test("an index build leaves its scratch in this file's TMPDIR, never in the parent", async () => {
-    const parent = dirname(tmpdir());
-    const parentBefore = new Set(readdirSync(parent).filter((e) => e.startsWith(".tmp")));
-    const ownBefore = new Set(readdirSync(tmpdir()));
-    const store = await openVaultStore({ dataDir: tempDir("isolation"), slug: "v", dim: 4 });
-    await store.upsert(
-      "big.md",
-      Array.from({ length: 300 }, (_, i) => row(i)),
-    );
-    void store.close();
-    const scratch = readdirSync(tmpdir()).filter((e) => e.startsWith(".tmp") && !ownBefore.has(e));
-    expect(scratch.length).toBeGreaterThan(0);
-    const leaked = readdirSync(parent).filter((e) => e.startsWith(".tmp") && !parentBefore.has(e));
-    expect(leaked).toEqual([]);
+  test("an index build writes its scratch in this file's TMPDIR, never in the parent", async () => {
+    const own = tmpdir();
+    const parent = dirname(own);
+    const written: string[] = [];
+    const parentSeen: string[] = [];
+    const ownWatcher = watch(own, (_event, name) => {
+      if (name !== null) written.push(name);
+    });
+    const parentWatcher = watch(parent, (_event, name) => {
+      if (name !== null) parentSeen.push(name);
+    });
+    try {
+      const store = await openVaultStore({ dataDir: tempDir("isolation"), slug: "v", dim: 4 });
+      await store.upsert(
+        "big.md",
+        Array.from({ length: 300 }, (_, i) => row(i)),
+      );
+      await store.close();
+      const ownSentinel = basename(tempDir("isolation-sentinel", own));
+      const parentSentinel = basename(tempDir("isolation-sentinel", parent));
+      await waitFor(() => written.includes(ownSentinel) && parentSeen.includes(parentSentinel));
+    } finally {
+      ownWatcher.close();
+      parentWatcher.close();
+    }
+    expect(parentSeen.filter((e) => e.startsWith(".tmp"))).toEqual([]);
+    expect(written.filter((e) => e.startsWith(".tmp")).length).toBeGreaterThan(0);
   });
 
   test("releasing a TMPDIR removes it with whatever native code left in it and restores the parent", () => {
