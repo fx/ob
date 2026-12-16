@@ -91,10 +91,13 @@ export class Semaphore {
 
 export const grepSlots = new Semaphore(GREP_MAX_CONCURRENT);
 
-export const GREP_WORKER_URL = new URL("./grepWorker.ts", import.meta.url).href;
+const GREP_WORKER_URL = new URL("./grepWorker.ts", import.meta.url).href;
 
-export function spawnGrepWorker(url: string = GREP_WORKER_URL): GrepWorkerHandle {
-  const w = new Worker(url);
+export function spawnGrepWorker(): GrepWorkerHandle {
+  return wrapGrepWorker(new Worker(GREP_WORKER_URL));
+}
+
+export function wrapGrepWorker(w: Worker): GrepWorkerHandle {
   const exited = new Promise<void>((resolve) => {
     w.addEventListener("close", () => resolve(), { once: true });
   });

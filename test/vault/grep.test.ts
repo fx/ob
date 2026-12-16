@@ -10,7 +10,7 @@ import {
   grep,
   grepSlots,
   Semaphore,
-  spawnGrepWorker,
+  wrapGrepWorker,
 } from "../../src/vault/grep.ts";
 import type {
   Checkpoint,
@@ -1191,7 +1191,7 @@ describe("grep — real worker", () => {
     const { deps } = vault({ "a.md": "N\n" });
     const url = new URL("../fixtures/grep/failing-worker.ts", import.meta.url).href;
     await expect(
-      grep(deps, "v", { pattern: "N" }, { spawn: () => spawnGrepWorker(url) }),
+      grep(deps, "v", { pattern: "N" }, { spawn: () => wrapGrepWorker(new Worker(url)) }),
     ).rejects.toThrow("failing worker");
   });
 
