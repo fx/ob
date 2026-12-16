@@ -20,7 +20,7 @@ import {
 } from "../helpers/fakeWatchdogFs.ts";
 
 const SYNC_DIR = "/cfg/obsidian-headless/sync";
-const VAULT = { slug: "v", path: "/data/vaults/v" };
+const VAULT = { slug: "v", path: "/data/vaults/v", secrets: [] };
 
 const TAIL_ON: SyncWatchdogConfig = {
   stallTimeoutMs: 300_000,

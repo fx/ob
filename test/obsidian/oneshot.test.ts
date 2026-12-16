@@ -53,7 +53,7 @@ describe("runOneShot", () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 3, stderr: ["why it failed"] });
     const code = await runOneShot(
-      { vault: "v", args: ["sync-config", "--path", "/p"] },
+      { vault: "v", args: ["sync-config", "--path", "/p"], secrets: [] },
       { spawner: sp, logger },
     );
     expect(code).toBe(3);
@@ -71,7 +71,7 @@ describe("runOneShot", () => {
     const child = stubborn();
     sp.enqueue({ exitWhen: child.exitWhen, onKill: child.onKill });
     const code = await runOneShot(
-      { vault: "v", args: ["sync-status", "--path", "/p"] },
+      { vault: "v", args: ["sync-status", "--path", "/p"], secrets: [] },
       { spawner: sp, logger, timeoutMs: 5, killGraceMs: 5 },
     );
     expect(code).toBe(TIMED_OUT_EXIT);
@@ -94,7 +94,7 @@ describe("runOneShot", () => {
       onKill: () => release(0),
     });
     const code = await runOneShot(
-      { vault: "v", args: ["sync-setup"] },
+      { vault: "v", args: ["sync-setup"], secrets: [] },
       { spawner: sp, logger: captureLog().logger, timeoutMs: 1 },
     );
     expect(code).toBe(TIMED_OUT_EXIT);
@@ -106,7 +106,7 @@ describe("runOneShot", () => {
     sp.enqueue({ exitWhen: child.exitWhen, onKill: child.onKill });
     const ctrl = new AbortController();
     const run = runOneShot(
-      { vault: "v", args: [] },
+      { vault: "v", args: [], secrets: [] },
       {
         spawner: sp,
         logger: captureLog().logger,
@@ -134,7 +134,7 @@ describe("runOneShot", () => {
       },
     });
     const code = await runOneShot(
-      { vault: "v", args: ["sync-status"] },
+      { vault: "v", args: ["sync-status"], secrets: [] },
       { spawner: sp, logger: captureLog().logger, signal: AbortSignal.abort() },
     );
     expect(code).toBe(143);
@@ -146,7 +146,7 @@ describe("runOneShot", () => {
     sp.enqueue({ exitWhen: Promise.reject(new Error("exited threw")) });
     await expect(
       runOneShot(
-        { vault: "v", args: ["sync-status"] },
+        { vault: "v", args: ["sync-status"], secrets: [] },
         { spawner: sp, logger: captureLog().logger },
       ),
     ).rejects.toThrow("exited threw");

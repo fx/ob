@@ -1,6 +1,7 @@
 import type { SyncConfigEnv } from "../config/index.ts";
 import { type Backoff, DEFAULT_BACKOFF, runWithBackoff } from "./backoff.ts";
 import { NEVER_ABORTED, type OneShotDeps, runOneShot } from "./oneshot.ts";
+import { redactingLogger, secretsOf } from "./redact.ts";
 import type { SetupVault } from "./setup.ts";
 
 export class SyncConfigPermanentError extends Error {
@@ -36,9 +37,14 @@ export function buildSyncConfigArgs(env: SyncConfigEnv, vaultPath: string): stri
 
 export async function applyVaultSyncConfig(
   vault: SetupVault,
-  deps: SyncConfigDeps,
+  configDeps: SyncConfigDeps,
   env: SyncConfigEnv,
 ): Promise<void> {
+  const secrets = secretsOf(vault);
+  const deps: SyncConfigDeps = {
+    ...configDeps,
+    logger: redactingLogger(configDeps.logger, secrets),
+  };
   const argv = buildSyncConfigArgs(env, vault.path);
   if (argv === null) {
     deps.logger.info("skipping sync-config (no OB_SYNC_* vars set)", { vault: vault.slug });
@@ -46,7 +52,6 @@ export async function applyVaultSyncConfig(
   }
 
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;
-  const secrets = vault.e2eePassword !== undefined ? [vault.e2eePassword] : [];
 
   const result = await runWithBackoff({
     opName: "sync-config",

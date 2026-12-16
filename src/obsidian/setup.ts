@@ -1,5 +1,6 @@
 import { type Backoff, DEFAULT_BACKOFF, runWithBackoff } from "./backoff.ts";
 import { NEVER_ABORTED, type OneShotDeps, runOneShot } from "./oneshot.ts";
+import { redact, redactingLogger, secretsOf } from "./redact.ts";
 import { checkSetupStatus } from "./status.ts";
 
 export { DEFAULT_BACKOFF, backoffDelay } from "./backoff.ts";
@@ -54,11 +55,12 @@ function setupArgs(vault: SetupVault): string[] {
 async function probeStatus(
   vault: SetupVault,
   deps: SetupDeps,
+  secrets: readonly string[],
 ): Promise<"configured" | "not-configured"> {
   try {
-    return await checkSetupStatus({ vault: vault.slug, path: vault.path }, deps);
+    return await checkSetupStatus({ vault: vault.slug, path: vault.path, secrets }, deps);
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = redact(e instanceof Error ? e.message : String(e), secrets);
     deps.logger.warn("sync-status threw — treating as transient launch failure", {
       vault: vault.slug,
       error: msg,
@@ -67,16 +69,17 @@ async function probeStatus(
   }
 }
 
-export async function ensureVaultSetup(vault: SetupVault, deps: SetupDeps): Promise<void> {
+export async function ensureVaultSetup(vault: SetupVault, setupDeps: SetupDeps): Promise<void> {
+  const secrets = secretsOf(vault);
+  const deps: SetupDeps = { ...setupDeps, logger: redactingLogger(setupDeps.logger, secrets) };
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;
 
-  const status = await probeStatus(vault, deps);
+  const status = await probeStatus(vault, deps, secrets);
   if (status === "configured") {
     deps.logger.info("vault already configured", { vault: vault.slug });
     return;
   }
 
-  const secrets = vault.e2eePassword !== undefined ? [vault.e2eePassword] : [];
   const result = await runWithBackoff({
     opName: "sync-setup",
     vaultSlug: vault.slug,

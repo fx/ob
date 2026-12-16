@@ -1,5 +1,6 @@
 import type { Logger } from "../log.ts";
 import { OUTPUT_DRAIN_MS, forwardOutput } from "./output.ts";
+import { redactingLogger } from "./redact.ts";
 import type { Spawner } from "./spawn.ts";
 
 export const ONE_SHOT_TIMEOUT_MS = 120_000;
@@ -21,7 +22,7 @@ export interface OneShotDeps {
 export interface OneShotRun {
   readonly vault: string;
   readonly args: readonly string[];
-  readonly secrets?: readonly string[];
+  readonly secrets: readonly string[];
 }
 
 export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<number> {
@@ -29,12 +30,13 @@ export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<nu
   const signal = deps.signal ?? NEVER_ABORTED;
   const timeoutMs = deps.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? ONE_SHOT_KILL_GRACE_MS;
+  const logger = redactingLogger(deps.logger, run.secrets);
   const handle = deps.spawner.run(deps.obBin ?? "ob", run.args);
   const output = forwardOutput(handle, {
     vault: run.vault,
-    logger: deps.logger,
+    logger,
     command,
-    ...(run.secrets !== undefined ? { secrets: run.secrets } : {}),
+    secrets: run.secrets,
   });
 
   let timedOut = false;
@@ -43,7 +45,7 @@ export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<nu
     if (graceTimer !== undefined) return;
     handle.kill("SIGTERM");
     graceTimer = setTimeout(() => {
-      deps.logger.warn(`${command} ignored SIGTERM; sending SIGKILL`, {
+      logger.warn(`${command} ignored SIGTERM; sending SIGKILL`, {
         vault: run.vault,
         graceMs: killGraceMs,
       });
@@ -52,7 +54,7 @@ export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<nu
   };
   const limitTimer = setTimeout(() => {
     timedOut = true;
-    deps.logger.warn(`${command} ran out of time`, { vault: run.vault, timeoutMs });
+    logger.warn(`${command} ran out of time`, { vault: run.vault, timeoutMs });
     terminate();
   }, timeoutMs);
   signal.addEventListener("abort", terminate, { once: true });

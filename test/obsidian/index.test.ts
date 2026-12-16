@@ -270,6 +270,25 @@ describe("startSupervisor — failure paths", () => {
     await sup.stop();
   });
 
+  test("a failure that carries the vault password is redacted in the log and the status", async () => {
+    const cfg = buildConfig({ vaults: [{ name: "v", slug: "v", e2eePassword: "alpha\nbeta" }] });
+    const lines: string[] = [];
+    const sup = await startSupervisor(cfg, {
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      spawner: createFakeSpawner(),
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      mkdir: async () => {
+        throw new Error("EACCES near alpha\nbeta");
+      },
+    });
+    await waitFor(() => sup.get("v")?.state === "failed", "vault failed");
+    expect(sup.get("v")?.lastError).toBe("mkdir failed: EACCES near [redacted]");
+    expect(lines.join("\n")).toContain("vault directory mkdir failed");
+    expect(lines.join("\n")).not.toMatch(/alpha|beta/);
+    await sup.stop();
+  });
+
   test("mkdir failure with non-Error stringifies", async () => {
     const cfg = buildConfig();
     const sp = createFakeSpawner();

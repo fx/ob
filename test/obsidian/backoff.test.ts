@@ -75,6 +75,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: silentLog,
       signal: live(),
+      secrets: [],
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(1);
@@ -96,6 +97,7 @@ describe("runWithBackoff", () => {
       },
       logger: silentLog,
       signal: live(),
+      secrets: [],
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(3);
@@ -115,6 +117,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: silentLog,
       signal: live(),
+      secrets: [],
     });
     expect(result).toEqual({ ok: false, lastExit: 7 });
     expect(calls).toBe(5);
@@ -135,6 +138,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: silentLog,
       signal: live(),
+      secrets: [],
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(3);
@@ -151,6 +155,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: silentLog,
       signal: live(),
+      secrets: [],
     });
     expect(result).toEqual({ ok: false, lastExit: -1, lastError: "nope" });
   });
@@ -168,6 +173,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: silentLog,
       signal: abortedSignal(),
+      secrets: [],
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(0);
@@ -188,6 +194,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: silentLog,
       signal: ctrl.signal,
+      secrets: [],
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(1);
@@ -210,6 +217,7 @@ describe("runWithBackoff", () => {
       },
       logger: silentLog,
       signal: ctrl.signal,
+      secrets: [],
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(1);
@@ -237,6 +245,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: log,
       signal: live(),
+      secrets: [],
     });
     expect(lines.length).toBeGreaterThan(0);
     for (const l of lines) {
@@ -267,6 +276,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: log,
       signal: abortedSignal(),
+      secrets: [],
     });
     const cancelled = lines.find((l) => l.msg === "sync-setup cancelled by stop signal");
     expect(cancelled).toBeDefined();
@@ -297,6 +307,7 @@ describe("runWithBackoff", () => {
       sleep: noSleep,
       logger: log,
       signal: live(),
+      secrets: [],
     });
     const threw = lines.find((l) => l.msg === "sync-setup threw — treating as transient failure");
     expect(threw).toBeDefined();

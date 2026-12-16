@@ -10,7 +10,7 @@ describe("checkSetupStatus", () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 0 });
     const status = await checkSetupStatus(
-      { vault: "v", path: "/tmp/v" },
+      { vault: "v", path: "/tmp/v", secrets: [] },
       { spawner: sp, logger: silentLog },
     );
     expect(status).toBe("configured");
@@ -23,7 +23,7 @@ describe("checkSetupStatus", () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 2, stderr: ["not configured"] });
     const status = await checkSetupStatus(
-      { vault: "v", path: "/tmp/v" },
+      { vault: "v", path: "/tmp/v", secrets: [] },
       { spawner: sp, logger: silentLog },
     );
     expect(status).toBe("not-configured");
@@ -33,7 +33,7 @@ describe("checkSetupStatus", () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 0 });
     await checkSetupStatus(
-      { vault: "v", path: "/tmp/v" },
+      { vault: "v", path: "/tmp/v", secrets: [] },
       { spawner: sp, logger: silentLog, obBin: "/usr/local/bin/ob" },
     );
     expect(sp.calls[0]?.cmd).toBe("/usr/local/bin/ob");
@@ -53,7 +53,7 @@ describe("checkSetupStatus", () => {
       },
     });
     const status = await checkSetupStatus(
-      { vault: "v", path: "/tmp/v" },
+      { vault: "v", path: "/tmp/v", secrets: [] },
       { spawner: sp, logger: silentLog, timeoutMs: 5 },
     );
     expect(status).toBe("not-configured");

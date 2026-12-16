@@ -117,7 +117,11 @@ describe("one-shot commands against a scripted ob", () => {
 
   test("a failed setup logs its reason with the vault and never the password", async () => {
     const ob = scripted();
-    ob.plan("sync-status", null, ["exit=1"]);
+    ob.plan("sync-status", null, [
+      "stdout=status hunter2-secret",
+      "stderr=second-line seen",
+      "exit=1",
+    ]);
     ob.plan("sync-setup", null, ["args", "args-out", "stderr=remote vault not found", "exit=2"]);
     const log = capture();
     const cfg = config(["v"]);

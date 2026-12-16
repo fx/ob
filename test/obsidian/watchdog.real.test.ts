@@ -71,7 +71,7 @@ function startReal(tree: Tree, config: SyncWatchdogConfig = TAIL_ON): Fixture {
     },
   });
   const wd = startWatchdog(
-    { slug: "v", path: tree.vaultPath },
+    { slug: "v", path: tree.vaultPath, secrets: [] },
     {
       now: driver.now,
       sleep: driver.sleep,

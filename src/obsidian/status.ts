@@ -5,6 +5,7 @@ export type SetupStatus = "configured" | "not-configured";
 export interface CheckStatusInput {
   readonly vault: string;
   readonly path: string;
+  readonly secrets: readonly string[];
 }
 
 export async function checkSetupStatus(
@@ -12,7 +13,7 @@ export async function checkSetupStatus(
   deps: OneShotDeps,
 ): Promise<SetupStatus> {
   const code = await runOneShot(
-    { vault: input.vault, args: ["sync-status", "--path", input.path] },
+    { vault: input.vault, args: ["sync-status", "--path", input.path], secrets: input.secrets },
     deps,
   );
   return code === 0 ? "configured" : "not-configured";

@@ -1,5 +1,5 @@
 import type { Logger } from "../log.ts";
-import { redact } from "./output.ts";
+import { redact, redactingLogger } from "./redact.ts";
 
 export interface Backoff {
   readonly initialMs: number;
@@ -46,7 +46,7 @@ export interface RunWithBackoffArgs {
   readonly sleep: (ms: number) => Promise<void>;
   readonly logger: Logger;
   readonly signal: AbortSignal;
-  readonly secrets?: readonly string[];
+  readonly secrets: readonly string[];
 }
 
 export type RunWithBackoffResult =
@@ -55,7 +55,8 @@ export type RunWithBackoffResult =
   | { ok: "cancelled" };
 
 export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithBackoffResult> {
-  const { opName, vaultSlug, attempt, backoff, sleep, logger, signal } = args;
+  const { opName, vaultSlug, attempt, backoff, sleep, signal, secrets } = args;
+  const logger = redactingLogger(args.logger, secrets);
   let lastExit = -1;
   let lastError: string | undefined;
   for (let i = 1; i <= backoff.maxAttempts; i++) {
@@ -68,7 +69,7 @@ export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithB
     try {
       code = await attempt();
     } catch (e) {
-      const msg = redact(e instanceof Error ? e.message : String(e), args.secrets ?? []);
+      const msg = redact(e instanceof Error ? e.message : String(e), secrets);
       lastError = msg;
       logger.warn(`${opName} threw — treating as transient failure`, {
         vault: vaultSlug,
