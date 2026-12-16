@@ -163,7 +163,8 @@ jobs:
       - uses: codecov/codecov-action@v5
         with:
           files: coverage/lcov.info
-          use_oidc: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
+          use_oidc: ${{ !github.event.pull_request || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
 
   image:
