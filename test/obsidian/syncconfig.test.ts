@@ -297,3 +297,39 @@ describe("applyVaultSyncConfig — cancellation", () => {
     expect(sp.calls).toHaveLength(1);
   });
 });
+
+describe("applyVaultSyncConfig — the vault password never reaches the log", () => {
+  test("output and a permanent failure are redacted, each line of the password too", async () => {
+    const lines: string[] = [];
+    const logger = createLogger({ level: "trace", write: (l) => lines.push(l) });
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 1, stdout: ["using alpha"], stderr: ["beta rejected"] });
+    let calls = 0;
+    const spawner = {
+      run: (cmd: string, args: readonly string[]) => {
+        calls++;
+        if (calls === 1) return sp.run(cmd, args);
+        throw new Error("could not start with alpha\nbeta");
+      },
+    };
+    let err: unknown;
+    try {
+      await applyVaultSyncConfig(
+        { ...FAKE_VAULT, e2eePassword: "alpha\nbeta" },
+        {
+          spawner,
+          logger,
+          sleep: async () => undefined,
+          backoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 2 },
+        },
+        { fileTypes: "image" },
+      );
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(SyncConfigPermanentError);
+    expect((err as Error).message).not.toMatch(/alpha|beta/);
+    expect(lines.join("\n")).toContain("using [redacted]");
+    expect(lines.join("\n")).not.toMatch(/alpha|beta/);
+  });
+});

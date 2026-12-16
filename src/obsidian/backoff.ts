@@ -1,4 +1,5 @@
 import type { Logger } from "../log.ts";
+import { redact } from "./output.ts";
 
 export interface Backoff {
   readonly initialMs: number;
@@ -45,6 +46,7 @@ export interface RunWithBackoffArgs {
   readonly sleep: (ms: number) => Promise<void>;
   readonly logger: Logger;
   readonly signal: AbortSignal;
+  readonly secrets?: readonly string[];
 }
 
 export type RunWithBackoffResult =
@@ -66,7 +68,7 @@ export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithB
     try {
       code = await attempt();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = redact(e instanceof Error ? e.message : String(e), args.secrets ?? []);
       lastError = msg;
       logger.warn(`${opName} threw — treating as transient failure`, {
         vault: vaultSlug,

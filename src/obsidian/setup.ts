@@ -85,6 +85,7 @@ export async function ensureVaultSetup(vault: SetupVault, deps: SetupDeps): Prom
     sleep: deps.sleep,
     logger: deps.logger,
     signal: deps.signal ?? NEVER_ABORTED,
+    secrets,
   });
 
   if (result.ok === true || result.ok === "cancelled") return;

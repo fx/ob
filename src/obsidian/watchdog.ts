@@ -2,6 +2,7 @@ import { stat as fsStat, readFile, readdir } from "node:fs/promises";
 import { join, resolve as resolvePath } from "node:path";
 import type { SyncWatchdogConfig } from "../config/index.ts";
 import type { Logger } from "../log.ts";
+import { redact } from "./output.ts";
 
 export type WatchdogState = "disabled" | "resolving" | "tailing" | "armed";
 
@@ -67,6 +68,7 @@ export const defaultWatchdogFs: WatchdogFs = {
 export interface WatchdogVault {
   readonly slug: string;
   readonly path: string;
+  readonly secrets?: readonly string[];
 }
 
 export interface WatchdogDeps {
@@ -302,7 +304,7 @@ export function startWatchdog(
       vault: vault.slug,
       source: "ob",
       stream: "sync.log",
-      line,
+      line: redact(line, vault.secrets ?? []),
     });
   }
 

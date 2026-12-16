@@ -302,4 +302,27 @@ describe("runWithBackoff", () => {
     expect(threw).toBeDefined();
     expect(threw?.fields.error).toBe("boom");
   });
+
+  test("a thrown message is redacted in the log and in lastError", async () => {
+    const lines: string[] = [];
+    const log = createLogger({ level: "trace", write: (l) => lines.push(l) });
+    const result = await runWithBackoff({
+      opName: "sync-setup",
+      vaultSlug: "v",
+      attempt: async () => {
+        throw new Error("bad --password alpha\nbeta");
+      },
+      backoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 1 },
+      sleep: noSleep,
+      logger: log,
+      signal: live(),
+      secrets: ["alpha\nbeta"],
+    });
+    expect(result).toEqual({
+      ok: false,
+      lastExit: -1,
+      lastError: "bad --password [redacted]",
+    });
+    expect(lines.join("\n")).not.toMatch(/alpha|beta/);
+  });
 });

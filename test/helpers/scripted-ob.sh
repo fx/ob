@@ -19,6 +19,7 @@ if [ -f "$plan_file" ]; then
       stderr=*) printf '%s\n' "${step#stderr=}" >&2 ;;
       stdout=*) printf '%s\n' "${step#stdout=}" ;;
       args) printf '%s\n' "$*" >&2 ;;
+      args-out) printf '%s\n' "$*" ;;
       exit=*) exit "${step#exit=}" ;;
       ignore-term) trap '' TERM ;;
       hang) exec sleep 3600 ;;

@@ -46,15 +46,17 @@ export async function applyVaultSyncConfig(
   }
 
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;
+  const secrets = vault.e2eePassword !== undefined ? [vault.e2eePassword] : [];
 
   const result = await runWithBackoff({
     opName: "sync-config",
     vaultSlug: vault.slug,
-    attempt: () => runOneShot({ vault: vault.slug, args: argv }, deps),
+    attempt: () => runOneShot({ vault: vault.slug, args: argv, secrets }, deps),
     backoff,
     sleep: deps.sleep,
     logger: deps.logger,
     signal: deps.signal ?? NEVER_ABORTED,
+    secrets,
   });
 
   if (result.ok === true || result.ok === "cancelled") return;

@@ -118,11 +118,11 @@ describe("one-shot commands against a scripted ob", () => {
   test("a failed setup logs its reason with the vault and never the password", async () => {
     const ob = scripted();
     ob.plan("sync-status", null, ["exit=1"]);
-    ob.plan("sync-setup", null, ["args", "stderr=remote vault not found", "exit=2"]);
+    ob.plan("sync-setup", null, ["args", "args-out", "stderr=remote vault not found", "exit=2"]);
     const log = capture();
     const cfg = config(["v"]);
     const sup = await start(
-      { ...cfg, vaults: [{ name: "v", slug: "v", e2eePassword: "hunter2-secret" }] },
+      { ...cfg, vaults: [{ name: "v", slug: "v", e2eePassword: "hunter2-secret\nsecond-line" }] },
       ob,
       { setupBackoff: { initialMs: 1, factor: 1, capMs: 1, maxAttempts: 1 } },
       log,
@@ -132,8 +132,9 @@ describe("one-shot commands against a scripted ob", () => {
       .records()
       .find((r) => r.msg === "ob output" && r.line === "remote vault not found");
     expect(reason).toMatchObject({ vault: "v", command: "sync-setup", stream: "stderr" });
-    expect(log.lines.some((l) => l.includes("--vault v"))).toBe(true);
+    expect(log.lines.filter((l) => l.includes("--vault v")).length).toBe(2);
     expect(log.lines.join("\n")).not.toContain("hunter2-secret");
+    expect(log.lines.join("\n")).not.toContain("second-line");
   }, 15_000);
 });
 

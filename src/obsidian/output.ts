@@ -22,11 +22,18 @@ function errText(e: unknown): string {
 }
 
 export function redact(line: string, secrets: readonly string[]): string {
-  let out = line;
+  const parts = new Set<string>();
   for (const secret of secrets) {
-    if (secret !== "") out = out.replaceAll(secret, "[redacted]");
+    parts.add(secret);
+    for (const part of secret.split(/[\r\n]+/)) parts.add(part);
   }
-  return out;
+  parts.delete("");
+  if (parts.size === 0) return line;
+  const pattern = Array.from(parts)
+    .sort((a, b) => b.length - a.length)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|");
+  return line.replace(new RegExp(pattern, "g"), "[redacted]");
 }
 
 function forwardStream(

@@ -36,6 +36,30 @@ describe("redact", () => {
   test("replaces every occurrence of each secret and ignores empty ones", () => {
     expect(redact("pw=abc and abc", ["abc", ""])).toBe("pw=[redacted] and [redacted]");
   });
+
+  test("replaces each line of a secret that spans lines, the longest first", () => {
+    expect(redact("pw alpha", ["alpha\r\nbeta"])).toBe("pw [redacted]");
+    expect(redact("beta end", ["alpha\nbeta"])).toBe("[redacted] end");
+    expect(redact("x alphabet", ["alpha\nalphabet"])).toBe("x [redacted]");
+    expect(redact("axb a.b (c)", ["a.b", "(c)"])).toBe("axb [redacted] [redacted]");
+  });
+});
+
+describe("forwardOutput — a password that spans lines", () => {
+  test("no line of it reaches the log from stdout or stderr, however the reads split it", async () => {
+    const { logger, records } = captureLog();
+    const out = forwardOutput(
+      handleOf(streamOf(["pw al", "pha\nbe", "ta end\n"]), streamOf(["alpha\nbeta\n"])),
+      { vault: "v", logger, secrets: ["alpha\nbeta"] },
+    );
+    await out.settle(1_000);
+    const text = records.map((r) => JSON.stringify(r)).join("\n");
+    expect(text).not.toContain("alpha");
+    expect(text).not.toContain("beta");
+    expect(records.filter((r) => r.msg === "ob output").map((r) => r.line)).toContain(
+      "pw [redacted]",
+    );
+  });
 });
 
 describe("forwardOutput", () => {

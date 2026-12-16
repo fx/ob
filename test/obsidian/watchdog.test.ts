@@ -415,6 +415,32 @@ describe("watchdog — tail", () => {
     wd.stop();
   });
 
+  test("sync.log lines are redacted, each line of a password that spans lines too", async () => {
+    const fs = createFakeWatchdogFs();
+    const driver = createPollDriver();
+    const log = capture();
+    fs.addDir(SYNC_DIR, ["aaa"]);
+    seedVaultDir(fs, "aaa", { log: "" });
+
+    const wd = startWatchdog(
+      { ...VAULT, secrets: ["alpha\nbeta"] },
+      {
+        now: driver.now,
+        sleep: driver.sleep,
+        fs,
+        logger: log.logger,
+        syncDir: SYNC_DIR,
+        config: TAIL_ON,
+      },
+      ignoreStall,
+    );
+    await driver.settle();
+    fs.append(logPathOf("aaa"), "key alpha\nbeta ok\n", 2_000);
+    await driver.nextPoll();
+    expect(log.tailed()).toEqual(["key [redacted]", "[redacted] ok"]);
+    wd.stop();
+  });
+
   test("resolution on a line boundary discards nothing", async () => {
     const fs = createFakeWatchdogFs();
     const driver = createPollDriver();

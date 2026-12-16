@@ -648,3 +648,38 @@ describe("VaultChild — process lifecycle", () => {
     expect(child.snapshot().restarts).toBe(0);
   });
 });
+
+describe("VaultChild — the vault password never reaches the log", () => {
+  test("output lines and a spawn failure are redacted, each line of a password that spans lines too", async () => {
+    const lines: string[] = [];
+    const logger = createLogger({ level: "trace", write: (l) => lines.push(l) });
+    let calls = 0;
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 1, stdout: ["key alpha"], stderr: ["beta!"] });
+    const spawner = {
+      run: (cmd: string, args: readonly string[]) => {
+        calls++;
+        if (calls === 1) return sp.run(cmd, args);
+        throw new Error("spawn failed for alpha\nbeta");
+      },
+    };
+    const child: VaultChild = new VaultChild(
+      { ...VAULT, e2eePassword: "alpha\nbeta" },
+      {
+        spawner,
+        logger,
+        now: () => 0,
+        sleep: async () => {
+          if (calls === 2) child.requestStop();
+        },
+      },
+    );
+    await child.start();
+    const text = lines.join("\n");
+    expect(text).toContain("key [redacted]");
+    expect(text).toContain("[redacted]!");
+    expect(child.snapshot().lastError).toBe("spawn/exited threw: spawn failed for [redacted]");
+    expect(text).not.toContain("alpha");
+    expect(text).not.toContain("beta");
+  });
+});

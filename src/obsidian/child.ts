@@ -1,6 +1,6 @@
 import type { SyncWatchdogConfig } from "../config/index.ts";
 import type { Logger } from "../log.ts";
-import { OUTPUT_DRAIN_MS, forwardOutput } from "./output.ts";
+import { OUTPUT_DRAIN_MS, forwardOutput, redact } from "./output.ts";
 import type { SpawnHandle, Spawner } from "./spawn.ts";
 import {
   DISABLED_SYNC_WATCHDOG,
@@ -151,6 +151,7 @@ export class VaultChild {
   private watchdogHandle: WatchdogHandle | null = null;
   private watchdogMemory: WatchdogMemory = EMPTY_WATCHDOG_MEMORY;
   private attemptActivityAt: number | null = null;
+  private readonly secrets: readonly string[];
 
   constructor(vault: ChildVault, deps: ChildDeps) {
     this.vault = vault;
@@ -162,6 +163,7 @@ export class VaultChild {
       consecutiveFailures: 0,
       lastError: null,
     };
+    this.secrets = vault.e2eePassword !== undefined ? [vault.e2eePassword] : [];
     this.watchdogConfig = deps.watchdog?.config ?? DISABLED_SYNC_WATCHDOG;
     this.watchdogDeps = watchdogIsDisabled(this.watchdogConfig) ? null : (deps.watchdog ?? null);
     this.stopSignal = new Promise<void>((resolve) => {
@@ -202,7 +204,7 @@ export class VaultChild {
     const wd = this.watchdogDeps;
     if (wd === null) return;
     this.watchdogHandle = startWatchdog(
-      { slug: this.vault.slug, path: this.vault.path },
+      { slug: this.vault.slug, path: this.vault.path, secrets: this.secrets },
       {
         now: this.deps.now,
         sleep: this.deps.sleep,
@@ -292,6 +294,7 @@ export class VaultChild {
         const output = forwardOutput(handle, {
           vault: this.vault.slug,
           logger: this.deps.logger,
+          secrets: this.secrets,
         });
 
         this.beginWatchdog(handle);
@@ -302,7 +305,7 @@ export class VaultChild {
           await output.settle(this.deps.outputDrainMs ?? OUTPUT_DRAIN_MS);
         }
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = redact(e instanceof Error ? e.message : String(e), this.secrets);
         this.deps.logger.error("ob sync attempt threw", { vault: this.vault.slug, error: msg });
         attemptCode = 127;
         this.status.lastError = `spawn/exited threw: ${msg}`;
