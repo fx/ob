@@ -55,12 +55,15 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - **Decision:** A damaged table fails its vault; it is not rebuilt automatically.
   - **Why:** An unreadable disk looks the same as a damaged table, and a rebuild can cost money.
   - **Alternatives considered:** Drop and rebuild at once: less work for the operator, and in the worst case a paid re-embedding on every restart.
+- **Decision:** The initial scan keeps skipping a file whose `mtime_ms` equals the stored one.
+  - **Why:** A restart that reads nothing is what makes restarts cheap on a large vault. A change that keeps the exact time to the millisecond is rare, and the next change to the note or a rebuild picks it up.
+  - **Alternatives considered:** Hash every file at start: always correct, but reads the whole vault on every restart.
 - **Decision:** The vault stays `ready` while paths wait for a retry.
   - **Why:** Search works for everything else, and one bad note must not take the server out of rotation.
 
 ### Non-Goals
 
-- Finding changes the operating system never reported while running; the scan at the next start covers them.
+- Finding changes the operating system never reported while running. The scan at the next start covers those that moved the file's `mtime_ms`; one that left it exactly equal is the [initial scan](../specs/vault-indexer/index.md#initial-scan)'s stated limit.
 - Embedding limits ([0040](0040-bounded-embedding.md)).
 
 ## Tasks

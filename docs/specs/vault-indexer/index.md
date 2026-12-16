@@ -88,7 +88,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 - **GIVEN** a store holding rows for `notes/ref.md`, which on disk is a symlink to a Markdown file outside the vault (rows written by an earlier version whose watcher followed symlinks)
 - **WHEN** the indexer starts
 - **THEN** before the vault is reported ready, the rows for `notes/ref.md` are gone and no embedding call is made for it
-- The scan MUST compare each file's `mtime_ms` and `sha256` against the latest indexed row for that path. Files whose `sha256` matches MUST be skipped (no embedding call). A file whose `mtime_ms` equals the stored one is skipped without being read, so a restart with no changes neither reads nor hashes the vault; only a file whose `mtime_ms` differs is read and its `sha256` compared.
+- The scan MUST compare each file's `mtime_ms` and `sha256` against the latest indexed row for that path. Files whose `sha256` matches MUST be skipped (no embedding call). A file whose `mtime_ms` equals the stored one is skipped without being read, so a restart with no changes neither reads nor hashes the vault; only a file whose `mtime_ms` differs is read and its `sha256` compared. This is the one place a time decides: a change made while the server was stopped, or missed by the watcher, that leaves the file's `mtime_ms` exactly equal to the stored one is not seen until the note changes again or the index is rebuilt.
 - The scan MUST run with bounded concurrency (default 4 files in flight) to avoid swamping the embedder. Notes the watcher reports share that limit, so a sync that delivers thousands of notes at once does not load them all into memory; an API write does not queue behind them. (**Planned** for the watcher: [Change 0040](../../changes/0040-bounded-embedding.md).)
 - The scan MUST mark `/readyz` as ready for that vault only after the initial scan completes.
 
@@ -105,7 +105,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 
 The index follows the files. Whatever order events arrive in and whatever failed on the way, once the vault stops changing and the embedder and store work, every indexable note's rows match its current bytes, without a restart.
 
-- Only content decides whether a note is reindexed. A modification time that did not move forward, as after a restored revision, a rename over an existing note, or a copy that keeps times, MUST NOT keep old rows in place.
+- Only content decides whether a note is reindexed. A modification time that did not move forward, as after a restored revision, a rename over an existing note, or a copy that keeps times, MUST NOT keep old rows in place. The one exception is the [initial scan](#initial-scan)'s skip of a file whose `mtime_ms` equals the stored one.
 - A path whose reindex failed MUST be retried without waiting for another change to it, with backoff (initial 1 s, factor 2, cap 10 min), until it succeeds or the path is no longer indexable. This holds for the scan, the watcher and API writes alike.
 - A note that fails MUST NOT fail another note that happened to share its embedding request.
 - `IndexerStatus.unindexed` is the number of paths waiting for such a retry. The vault stays `ready`: search works, and the number says how incomplete it is.
