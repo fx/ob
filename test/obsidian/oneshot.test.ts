@@ -207,3 +207,36 @@ describe("runOneShot — a stop that coincides with exit 0", () => {
     expect(await run).toBe(STOPPED_EXIT);
   });
 });
+
+describe("runOneShot — a stop during the output drain", () => {
+  test("a run that exited 0 but is stopped while its output drains is reported as stopped", async () => {
+    const { logger } = captureLog();
+    const open = new ReadableStream<Uint8Array>({ start(): void {} });
+    const closed = new ReadableStream<Uint8Array>({
+      start(c): void {
+        c.close();
+      },
+    });
+    const ctrl = new AbortController();
+    const run = runOneShot(
+      { vault: "v", args: ["sync-status"], secrets: [] },
+      {
+        spawner: {
+          run: () => ({
+            pid: 9,
+            stdout: open,
+            stderr: closed,
+            exited: Promise.resolve(0),
+            kill: (): void => undefined,
+          }),
+        },
+        logger,
+        signal: ctrl.signal,
+        drainMs: 200,
+      },
+    );
+    await Bun.sleep(30);
+    ctrl.abort();
+    expect(await run).toBe(STOPPED_EXIT);
+  });
+});

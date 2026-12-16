@@ -61,14 +61,15 @@ export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<nu
   signal.addEventListener("abort", terminate, { once: true });
   if (signal.aborted) terminate();
 
+  let code: number;
   try {
-    const code = await handle.exited;
-    if (signal.aborted) return STOPPED_EXIT;
-    return timedOut ? TIMED_OUT_EXIT : code;
+    code = await handle.exited;
   } finally {
     clearTimeout(limitTimer);
     clearTimeout(graceTimer);
     signal.removeEventListener("abort", terminate);
     await output.settle(deps.drainMs ?? OUTPUT_DRAIN_MS);
   }
+  if (signal.aborted) return STOPPED_EXIT;
+  return timedOut ? TIMED_OUT_EXIT : code;
 }

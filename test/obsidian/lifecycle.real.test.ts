@@ -168,6 +168,25 @@ describe("a one-shot that exits 0 on the stop signal", () => {
   }
 });
 
+describe("a one-shot stopped while its output drains", () => {
+  test("a sync-status that exited 0 with its output still open does not mark the vault configured", async () => {
+    const ob = scripted();
+    ob.plan("sync-status", null, ["grandchild", "exit=0"]);
+    const log = capture();
+    const sup = await start(config(["v"]), ob, { outputDrainMs: 1_000 }, log);
+    await waitUntil(() => {
+      const status = ob.invocations().find((i) => i.command === "sync-status");
+      return status !== undefined && !processAlive(status.pid);
+    }, "sync-status exited");
+    await Bun.sleep(50);
+    await sup.stop();
+    const msgs = log.records().map((r) => r.msg);
+    expect(msgs).not.toContain("vault already configured");
+    expect(msgs).toContain("sync-setup cancelled by stop signal");
+    expect(ob.invocations().map((i) => i.command)).not.toContain("sync");
+  }, 15_000);
+});
+
 describe("the continuous child against a scripted ob", () => {
   test("a SIGKILL while the lock is held costs one failure and keeps /healthz at 200", async () => {
     const ob = scripted();

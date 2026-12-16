@@ -195,3 +195,37 @@ describe("ensureVaultSetup — the vault password never reaches the log", () => 
     expect(log.text()).not.toMatch(/alpha|beta/);
   });
 });
+
+describe("ensureVaultSetup — a stop while sync-status drains its output", () => {
+  test("a sync-status that exited 0 is not taken as configured once the stop fires", async () => {
+    const lines: string[] = [];
+    const ctrl = new AbortController();
+    const open = new ReadableStream<Uint8Array>({ start(): void {} });
+    const closed = new ReadableStream<Uint8Array>({
+      start(c): void {
+        c.close();
+      },
+    });
+    const setup = ensureVaultSetup(FAKE_VAULT, {
+      spawner: {
+        run: () => ({
+          pid: 5,
+          stdout: open,
+          stderr: closed,
+          exited: Promise.resolve(0),
+          kill: (): void => undefined,
+        }),
+      },
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      sleep: noSleep,
+      signal: ctrl.signal,
+      drainMs: 200,
+    });
+    await Bun.sleep(30);
+    ctrl.abort();
+    await setup;
+    const msgs = lines.map((l) => (JSON.parse(l) as { msg: string }).msg);
+    expect(msgs).not.toContain("vault already configured");
+    expect(msgs).toContain("sync-setup cancelled by stop signal");
+  });
+});
