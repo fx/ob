@@ -272,25 +272,14 @@ describe("movePath: error matrix", () => {
 
   test("a source that is neither a file nor a folder is invalid_path", async () => {
     const fx = makeVaultFixture();
-    const out = outsideDir();
-    put(fx.root, "a.md");
-    const deps: VaultServiceDeps = {
-      ...fx.deps,
-      vault: (s) => fx.deps.vault(s),
-      indexer: fx.deps.indexer,
-    };
-    const p = movePath(
-      {
-        ...deps,
-        hooks: {},
-      },
-      fx.slug,
-      "a.md",
-      { destination: "b.md" },
+    expect(Bun.spawnSync(["mkfifo", join(fx.root, "a.md")]).exitCode).toBe(0);
+    const err = await movePath(fx.deps, fx.slug, "a.md", { destination: "b.md" }).then(
+      () => null,
+      (e: unknown) => e,
     );
-    rmSync(join(fx.root, "a.md"));
-    symlinkSync(join(out, "keep.md"), join(fx.root, "a.md"));
-    await expect(p).rejects.toBeInstanceOf(InvalidPathError);
+    expect(err).toBeInstanceOf(InvalidPathError);
+    expect((err as InvalidPathError).message).toContain("not a regular file or folder");
+    expect(existsSync(join(fx.root, "b.md"))).toBe(false);
   });
 
   test("an unknown vault is vault_not_found", async () => {
