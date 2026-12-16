@@ -23,6 +23,7 @@ import { copyPath } from "../../src/vault/copy.ts";
 import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
@@ -757,7 +758,7 @@ describe("copyPath: locks", () => {
   ): Promise<string[]> {
     const ran: string[] = [];
     const probes = rels.map((rel) =>
-      withPathLock(pathLockKey(fx.root, rel), async () => {
+      withPathLock(pathLockKey(fx.root, vaultPath(rel)), async () => {
         ran.push(rel);
       }),
     );
