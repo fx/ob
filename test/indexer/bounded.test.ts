@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
-import { buildOpenAIEmbedder } from "../../src/embeddings/openai.ts";
+import { buildOpenAIEmbedder, OPENAI_BACKOFF } from "../../src/embeddings/openai.ts";
 import { EmbedderError } from "../../src/errors.ts";
 import { type Chunk, chunkMarkdown } from "../../src/indexer/chunker.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
@@ -122,11 +122,13 @@ describe("a request that never answers", () => {
     readonly url: string;
     received(): number;
     aborted(): number;
+    inputs(): readonly string[];
   }
 
   function silentServer(): SilentServer {
     let received = 0;
     let aborted = 0;
+    const inputs: string[] = [];
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -134,6 +136,7 @@ describe("a request that never answers", () => {
       async fetch(req) {
         const body = (await req.json()) as { input: string[] };
         received++;
+        inputs.push(body.input.join("\n"));
         if (body.input.some((t) => t.includes("SILENT"))) {
           req.signal.addEventListener("abort", () => aborted++, { once: true });
           return new Promise<Response>(() => undefined);
@@ -149,6 +152,7 @@ describe("a request that never answers", () => {
       url: `http://127.0.0.1:${server.port}`,
       received: () => received,
       aborted: () => aborted,
+      inputs: () => inputs,
     };
   }
 
@@ -189,7 +193,13 @@ describe("a request that never answers", () => {
     expect(await store.fingerprint("next.md")).toBeDefined();
     expect(await store.fingerprint("silent.md")).toBeUndefined();
     expect(pipe.unindexed()).toBe(1);
-    expect(server.received()).toBe(6);
+    const notes = server
+      .inputs()
+      .map((input) =>
+        input.includes("SILENT") ? "silent" : input.includes("answered") ? "next" : input,
+      );
+    expect(notes.filter((note) => note === "silent")).toHaveLength(OPENAI_BACKOFF.maxAttempts);
+    expect(notes.filter((note) => note !== "silent" && note !== "next")).toEqual([]);
   });
 
   test("stopping ends a request in flight at once, long before its time limit", async () => {
