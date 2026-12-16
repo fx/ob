@@ -141,6 +141,7 @@ interface VaultRuntime {
   refused: number;
   live: LiveVault | null;
   unavailable: string | null;
+  stopping: boolean;
   readonly inFlight: InFlight;
   readyPromise: Promise<void>;
 }
@@ -321,6 +322,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         refused: 0,
         live: null,
         unavailable: null,
+        stopping: false,
         inFlight: createInFlight(),
         readyPromise: Promise.resolve(),
       };
@@ -373,9 +375,10 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   ): Promise<T> {
     const rt = runtimes.get(slug);
     if (rt === undefined) return Promise.resolve(absent);
-    if (rt.live === null) {
+    if (rt.live === null || rt.stopping) {
       if (refusal) rt.refused++;
-      return Promise.reject(new VaultIndexUnavailableError(slug, rt.unavailable ?? "not started"));
+      const reason = rt.stopping ? "the indexer is stopping" : (rt.unavailable ?? "not started");
+      return Promise.reject(new VaultIndexUnavailableError(slug, reason));
     }
     return rt.inFlight.track(work(rt.live));
   }
@@ -457,7 +460,10 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     stop(): Promise<void> {
       if (stopPromise !== undefined) return stopPromise;
       stopPromise = (async () => {
-        for (const rt of runtimes.values()) rt.live?.pipeline.markStopped();
+        for (const rt of runtimes.values()) {
+          rt.stopping = true;
+          rt.live?.pipeline.markStopped();
+        }
         await withTimeout(
           Promise.allSettled(
             Array.from(runtimes.values(), async (rt) => {
@@ -467,6 +473,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
                 await rt.inFlight.drain();
               }
               await rt.readyPromise;
+              await rt.inFlight.drain();
               await rt.live?.store.close();
             }),
           ),

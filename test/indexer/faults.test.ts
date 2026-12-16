@@ -264,9 +264,24 @@ function holdingSearch(store: VaultStore): { store: VaultStore; held: Held } {
   const gate = new Promise<void>((r) => {
     release = r;
   });
+  let closed = false;
+  const afterClose = (name: string): void => {
+    if (!closed) return;
+    events.push(`${name} after close`);
+    throw new Error("store closed");
+  };
   const wrapped: VaultStore = {
     ...store,
+    tagCounts: async (...args) => {
+      afterClose("tags");
+      return store.tagCounts(...args);
+    },
+    indexedPaths: async (...args) => {
+      afterClose("paths");
+      return store.indexedPaths(...args);
+    },
     searchHybrid: async (...args) => {
+      afterClose("search");
       events.push("search start");
       enter();
       await gate;
@@ -276,10 +291,23 @@ function holdingSearch(store: VaultStore): { store: VaultStore; held: Held } {
     },
     close: async () => {
       events.push("close");
+      closed = true;
       await store.close();
     },
   };
   return { store: wrapped, held: { events, entered, release } };
+}
+
+async function expectStopped(indexer: Indexer, slug: string): Promise<void> {
+  const refused = async (call: Promise<unknown>): Promise<void> => {
+    await expect(call).rejects.toBeInstanceOf(VaultIndexUnavailableError);
+  };
+  await refused(indexer.search(slug, "note", { mode: "fts" }));
+  await refused(indexer.tags(slug));
+  await refused(indexer.indexedPaths(slug, ""));
+  await refused(indexer.reindex(slug, vaultPath("a.md")));
+  await refused(indexer.drop(slug, vaultPath("a.md")));
+  await refused(indexer.dropHidden(slug, vaultPath(".x/a.md")));
 }
 
 describe("an index call in progress keeps its vault's store open", () => {
@@ -315,6 +343,54 @@ describe("an index call in progress keeps its vault's store open", () => {
     await search;
     await waitFor(() => held?.events.includes("close") === true);
     expect(held?.events).toEqual(["search start", "search end", "close"]);
+    await expectStopped(indexer, "a");
+    expect(held?.events).toEqual(["search start", "search end", "close"]);
+  }, 30_000);
+
+  test("a call that arrives while shutdown waits for the initial scan is refused", async () => {
+    const dataDir = await seededDataDir("held-stop-scan");
+    let held: Held | undefined;
+    let scanEntered = (): void => undefined;
+    const entered = new Promise<void>((r) => {
+      scanEntered = r;
+    });
+    let releaseScan = (): void => undefined;
+    const scanGate = new Promise<void>((r) => {
+      releaseScan = r;
+    });
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, v, d) => {
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        if (v.slug !== "a") return store;
+        const h = holdingSearch(store);
+        held = h.held;
+        return h.store;
+      },
+      scanVault: async (root, process, opts) => {
+        if (root.endsWith(join("vaults", "a"))) {
+          scanEntered();
+          await scanGate;
+        }
+        return scanVault(root, process, opts);
+      },
+    });
+    await entered;
+    const stopped = indexer.stop();
+    await new Promise<void>((r) => setTimeout(r, 100));
+    const late = indexer.search("a", "note", { mode: "fts" });
+    const lateSettled = late.then(
+      () => "resolved",
+      (e: unknown) => e,
+    );
+    held?.release();
+    releaseScan();
+    await stopped;
+    expect(await lateSettled).toBeInstanceOf(VaultIndexUnavailableError);
+    expect(held?.events).toEqual(["close"]);
+    await expectStopped(indexer, "a");
+    expect(held?.events).toEqual(["close"]);
   }, 30_000);
 
   test("stopping the indexer closes the store only after a running search settles", async () => {
@@ -337,9 +413,13 @@ describe("an index call in progress keeps its vault's store open", () => {
     const stopped = indexer.stop();
     await new Promise<void>((r) => setTimeout(r, 100));
     expect(held?.events).toEqual(["search start"]);
+    await expect(indexer.tags("a")).rejects.toBeInstanceOf(VaultIndexUnavailableError);
     held?.release();
     await search;
     await stopped;
+    expect(held?.events).toEqual(["search start", "search end", "close"]);
+    await expectStopped(indexer, "a");
+    await expectStopped(indexer, "b");
     expect(held?.events).toEqual(["search start", "search end", "close"]);
   }, 30_000);
 });
