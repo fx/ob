@@ -15,6 +15,8 @@ export interface CreateFolderResult {
 
 const NOT_A_FOLDER = "path already exists as a file, not a directory";
 
+const KEPT_VANISHING = "something kept appearing and vanishing at the path while it was created";
+
 function existingFolder(rel: string, st: Stats): CreateFolderResult {
   if (!st.isDirectory()) throw new InvalidPathError(rel, NOT_A_FOLDER);
   return { path: rel, mtimeMs: st.mtimeMs, created: false };
@@ -31,18 +33,24 @@ export async function createFolder(
   const g = guardContext(deps, slug);
   await assertContained(g, abs);
   return withPathLock(pathLockKey(v.root, rel), async () => {
-    await assertContained(g, abs);
-    const existing = await lstatDestination(abs, rel);
-    if (existing !== null) return existingFolder(rel, existing);
-    try {
-      await publishWithParents(g, abs, rel, async () => {
-        await guarded(g, "folder.mkdir", [abs], () => fs.mkdir(abs));
-      });
-    } catch (e) {
-      if (errnoOf(e) !== "EEXIST") throw e;
-      return existingFolder(rel, (await lstatDestination(abs, rel)) as Stats);
+    for (let attempt = 1; ; attempt++) {
+      await assertContained(g, abs);
+      const existing = await lstatDestination(abs, rel);
+      if (existing !== null) return existingFolder(rel, existing);
+      try {
+        await publishWithParents(g, abs, rel, async () => {
+          await guarded(g, "folder.mkdir", [abs], () => fs.mkdir(abs));
+        });
+      } catch (e) {
+        if (errnoOf(e) !== "EEXIST") throw e;
+        const raced = await lstatDestination(abs, rel);
+        if (raced !== null) return existingFolder(rel, raced);
+        if (attempt === 1) continue;
+        throw new InvalidPathError(rel, KEPT_VANISHING);
+      }
+      const made = await lstatDestination(abs, rel);
+      const mtimeMs = made === null ? (deps.now ?? Date.now)() : made.mtimeMs;
+      return { path: rel, mtimeMs, created: true };
     }
-    const stat = (await lstatDestination(abs, rel)) as Stats;
-    return { path: rel, mtimeMs: stat.mtimeMs, created: true };
   });
 }

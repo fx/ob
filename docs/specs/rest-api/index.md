@@ -295,6 +295,7 @@ Creating a folder is the one folder-only operation. Listing, deleting, moving, a
 - Request body MUST be ignored (folders carry no content). Senders SHOULD send `Content-Length: 0`.
 - Response MUST be `200 { path, mtimeMs, created: boolean }`. `created` is `true` on first creation and `false` on idempotent no-op against an existing folder.
 - If the path already exists as a file (not a directory), the response MUST be `400` with `error.code = "invalid_path"`.
+- A folder that another process creates and removes again while this call is creating the same path is not an error: the call checks the path afresh and creates the folder once more. If that happens a second time, the response is `400 invalid_path`. A folder this call created that is removed before the response is still reported with `created: true`, and its `mtimeMs` is then the server's clock at that moment.
 
 #### Scenario: Idempotent create
 
