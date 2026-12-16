@@ -1115,6 +1115,17 @@ describe("movePath: concurrency", () => {
     expect(existsSync(join(fx.root, "b.md"))).toBe(false);
   });
 
+  test("moves run in the order they were called, however long each takes to validate", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "d1/d2/d3/d4/d5/d6/a.md", "A");
+    const settled = await Promise.allSettled([
+      movePath(fx.deps, fx.slug, "d1/d2/d3/d4/d5/d6/a.md", { destination: "b.md" }),
+      movePath(fx.deps, fx.slug, "b.md", { destination: "c.md" }),
+    ]);
+    expect(settled.map((s) => s.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(read(fx.root, "c.md")).toBe("A");
+  });
+
   test("a → b and b → a started together both settle without deadlock", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md", "A");

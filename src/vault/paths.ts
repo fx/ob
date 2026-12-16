@@ -429,9 +429,9 @@ export async function movePath(
   const v = resolveVault(deps, slug);
   const g = guardContext(deps, slug);
   const scope = linkScopeOf(deps, slug);
-  const { src, dst, srcAbs, dstAbs } = await validatePair(v.root, g, path, opts.destination);
   const updateLinks = opts.updateLinks !== false;
   return withMoveMutex(slug, async () => {
+    const { src, dst, srcAbs, dstAbs } = await validatePair(v.root, g, path, opts.destination);
     const moved = await withPathLocks(
       [pathLockKey(v.root, src), pathLockKey(v.root, dst)],
       async (): Promise<Moved> => {
