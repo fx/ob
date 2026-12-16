@@ -1235,6 +1235,49 @@ describe("grep — unreadable entries", () => {
     ]);
   });
 
+  test("an unreadable folder is reported before a later file holds the scan past its time limit", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "lockeddir/x.md", "N\n");
+    put(fx.root, "z.md", "N\n");
+    const timer = manualTimer();
+    const reached = gate();
+    const fake = inProcess({
+      beforeReadDir: async (path) => {
+        if (path === "lockeddir") throw permissionDenied(path, "scandir");
+      },
+      beforeRead: async (path) => {
+        if (path !== "z.md") return;
+        reached.open();
+        await new Promise<void>(() => {});
+      },
+    });
+    const pending = grep(
+      fx.deps,
+      "v",
+      { pattern: "N" },
+      { spawn: fake.spawn, setTimer: timer.set },
+    );
+    await reached.wait;
+    timer.fire();
+    expect(await pending).toMatchObject({ truncated: true, reason: "time" });
+    expect(fx.logCalls.warn.map((c) => c.fields)).toEqual([{ vault: "v", path: "lockeddir" }]);
+  });
+
+  test("bytes read before a read fails are charged to the byte budget", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md", "1234567\n");
+    put(fx.root, "b.md", "1234567\n");
+    put(fx.root, "c.md", "N234567\n");
+    const fake = inProcess({
+      afterChunk: async (path) => {
+        if (path !== "c.md") throw permissionDenied(path, "read");
+      },
+    });
+    const r = await grep(fx.deps, "v", { pattern: "N" }, { spawn: fake.spawn, byteBudget: 20 });
+    expect(r).toMatchObject({ matches: [], truncated: true, reason: "bytes", filesSkipped: 2 });
+    expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["a.md", "b.md"]);
+  });
+
   test("a folder whose parent became a symlink is skipped without a warning", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "p/a.md", "N\n");

@@ -26,6 +26,7 @@ export interface GuardedReadOptions {
   readonly beforeOpen?: () => Promise<void>;
   readonly afterStat?: () => Promise<void>;
   readonly onRead?: (bytesRead: number) => void;
+  readonly afterChunk?: () => Promise<void>;
   readonly readLimit?: (stat: Stats) => number;
 }
 
@@ -62,7 +63,7 @@ export async function guardedRead(
     const limit = Math.min(max + 1, opts.readLimit?.(stat) ?? max + 1);
     if (stat.size > max) throw new OversizeReadError(rel, max);
     await opts.afterStat?.();
-    const bytes = await readBounded(handle, rel, max, limit, opts.onRead);
+    const bytes = await readBounded(handle, rel, max, limit, opts);
     if (opts.readLimit === undefined) return { bytes, stat };
     return { bytes, stat, endStat: await handle.stat() };
   } finally {
@@ -82,16 +83,20 @@ async function readBounded(
   rel: string,
   max: number,
   limit: number,
-  onRead: ((bytesRead: number) => void) | undefined,
+  opts: GuardedReadOptions,
 ): Promise<Uint8Array> {
   const buf = new Uint8Array(limit);
   let total = 0;
-  while (total < buf.byteLength) {
-    const { bytesRead } = await handle.read(buf, total, buf.byteLength - total, total);
-    if (bytesRead === 0) break;
-    total += bytesRead;
+  try {
+    while (total < buf.byteLength) {
+      const { bytesRead } = await handle.read(buf, total, buf.byteLength - total, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      await opts.afterChunk?.();
+    }
+  } finally {
+    opts.onRead?.(total);
   }
-  onRead?.(total);
   if (total > max) throw new OversizeReadError(rel, max);
   return buf.slice(0, total);
 }

@@ -50,6 +50,7 @@ export interface ScanHooks {
   readonly beforeReadDir?: (path: string) => Promise<void>;
   readonly beforeRead?: (path: string) => Promise<void>;
   readonly afterStat?: (path: string) => Promise<void>;
+  readonly afterChunk?: (path: string) => Promise<void>;
   readonly onRead?: (path: string, bytesRead: number) => void;
   readonly beforeMatch?: (path: string, line: number) => Promise<void>;
 }
@@ -126,6 +127,7 @@ export async function scan(
     if (error instanceof InvalidPathError) return;
     if (!isUnreadable(error)) throw error;
     st.unreadable.push(rel);
+    checkpoint();
   };
   const descend = (dir: string): boolean => {
     const d = `${dir}/`;
@@ -167,7 +169,7 @@ async function readForScan(
   rel: VaultPath,
   hooks: ScanHooks,
 ): Promise<Uint8Array | "skip" | "bytes" | null> {
-  const { afterStat, onRead } = hooks;
+  const { afterStat, afterChunk, onRead } = hooks;
   let limit = 0;
   try {
     await hooks.beforeRead?.(rel);
@@ -184,6 +186,7 @@ async function readForScan(
         onRead?.(rel, n);
       },
       ...(afterStat !== undefined && { afterStat: () => afterStat(rel) }),
+      ...(afterChunk !== undefined && { afterChunk: () => afterChunk(rel) }),
     });
     const endSize = (read.endStat as Stats).size;
     if (read.bytes.byteLength === limit && endSize > limit) return "bytes";
