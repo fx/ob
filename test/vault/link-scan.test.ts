@@ -1,0 +1,286 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import fc from "fast-check";
+import {
+  type ScanMeter,
+  buildFileIndex,
+  findLinks,
+  linkCandidates,
+  planRewrite,
+} from "../../src/vault/links.ts";
+import { movePath } from "../../src/vault/paths.ts";
+import { makeVaultFixture } from "./helpers.ts";
+import { previousFindLinks, previousPlanRewrite } from "./links-previous.ts";
+
+function put(root: string, rel: string, content: string): void {
+  const abs = join(root, rel);
+  mkdirSync(join(abs, ".."), { recursive: true });
+  writeFileSync(abs, content);
+}
+
+describe("move link scan: parse count", () => {
+  test("a vault of 500 notes with 3 that link to the moved file parses 3 plus the moved note", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "notes/target.md", "# Target\n\nsee [[n-1]] and [up](../top.md)");
+    put(fx.root, "top.md", "top");
+    for (let i = 0; i < 496; i++) {
+      const folder = `f${i % 7}`;
+      put(
+        fx.root,
+        `${folder}/n-${i}.md`,
+        `# Note ${i}\n\n[[n-${i + 1}]] [next](n-${i + 1}.md) ![[pic.png]] \`[[target]]\`\n\n\`\`\`\n[[target]]\n\`\`\`\n`,
+      );
+    }
+    put(fx.root, "a/one.md", "see [[notes/target]]");
+    put(fx.root, "b/two.md", "[t](../notes/target.md)");
+    put(fx.root, "c/three.md", "![[notes/target#h|x]]");
+    const parsed: string[] = [];
+    const deps = { ...fx.deps, hooks: { onLinkParse: (p: string) => void parsed.push(p) } };
+    const res = await movePath(deps, fx.slug, "notes/target.md", {
+      destination: "archive/target.md",
+    });
+    expect(parsed.sort()).toEqual(["a/one.md", "archive/target.md", "b/two.md", "c/three.md"]);
+    expect(res.links).toEqual({
+      updated: [
+        { path: "a/one.md", links: 1, indexed: true },
+        { path: "b/two.md", links: 1, indexed: true },
+        { path: "c/three.md", links: 1, indexed: true },
+      ],
+      failed: [],
+    });
+    expect(readFileSync(join(fx.root, "a/one.md"), "utf8")).toBe("see [[archive/target]]");
+    expect(readFileSync(join(fx.root, "b/two.md"), "utf8")).toBe("[t](../archive/target.md)");
+    expect(readFileSync(join(fx.root, "c/three.md"), "utf8")).toBe("![[archive/target#h|x]]");
+    expect(readFileSync(join(fx.root, "archive/target.md"), "utf8")).toBe(
+      "# Target\n\nsee [[n-1]] and [up](../top.md)",
+    );
+  });
+
+  test("a mention inside code still reaches the parser; a note without one does not", () => {
+    const files = ["old.md", "n.md"];
+    let parses = 0;
+    const plan = planRewrite("`[[old]]` and [[n]]", "n.md", "n.md", {
+      moves: new Map([["old.md", "new.md"]]),
+      before: buildFileIndex(files),
+      after: buildFileIndex(["new.md", "n.md"]),
+      onParse: () => void parses++,
+    });
+    expect(plan).toBeNull();
+    expect(parses).toBe(1);
+    const unrelated = planRewrite("[[n]] [x](n.md)", "n.md", "n.md", {
+      moves: new Map([["old.md", "new.md"]]),
+      before: buildFileIndex(files),
+      after: buildFileIndex(["new.md", "n.md"]),
+      onParse: () => void parses++,
+    });
+    expect(unrelated).toBeNull();
+    expect(parses).toBe(1);
+  });
+});
+
+const FOLDERS = ["", "a/", "b/", "a/c/", "B/"];
+const NAMES = ["x", "y", "X", "x y", "x#1"];
+const EXTS = [".md", ".png", ".markdown", ""];
+
+const filePath = fc
+  .tuple(fc.constantFrom(...FOLDERS), fc.constantFrom(...NAMES), fc.constantFrom(...EXTS))
+  .map(([folder, name, ext]) => `${folder}${name}${ext}`);
+
+const TARGETS = [
+  "x",
+  "y",
+  "X",
+  "x y",
+  "x.md",
+  "x y.md",
+  "a/x",
+  "a/c/x",
+  "b/y.md",
+  "B/X",
+  "./x",
+  "../x",
+  "../y.md",
+  "./c/x.md",
+  "/a/x.md",
+  "/x",
+  "x.png",
+  "x#1",
+  "x.markdown",
+];
+
+const encode = (t: string): string => t.replace(/ /g, () => "%20").replace(/#/g, () => "%23");
+
+const linkFragment = fc
+  .tuple(fc.integer({ min: 0, max: 12 }), fc.constantFrom(...TARGETS))
+  .map(([form, t]) => {
+    switch (form) {
+      case 0:
+        return `[[${t}]]`;
+      case 1:
+        return `![[${t}]]`;
+      case 2:
+        return `[[${t}|al]]`;
+      case 3:
+        return `[[${t}#h]]`;
+      case 4:
+        return `[[ ${t} ]]`;
+      case 5:
+        return `[t](${encode(t)})`;
+      case 6:
+        return `![i](${encode(t)})`;
+      case 7:
+        return `[t](<${t.replace(/#/g, () => "%23")}>)`;
+      case 8:
+        return `[t](${encode(t)}#f)`;
+      case 9:
+        return `[t](${encode(t)} "ti")`;
+      case 10:
+        return `[a [b] c](${encode(t)})`;
+      case 11:
+        return `[[${t}](${encode(t)})]]`;
+      default:
+        return `[t](${encode(t).replace(/_/g, () => "\\_")}.md)`;
+    }
+  });
+
+const glue = fc.constantFrom(
+  " ",
+  "\n",
+  "\n\n",
+  "`",
+  "``",
+  "```\n",
+  "\n```\n",
+  "~~~\n",
+  "\n    ",
+  "\t",
+  "\\",
+  "[",
+  "]",
+  "](",
+  "---\n",
+  "> ",
+  "- ",
+  "| a | b |\n|---|---|\n| ",
+  "text",
+);
+
+const noteText = fc
+  .array(fc.oneof(linkFragment, linkFragment, glue), { maxLength: 14 })
+  .map((parts) => parts.join(""));
+
+interface Case {
+  readonly files: readonly string[];
+  readonly texts: readonly string[];
+  readonly move: { readonly folder: boolean; readonly pick: number; readonly to: string };
+}
+
+const caseArb: fc.Arbitrary<Case> = fc.record({
+  files: fc.uniqueArray(filePath, { minLength: 2, maxLength: 10 }),
+  texts: fc.array(noteText, { minLength: 10, maxLength: 10 }),
+  move: fc.record({
+    folder: fc.boolean(),
+    pick: fc.nat(),
+    to: fc.oneof(filePath, fc.constantFrom("d", "a/d", "b/a", "B", "a", "z/z")),
+  }),
+});
+
+function movesOf(c: Case): Map<string, string> | null {
+  if (c.move.folder) {
+    const from = ["a", "b", "a/c", "B"][c.move.pick % 4] as string;
+    const to = c.move.to.replace(/\.[^./]*$/, "");
+    if (to === "" || to === from || `${to}/`.startsWith(`${from}/`)) return null;
+    const inside = c.files.filter((f) => f.startsWith(`${from}/`));
+    if (inside.length === 0) return null;
+    return new Map(inside.map((f) => [f, `${to}/${f.slice(from.length + 1)}`]));
+  }
+  const from = c.files[c.move.pick % c.files.length] as string;
+  return from === c.move.to ? null : new Map([[from, c.move.to]]);
+}
+
+const MARKDOWN = /\.(?:md|markdown)$/i;
+
+describe("move link scan: same results as the previous algorithm", () => {
+  test("random vaults and moves rewrite exactly the same notes and bytes", () => {
+    fc.assert(
+      fc.property(caseArb, (c) => {
+        const moves = movesOf(c);
+        if (moves === null) return;
+        const before = [...c.files];
+        const after = before.map((f) => moves.get(f) ?? f).filter((f, i, a) => a.indexOf(f) === i);
+        const inverse = new Map([...moves].map(([from, to]) => [to, from]));
+        const text = new Map(before.map((f, i) => [f, c.texts[i] as string]));
+        const input = {
+          moves,
+          before: buildFileIndex(before),
+          after: buildFileIndex(after),
+        };
+        for (const s1 of after) {
+          if (!MARKDOWN.test(s1)) continue;
+          const s0 = inverse.get(s1) ?? s1;
+          const note = text.get(s0) as string;
+          expect([s0, note, planRewrite(note, s0, s1, input)]).toEqual([
+            s0,
+            note,
+            previousPlanRewrite(note, s0, s1, input),
+          ]);
+        }
+      }),
+      { numRuns: 400 },
+    );
+  });
+
+  test("hand-picked notes the first pass must not miss", () => {
+    const cases: [string, string, string, Record<string, string>, string[]][] = [
+      ["[`[[`x]](x.md) [[x]](x.md)", "n.md", "n.md", { "x.md": "d/x.md" }, ["x.md", "n.md"]],
+      ["[[old]]\n\n```\n[[old]]\n```", "n.md", "n.md", { "old.md": "a/b.md" }, ["old.md", "n.md"]],
+      ["[a](x%20y.md) [b](<x y.md>)", "n.md", "n.md", { "x y.md": "z.md" }, ["x y.md", "n.md"]],
+      ["![i](img/p.png)", "a/n.md", "b/n.md", { "a/n.md": "b/n.md" }, ["a/n.md", "a/img/p.png"]],
+      ["`[` [t](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
+      ["[`x`](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
+    ];
+    for (const [note, s0, s1, moveObj, files] of cases) {
+      const moves = new Map(Object.entries(moveObj));
+      const after = files.map((f) => moves.get(f) ?? f);
+      const input = { moves, before: buildFileIndex(files), after: buildFileIndex(after) };
+      expect([note, planRewrite(note, s0, s1, input)]).toEqual([
+        note,
+        previousPlanRewrite(note, s0, s1, input),
+      ]);
+    }
+  });
+});
+
+describe("move link scan: linear lookups", () => {
+  const unit =
+    'a [l](x.md) `c [d](e.md)` [[w]] [t](<y z.md> "ti") [[q](r.md)]] [o [n] p](s.md) \\[u](v.md) b ';
+
+  const header = "---\ntitle: A long note\n---\n\n# One paragraph of links\n\n";
+
+  const steps = (scan: (text: string, meter: ScanMeter) => unknown, links: number): number => {
+    const meter: ScanMeter = { steps: 0 };
+    scan(`${header}${unit.repeat(links)}`, meter);
+    return meter.steps;
+  };
+
+  for (const [name, scan] of [
+    ["findLinks", findLinks],
+    ["linkCandidates", linkCandidates],
+  ] as const) {
+    test(`${name}: doubling one note's links at most doubles the lookup steps`, () => {
+      for (const n of [50, 200, 800]) {
+        const once = steps(scan, n);
+        const twice = steps(scan, 2 * n);
+        expect(once).toBeGreaterThan(n);
+        expect(twice).toBeLessThanOrEqual(2 * once);
+      }
+    });
+  }
+
+  test("the linear lookups find the same links as the previous scan in one long paragraph", () => {
+    const text = `${unit.repeat(40)}\n\n[x] ${unit.repeat(3)}\n\n]](a.md) [p\n\n](q.md)`;
+    expect(findLinks(text)).toEqual(previousFindLinks(text));
+    expect(findLinks(text).length).toBeGreaterThan(200);
+  });
+});

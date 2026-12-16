@@ -51,6 +51,7 @@ export interface PathOpHooks {
   readonly beforeRemove?: (path: string) => Promise<void>;
   readonly afterRemove?: (path: string) => Promise<void>;
   readonly beforeStep?: (site: GuardSite, paths: readonly string[]) => Promise<void>;
+  readonly onLinkParse?: (path: string) => void;
 }
 
 export interface ReadFileResult {
