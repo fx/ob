@@ -456,7 +456,7 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     if (res.headers.get("mcp-session-id") !== session.id) return false;
     try {
       const body = (await res.clone().json()) as { result?: unknown };
-      return body.result !== undefined;
+      return body.result !== undefined && !admission.done;
     } catch {
       return false;
     }

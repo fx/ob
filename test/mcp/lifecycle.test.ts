@@ -554,6 +554,23 @@ describe("MCP initialize that does not hand out its session", () => {
       "the answer carries no session id",
       async (res): Promise<Response> => Response.json(await res.json()),
     ],
+    [
+      "the client aborts while the answer is being checked",
+      async (res, abort): Promise<Response> => {
+        const text = await res.text();
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull(controller): void {
+              abort.abort();
+              controller.enqueue(new TextEncoder().encode(text));
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body, { status: res.status, headers: res.headers });
+      },
+    ],
   ];
 
   for (const [outcome, after] of outcomes) {
