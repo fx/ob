@@ -3,6 +3,7 @@ import {
   OPENAI_BACKOFF,
   OPENAI_BATCH_LIMIT,
   OPENAI_REQUEST_TIMEOUT_MS,
+  type OpenAIDeps,
   backoffDelay,
   batchInputs,
   buildOpenAIEmbedder,
@@ -10,6 +11,8 @@ import {
 } from "../../src/embeddings/openai.ts";
 import { EmbedderError } from "../../src/errors.ts";
 import { withImmediateTimers } from "../helpers/wait.ts";
+
+type FakeFetch = NonNullable<OpenAIDeps["fetch"]>;
 
 function jsonOk(vectors: number[][]): Response {
   return new Response(JSON.stringify({ data: vectors.map((embedding) => ({ embedding })) }), {
@@ -58,9 +61,9 @@ describe("batchInputs", () => {
 describe("buildOpenAIEmbedder", () => {
   test("posts to /v1/embeddings with bearer auth and json body", async () => {
     let captured: { url: string; init: RequestInit | undefined } | undefined;
-    const fakeFetch: typeof fetch = async (input, init) => {
+    const fakeFetch: FakeFetch = async (input, init) => {
       captured = {
-        url: typeof input === "string" ? input : input.toString(),
+        url: input,
         init,
       };
       return jsonOk([[0.1, 0.2, 0.3, 0.4]]);
@@ -83,8 +86,8 @@ describe("buildOpenAIEmbedder", () => {
 
   test("default base URL is https://api.openai.com when none provided", async () => {
     let url = "";
-    const fakeFetch: typeof fetch = async (input) => {
-      url = typeof input === "string" ? input : input.toString();
+    const fakeFetch: FakeFetch = async (input) => {
+      url = input;
       return jsonOk([[1, 0]]);
     };
     const e = buildOpenAIEmbedder(
@@ -98,7 +101,7 @@ describe("buildOpenAIEmbedder", () => {
   test("batches inputs at ≤ 96 per request", async () => {
     let calls = 0;
     const sizes: number[] = [];
-    const fakeFetch: typeof fetch = async (_, init) => {
+    const fakeFetch: FakeFetch = async (_, init) => {
       calls++;
       const body = JSON.parse(String(init?.body)) as { input: string[] };
       sizes.push(body.input.length);
@@ -118,7 +121,7 @@ describe("buildOpenAIEmbedder", () => {
   test("retries 429 with documented schedule", async () => {
     let attempts = 0;
     const sleepDelays: number[] = [];
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       if (attempts < 3) return new Response("rate limited", { status: 429 });
       return jsonOk([[1, 0]]);
@@ -139,7 +142,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("retries 500 then succeeds", async () => {
     let attempts = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       if (attempts === 1) return new Response("oops", { status: 500 });
       return jsonOk([[1]]);
@@ -154,7 +157,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("non-retryable status (400) errors out immediately", async () => {
     let attempts = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       return new Response("bad request", { status: 400 });
     };
@@ -175,7 +178,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("gives up after max attempts on persistent 503", async () => {
     let attempts = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       return new Response("down", { status: 503 });
     };
@@ -194,7 +197,7 @@ describe("buildOpenAIEmbedder", () => {
   });
 
   test("unreadable error response body still surfaces typed error", async () => {
-    const fakeFetch: typeof fetch = async () =>
+    const fakeFetch: FakeFetch = async () =>
       new Response(
         new ReadableStream({
           start(controller): void {
@@ -219,7 +222,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("network throw is retried as 5xx-equivalent then fails", async () => {
     let attempts = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       throw new Error("ECONNRESET");
     };
@@ -240,7 +243,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("network throw retried then succeeds (covers retry-then-200 path)", async () => {
     let attempts = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       if (attempts === 1) throw new Error("temp");
       return jsonOk([[1, 1]]);
@@ -254,7 +257,7 @@ describe("buildOpenAIEmbedder", () => {
   });
 
   test("response with mismatched vector count rejects with EmbedderError", async () => {
-    const fakeFetch: typeof fetch = async () => jsonOk([[1, 2]]);
+    const fakeFetch: FakeFetch = async () => jsonOk([[1, 2]]);
     const e = buildOpenAIEmbedder(
       { apiKey: "k", model: "m" },
       { fetch: fakeFetch, sleep: async () => undefined },
@@ -272,7 +275,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("embed([]) short-circuits before any HTTP call (LDn3)", async () => {
     let calls = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       calls++;
       return jsonOk([[1]]);
     };
@@ -285,7 +288,7 @@ describe("buildOpenAIEmbedder", () => {
   });
 
   test("response with fewer vectors than inputs rejects with EmbedderError", async () => {
-    const fakeFetch: typeof fetch = async () => jsonOk([]);
+    const fakeFetch: FakeFetch = async () => jsonOk([]);
     const e = buildOpenAIEmbedder(
       { apiKey: "k", model: "m" },
       { fetch: fakeFetch, sleep: async () => undefined },
@@ -303,7 +306,7 @@ describe("buildOpenAIEmbedder", () => {
 
   test("uses default sleep when none injected (covers defaultSleep)", async () => {
     let attempts = 0;
-    const fakeFetch: typeof fetch = async () => {
+    const fakeFetch: FakeFetch = async () => {
       attempts++;
       if (attempts === 1) return new Response("rate", { status: 429 });
       return jsonOk([[1, 2, 3]]);
@@ -314,7 +317,7 @@ describe("buildOpenAIEmbedder", () => {
   });
 
   test("dim is set on first response and stays stable", async () => {
-    const fakeFetch: typeof fetch = async (_, init) => {
+    const fakeFetch: FakeFetch = async (_, init) => {
       const body = JSON.parse(String(init?.body)) as { input: string[] };
       return jsonOk(body.input.map(() => [1, 2, 3, 4, 5]));
     };
@@ -340,7 +343,7 @@ async function failure(work: Promise<unknown>): Promise<Error> {
   throw new Error("expected a rejection");
 }
 
-function silentUntilAborted(attempts: { count: number }): typeof fetch {
+function silentUntilAborted(attempts: { count: number }): FakeFetch {
   return (_input, init) => {
     attempts.count++;
     return new Promise<Response>((_resolve, reject) => {
@@ -616,7 +619,7 @@ describe("defaultSleep", () => {
 });
 
 function stalledBody(status: number, attempts: { count: number }, started?: () => void) {
-  const stalled: typeof fetch = async (_input, init) => {
+  const stalled: FakeFetch = async (_input, init) => {
     attempts.count++;
     const signal = init?.signal;
     const body = new ReadableStream<Uint8Array>({
