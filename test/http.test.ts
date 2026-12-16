@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../src/config/index.ts";
-import { buildHttpApp } from "../src/http/index.ts";
+import { buildHttpApp, buildHttpService } from "../src/http/index.ts";
 import type { Indexer, IndexerStatus } from "../src/indexer/index.ts";
 import type { Supervisor, VaultStatus } from "../src/obsidian/index.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
@@ -85,6 +85,13 @@ describe("buildHttpApp", () => {
   test("returns 404 for unknown routes", async () => {
     const app = buildHttpApp();
     const res = await app.request("/unknown");
+    expect(res.status).toBe(404);
+  });
+
+  test("with no MCP surface mounted, close() has nothing to end", async () => {
+    const service = buildHttpService();
+    await service.close();
+    const res = await service.app.request("/mcp", { method: "POST" });
     expect(res.status).toBe(404);
   });
 

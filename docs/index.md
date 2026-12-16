@@ -43,7 +43,7 @@
 | 0026 | [exact-file-edits](changes/0026-exact-file-edits.md) | [rest-api](specs/rest-api/) | complete | — |
 | 0027 | [single-write-path](changes/0027-single-write-path.md) | [rest-api](specs/rest-api/) | draft | 0026 |
 | 0028 | [error-contract](changes/0028-error-contract.md) | [rest-api](specs/rest-api/) | draft | 0027 |
-| 0029 | [mcp-connection-lifecycle](changes/0029-mcp-connection-lifecycle.md) | [mcp-server](specs/mcp-server/) | draft | — |
+| 0029 | [mcp-connection-lifecycle](changes/0029-mcp-connection-lifecycle.md) | [mcp-server](specs/mcp-server/) | complete | — |
 | 0030 | [strict-static-checks](changes/0030-strict-static-checks.md) | [architecture](specs/architecture/) | draft | 0025, 0027 |
 | 0031 | [test-gates](changes/0031-test-gates.md) | [architecture](specs/architecture/) | draft | — |
 | 0032 | [merge-gate](changes/0032-merge-gate.md) | [architecture](specs/architecture/) | draft | 0031 |

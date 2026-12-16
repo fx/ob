@@ -229,7 +229,7 @@ changes:
     path: changes/0029-mcp-connection-lifecycle.md
     description: Quiet MCP event streams stay open, abandoned sessions expire and are capped, and shutdown with connected clients is clean.
     spec: mcp-server
-    status: draft
+    status: complete
     depends_on: []
   - id: "0030"
     name: strict-static-checks

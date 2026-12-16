@@ -73,7 +73,7 @@ test("stale Mcp-Session-Id short-circuits without allocating a new session", asy
   });
   const { Hono } = await import("hono");
   const app = new Hono();
-  app.route("/mcp", sub);
+  app.route("/mcp", sub.routes);
   const stalePost = await app.request("/mcp", {
     method: "POST",
     headers: { accept: ACCEPT, "content-type": "application/json", "mcp-session-id": "ghost" },
@@ -109,7 +109,7 @@ test("a randomUUID override supplies the session id", async () => {
   });
   const { Hono } = await import("hono");
   const app = new Hono();
-  app.route("/mcp", sub);
+  app.route("/mcp", sub.routes);
   const r = await app.request("/mcp", {
     method: "POST",
     headers: { accept: ACCEPT, "content-type": "application/json" },
@@ -147,7 +147,7 @@ test("transport.onerror logs to the configured logger", async () => {
     },
   });
   const app = new Hono();
-  app.route("/mcp", sub);
+  app.route("/mcp", sub.routes);
   const r = await app.request("/mcp", {
     method: "POST",
     headers: { accept: ACCEPT, "content-type": "application/json" },
@@ -178,7 +178,7 @@ test("a rejected server.close() on session teardown is logged, not thrown", asyn
     },
   });
   const app = new Hono();
-  app.route("/mcp", sub);
+  app.route("/mcp", sub.routes);
   const init = await app.request("/mcp", {
     method: "POST",
     headers: { accept: ACCEPT, "content-type": "application/json" },

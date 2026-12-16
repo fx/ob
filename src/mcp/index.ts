@@ -36,11 +36,32 @@ import { searchTool } from "./tools/search.ts";
 import { vaultStatusTool } from "./tools/vault_status.ts";
 import { writeFileTool } from "./tools/write_file.ts";
 
+export const MCP_SSE_KEEP_ALIVE_MS = 15_000;
+export const MCP_SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
+export const MCP_MAX_SESSIONS = 1000;
+export const MCP_SESSION_SWEEP_MS = 60_000;
+
+export type SweepScheduler = (sweep: () => void, intervalMs: number) => () => void;
+
+export const unrefSweepScheduler: SweepScheduler = (sweep, intervalMs) => {
+  const timer = setInterval(sweep, intervalMs);
+  timer.unref();
+  return (): void => clearInterval(timer);
+};
+
 export interface McpRoutesDeps extends VaultServiceDeps {
   readonly supervisor: Supervisor;
   readonly indexer: Indexer;
   readonly logger?: Logger;
   readonly randomUUID?: () => string;
+  readonly keepAliveMs?: number;
+  readonly sweepScheduler?: SweepScheduler;
+  readonly sessionClock?: () => number;
+}
+
+export interface McpRoutes {
+  readonly routes: Hono;
+  readonly close: () => Promise<void>;
 }
 
 export function buildToolRegistry(deps: McpRoutesDeps): ToolRegistry {
@@ -97,10 +118,82 @@ interface McpSurface {
   readonly instructions: string | undefined;
 }
 
-interface SessionPair {
+interface Session {
+  readonly id: string;
   readonly transport: WebStandardStreamableHTTPServerTransport;
   readonly server: Server;
   readonly scopeKey: string | undefined;
+  readonly waiters: Set<(answer: Response) => void>;
+  lastActive: number;
+  running: number;
+  streams: number;
+}
+
+interface Pair {
+  readonly transport: WebStandardStreamableHTTPServerTransport;
+  readonly server: Server;
+}
+
+interface Admission {
+  readonly answer: (answer: Response) => void;
+  readonly answered: Promise<Response>;
+  done: boolean;
+  pair: Pair | undefined;
+  session: Session | undefined;
+}
+
+function jsonRpcError(status: number, code: number, message: string): Response {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function unknownSession(): Response {
+  return jsonRpcError(404, -32001, "Session not found");
+}
+
+function requestAborted(): Response {
+  return jsonRpcError(499, -32000, "Client Closed Request");
+}
+
+function watchAbort(signal: AbortSignal, react: () => void): () => void {
+  signal.addEventListener("abort", react, { once: true });
+  if (signal.aborted) react();
+  return (): void => signal.removeEventListener("abort", react);
+}
+
+function trackStream(
+  body: ReadableStream<Uint8Array>,
+  onEnd: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let open = true;
+  const finish = (): void => {
+    if (!open) return;
+    open = false;
+    onEnd();
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller): Promise<void> {
+      try {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          finish();
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk.value);
+      } catch (e) {
+        finish();
+        controller.error(e);
+      }
+    },
+    cancel(reason): Promise<void> {
+      finish();
+      return reader.cancel(reason);
+    },
+  });
 }
 
 function rejectMissingSession(c: Context): Response {
@@ -114,15 +207,16 @@ function rejectMissingSession(c: Context): Response {
   );
 }
 
-function rejectUnknownSession(c: Context): Response {
-  return c.json(
-    {
-      jsonrpc: "2.0",
-      error: { code: -32001, message: "Session not found" },
-      id: null,
-    },
-    404,
-  );
+function rejectUnavailable(message: string): Response {
+  return jsonRpcError(503, -32000, `Service Unavailable: ${message}`);
+}
+
+function rejectShuttingDown(): Response {
+  return rejectUnavailable("server is shutting down");
+}
+
+function rejectTooMany(): Response {
+  return rejectUnavailable("too many MCP sessions");
 }
 
 function rejectInvalidScope(c: Context): Response {
@@ -147,14 +241,20 @@ function rejectUnknownVault(c: Context, slug: string): Response {
   );
 }
 
-export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
+export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
   const registry = buildToolRegistry(deps);
   const slugs = (): readonly string[] => deps.supervisor.list().map((s) => s.slug);
   const resources = buildResourceHandler(deps, slugs);
   const unscopedSurface: McpSurface = { registry, resources, instructions: undefined };
-  const sessions = new Map<string, SessionPair>();
+  const sessions = new Map<string, Session>();
   const newSessionId = deps.randomUUID ?? ((): string => crypto.randomUUID());
   const scopeSurfaces = new Map<string, McpSurface>();
+  const now = deps.sessionClock ?? ((): number => performance.now());
+  const keepAliveMs = deps.keepAliveMs ?? MCP_SSE_KEEP_ALIVE_MS;
+  const schedule = deps.sweepScheduler ?? unrefSweepScheduler;
+  const admissions = new Set<Admission>();
+  let stopSweep: (() => void) | undefined;
+  let closed = false;
 
   function resolveScope(c: Context): ResolvedScope | Response {
     const parsed = parseScope(rawScopeSegments(c), (slug) => deps.vault(slug) !== null);
@@ -224,36 +324,116 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
     return built;
   }
 
-  function disposeServer(server: Server): void {
-    void server.close().catch((e: unknown) => {
+  function disposeServer(server: Server): Promise<void> {
+    return server.close().catch((e: unknown) => {
       deps.logger?.warn("mcp server.close failed", {
         error: e instanceof Error ? e.message : String(e),
       });
     });
   }
 
-  async function createPair(
+  function idle(session: Session): boolean {
+    return session.running === 0 && session.streams === 0;
+  }
+
+  function release(id: string): Promise<void> {
+    const session = sessions.get(id);
+    if (session === undefined) return Promise.resolve();
+    sessions.delete(id);
+    for (const answer of session.waiters) answer(unknownSession());
+    session.waiters.clear();
+    if (sessions.size === 0 && stopSweep !== undefined) {
+      stopSweep();
+      stopSweep = undefined;
+    }
+    return disposeServer(session.server);
+  }
+
+  function sweep(): void {
+    const at = now();
+    for (const session of [...sessions.values()]) {
+      if (idle(session) && at - session.lastActive >= MCP_SESSION_IDLE_MS) void release(session.id);
+    }
+  }
+
+  function longestIdle(): Session | undefined {
+    let oldest: Session | undefined;
+    for (const session of sessions.values()) {
+      if (!idle(session)) continue;
+      if (oldest === undefined || session.lastActive < oldest.lastActive) oldest = session;
+    }
+    return oldest;
+  }
+
+  function hasRoom(): boolean {
+    return sessions.size < MCP_MAX_SESSIONS || longestIdle() !== undefined;
+  }
+
+  function register(id: string, admission: Admission, pair: Pair, key: string | undefined): void {
+    if (admission.done) {
+      void disposeServer(pair.server);
+      return;
+    }
+    if (sessions.size >= MCP_MAX_SESSIONS) {
+      const victim = longestIdle();
+      if (victim === undefined) {
+        admission.answer(rejectTooMany());
+        void disposeServer(pair.server);
+        return;
+      }
+      void release(victim.id);
+    }
+    const session: Session = {
+      id,
+      transport: pair.transport,
+      server: pair.server,
+      scopeKey: key,
+      waiters: new Set([admission.answer]),
+      lastActive: now(),
+      running: 1,
+      streams: 0,
+    };
+    sessions.set(id, session);
+    admission.session = session;
+    if (stopSweep === undefined) stopSweep = schedule(sweep, MCP_SESSION_SWEEP_MS);
+  }
+
+  function track(): Admission {
+    const { promise: answered, resolve } = Promise.withResolvers<Response>();
+    const admission: Admission = {
+      answer: (answer: Response): void => {
+        admission.done = true;
+        resolve(answer);
+      },
+      answered,
+      done: false,
+      pair: undefined,
+      session: undefined,
+    };
+    admissions.add(admission);
+    return admission;
+  }
+
+  function buildPair(
+    admission: Admission,
     resolved: ResolvedScope | undefined,
     key: string | undefined,
-  ): Promise<WebStandardStreamableHTTPServerTransport> {
+  ): Pair {
     const surface = resolved === undefined ? unscopedSurface : scopedSurface(resolved);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: newSessionId,
       enableJsonResponse: true,
+      keepAliveMs,
       onsessioninitialized: (id: string): void => {
-        sessions.set(id, { transport, server, scopeKey: key });
+        register(id, admission, pair, key);
       },
       onsessionclosed: (id: string): void => {
-        const pair = sessions.get(id);
-        if (pair !== undefined) disposeServer(pair.server);
-        sessions.delete(id);
+        void release(id);
       },
     });
     transport.onclose = (): void => {
       if (transport.sessionId === undefined) return;
-      const pair = sessions.get(transport.sessionId);
-      if (pair !== undefined) disposeServer(pair.server);
-      sessions.delete(transport.sessionId);
+      void release(transport.sessionId);
     };
     transport.onerror = (e: Error): void => {
       deps.logger?.warn("mcp transport error", { error: e.message });
@@ -264,24 +444,97 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
       surface.instructions,
       deps.clock,
     );
-    await server.connect(transport);
-    return transport;
-  }
-
-  function pairFor(sid: string, key: string | undefined): SessionPair | undefined {
-    const pair = sessions.get(sid);
-    if (pair === undefined || pair.scopeKey !== key) return undefined;
+    const pair: Pair = { transport, server };
+    admission.pair = pair;
     return pair;
   }
 
-  async function handlePost(c: Context, resolved: ResolvedScope | undefined): Promise<Response> {
-    const key = resolved === undefined ? undefined : scopeKey(resolved.scope);
-    const sid = c.req.header("mcp-session-id");
-    if (sid !== undefined) {
-      const pair = pairFor(sid, key);
-      if (pair === undefined) return rejectUnknownSession(c);
-      return pair.transport.handleRequest(c.req.raw);
+  async function handedOut(admission: Admission, res: Response): Promise<boolean> {
+    const session = admission.session;
+    if (session === undefined) return true;
+    if (admission.done || res.status !== 200) return false;
+    if (res.headers.get("mcp-session-id") !== session.id) return false;
+    try {
+      const body = (await res.clone().json()) as { result?: unknown };
+      return body.result !== undefined && !admission.done;
+    } catch {
+      return false;
     }
+  }
+
+  function abandon(admission: Admission): void {
+    if (admission.session !== undefined) void release(admission.session.id);
+  }
+
+  function settle(admission: Admission): void {
+    admissions.delete(admission);
+    const session = admission.session;
+    if (session !== undefined) {
+      session.waiters.delete(admission.answer);
+      session.running--;
+      session.lastActive = now();
+    } else if (admission.pair !== undefined) {
+      void disposeServer(admission.pair.server);
+    }
+  }
+
+  function sessionFor(sid: string, key: string | undefined): Session | undefined {
+    const session = sessions.get(sid);
+    if (session === undefined || session.scopeKey !== key) return undefined;
+    return session;
+  }
+
+  function withStreamTracked(session: Session, res: Response): Response {
+    const isStream = res.headers.get("content-type")?.startsWith("text/event-stream") === true;
+    if (!isStream || res.body === null) return res;
+    session.streams++;
+    const body = trackStream(res.body, () => {
+      session.streams--;
+      session.lastActive = now();
+    });
+    return new Response(body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
+  }
+
+  async function untilEnded(
+    session: Session,
+    handled: Promise<Response>,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const { promise: ended, resolve } = Promise.withResolvers<Response>();
+    session.waiters.add(resolve);
+    const unwatch = watchAbort(signal, () => resolve(requestAborted()));
+    try {
+      return await Promise.race([ended, handled]);
+    } finally {
+      unwatch();
+      session.waiters.delete(resolve);
+    }
+  }
+
+  async function forward(session: Session, req: Request): Promise<Response> {
+    session.running++;
+    session.lastActive = now();
+    try {
+      const handled = session.transport.handleRequest(req);
+      const res =
+        req.method === "POST" ? await untilEnded(session, handled, req.signal) : await handled;
+      return withStreamTracked(session, res);
+    } finally {
+      session.running--;
+      session.lastActive = now();
+    }
+  }
+
+  async function initialize(
+    c: Context,
+    resolved: ResolvedScope | undefined,
+    key: string | undefined,
+    admission: Admission,
+  ): Promise<Response> {
     if (resolved !== undefined) {
       try {
         await assertScopeRootSafe(
@@ -292,18 +545,47 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
       } catch {
         return rejectInvalidScope(c);
       }
+      if (admission.done) return admission.answered;
     }
-    const transport = await createPair(resolved, key);
-    return transport.handleRequest(c.req.raw);
+    if (!hasRoom()) return rejectTooMany();
+    const pair = buildPair(admission, resolved, key);
+    await pair.server.connect(pair.transport);
+    return pair.transport.handleRequest(c.req.raw);
+  }
+
+  async function handlePost(c: Context, resolved: ResolvedScope | undefined): Promise<Response> {
+    const key = resolved === undefined ? undefined : scopeKey(resolved.scope);
+    const sid = c.req.header("mcp-session-id");
+    if (sid !== undefined) {
+      const session = sessionFor(sid, key);
+      if (session === undefined) return unknownSession();
+      return forward(session, c.req.raw);
+    }
+    if (closed) return rejectShuttingDown();
+    const admission = track();
+    const unwatch = watchAbort(c.req.raw.signal, () => admission.answer(requestAborted()));
+    try {
+      const res = await Promise.race([admission.answered, initialize(c, resolved, key, admission)]);
+      const handed = await handedOut(admission, res);
+      const answer = admission.done ? await admission.answered : res;
+      if (!handed) abandon(admission);
+      return answer;
+    } catch (e) {
+      abandon(admission);
+      throw e;
+    } finally {
+      unwatch();
+      settle(admission);
+    }
   }
 
   async function handleSession(c: Context, resolved: ResolvedScope | undefined): Promise<Response> {
     const sid = c.req.header("mcp-session-id");
     if (sid === undefined) return rejectMissingSession(c);
     const key = resolved === undefined ? undefined : scopeKey(resolved.scope);
-    const pair = pairFor(sid, key);
-    if (pair === undefined) return rejectUnknownSession(c);
-    return pair.transport.handleRequest(c.req.raw);
+    const session = sessionFor(sid, key);
+    if (session === undefined) return unknownSession();
+    return forward(session, c.req.raw);
   }
 
   function scoped(
@@ -328,5 +610,17 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
     app.delete(pattern, scoped(handleSession));
   }
 
-  return app;
+  async function close(): Promise<void> {
+    closed = true;
+    for (const admission of admissions) admission.answer(rejectShuttingDown());
+    const pending = [...admissions].filter((admission) => admission.session === undefined);
+    await Promise.all([
+      ...pending.flatMap((admission) =>
+        admission.pair === undefined ? [] : [disposeServer(admission.pair.server)],
+      ),
+      ...[...sessions.keys()].map(release),
+    ]);
+  }
+
+  return { routes: app, close };
 }

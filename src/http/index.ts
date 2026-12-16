@@ -25,6 +25,12 @@ export interface HttpAppDeps {
   readonly config?: Config;
   readonly logger?: Logger;
   readonly clock?: () => number;
+  readonly mcpKeepAliveMs?: number;
+}
+
+export interface HttpService {
+  readonly app: Hono;
+  readonly close: () => Promise<void>;
 }
 
 function buildVaultLookup(cfg: Config): (slug: string) => VaultDescriptor | null {
@@ -42,7 +48,12 @@ function buildVaultLookup(cfg: Config): (slug: string) => VaultDescriptor | null
 function silentWrite(_line: string): void {}
 
 export function buildHttpApp(deps: HttpAppDeps = {}): Hono {
+  return buildHttpService(deps).app;
+}
+
+export function buildHttpService(deps: HttpAppDeps = {}): HttpService {
   const app = new Hono();
+  let close = (): Promise<void> => Promise.resolve();
   const logger = deps.logger ?? createLogger({ level: "error", write: silentWrite });
 
   app.use("*", requestIdMiddleware());
@@ -84,7 +95,13 @@ export function buildHttpApp(deps: HttpAppDeps = {}): Hono {
     mountSearchRoutes(app, routeDeps);
     mountTagRoutes(app, routeDeps);
     mountGrepRoutes(app, routeDeps);
-    app.route("/mcp", buildMcpRoutes({ ...routeDeps, logger }));
+    const mcp = buildMcpRoutes({
+      ...routeDeps,
+      logger,
+      ...(deps.mcpKeepAliveMs !== undefined && { keepAliveMs: deps.mcpKeepAliveMs }),
+    });
+    app.route("/mcp", mcp.routes);
+    close = mcp.close;
   }
 
   app.onError((err, c) => {
@@ -104,5 +121,5 @@ export function buildHttpApp(deps: HttpAppDeps = {}): Hono {
     c.json({ error: { code: "not_found", message: `route ${c.req.path} not found` } }, 404),
   );
 
-  return app;
+  return { app, close: (): Promise<void> => close() };
 }

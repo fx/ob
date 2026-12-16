@@ -7,6 +7,7 @@ import type { Indexer, IndexerStatus, SearchHit } from "../src/indexer/index.ts"
 import { type Logger, createLogger } from "../src/log.ts";
 import type { Supervisor, VaultStatus } from "../src/obsidian/index.ts";
 import {
+  HTTP_IDLE_TIMEOUT_S,
   SHUTDOWN_TIMEOUT_MS,
   type ServeImpl,
   cliExit,
@@ -140,7 +141,7 @@ describe("startServer", () => {
   });
 
   test("uses injected serveImpl when provided", async () => {
-    let observed: { port: number; hostname: string } | undefined;
+    let observed: { port: number; hostname: string; idleTimeout: number } | undefined;
     const stubServer = {
       port: 12345,
       hostname: "stub-host",
@@ -148,7 +149,11 @@ describe("startServer", () => {
       stop: async () => undefined,
     };
     const injected: ServeImpl = (options) => {
-      observed = { port: options.port, hostname: options.hostname };
+      observed = {
+        port: options.port,
+        hostname: options.hostname,
+        idleTimeout: options.idleTimeout,
+      };
       return stubServer as unknown as ReturnType<typeof Bun.serve>;
     };
     const running = startServer({
@@ -158,7 +163,11 @@ describe("startServer", () => {
       logger: silentLogger(),
       serveImpl: injected,
     });
-    expect(observed).toEqual({ port: 9999, hostname: "test-host" });
+    expect(observed).toEqual({
+      port: 9999,
+      hostname: "test-host",
+      idleTimeout: HTTP_IDLE_TIMEOUT_S,
+    });
     expect(running.server).toBe(stubServer as unknown as ReturnType<typeof Bun.serve>);
     await running.shutdown();
   });
