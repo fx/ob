@@ -1386,3 +1386,142 @@ describe("main — a signal during startup", () => {
     expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 });
+
+describe("main — startup cleanup waits for what it started", () => {
+  test("an indexer that finishes loading during the stop has finished stopping before exit", async () => {
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((r) => {
+      exit = r;
+    });
+    let indexerStarted!: () => void;
+    const loading = new Promise<void>((r) => {
+      indexerStarted = r;
+    });
+    let finishLoading!: (idx: Indexer) => void;
+    let releaseSupervisor!: () => void;
+    let storeClosed = false;
+    const result = main(
+      {
+        OBSIDIAN_AUTH_TOKEN: TOKEN,
+        VAULTS_JSON: VAULTS,
+        HTTP_PORT: "0",
+        HTTP_HOST: "127.0.0.1",
+        LOG_LEVEL: "error",
+        ...tmpEnv(),
+      },
+      exit,
+      silentLogger(),
+      () => {
+        throw new Error("no port may be opened");
+      },
+      async () =>
+        fakeSupervisor(
+          [],
+          () =>
+            new Promise<void>((r) => {
+              releaseSupervisor = r;
+            }),
+        ),
+      () => {
+        indexerStarted();
+        return new Promise<Indexer>((r) => {
+          finishLoading = r;
+        });
+      },
+    );
+    await loading;
+    process.emit("SIGTERM");
+    await Bun.sleep(1);
+    finishLoading(
+      fakeIndexer([], async () => {
+        await Bun.sleep(50);
+        storeClosed = true;
+      }),
+    );
+    await Bun.sleep(1);
+    releaseSupervisor();
+    expect(await exited).toBe(0);
+    expect(storeClosed).toBe(true);
+    expect(await result).toBeUndefined();
+  });
+});
+
+describe("main — startup cleanup failures still exit 0 after a signal", () => {
+  function env(): Record<string, string | undefined> {
+    return {
+      OBSIDIAN_AUTH_TOKEN: TOKEN,
+      VAULTS_JSON: VAULTS,
+      HTTP_PORT: "0",
+      HTTP_HOST: "127.0.0.1",
+      LOG_LEVEL: "error",
+      ...tmpEnv(),
+    };
+  }
+
+  test("an indexer that fails to load during the stop is not waited for", async () => {
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((r) => {
+      exit = r;
+    });
+    let indexerStarted!: () => void;
+    const loading = new Promise<void>((r) => {
+      indexerStarted = r;
+    });
+    let failLoading!: (e: Error) => void;
+    let releaseSupervisor!: () => void;
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      undefined,
+      async () =>
+        fakeSupervisor(
+          [],
+          () =>
+            new Promise<void>((r) => {
+              releaseSupervisor = r;
+            }),
+        ),
+      () => {
+        indexerStarted();
+        return new Promise<Indexer>((_, reject) => {
+          failLoading = reject;
+        });
+      },
+    );
+    await loading;
+    process.emit("SIGTERM");
+    await Bun.sleep(1);
+    failLoading(new Error("model download failed"));
+    await Bun.sleep(1);
+    releaseSupervisor();
+    expect(await exited).toBe(0);
+    expect(await result).toBeUndefined();
+  });
+
+  test("a supervisor whose stop fails still lets the startup stop finish", async () => {
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((r) => {
+      exit = r;
+    });
+    let indexerStarted!: () => void;
+    const loading = new Promise<void>((r) => {
+      indexerStarted = r;
+    });
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      undefined,
+      async () => fakeSupervisor([], () => Promise.reject(new Error("stop failed"))),
+      () => {
+        indexerStarted();
+        return new Promise<Indexer>(() => undefined);
+      },
+    );
+    await loading;
+    process.emit("SIGTERM");
+    expect(await exited).toBe(0);
+    expect(await result).toBeUndefined();
+  });
+});
