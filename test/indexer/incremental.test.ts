@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { EmbedderError } from "../../src/errors.ts";

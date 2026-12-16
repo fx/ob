@@ -2,19 +2,57 @@ id: no-fixed-sleep
 language: TypeScript
 severity: error
 message: A test waits for a condition, not for a time. Use waitFor, nextMacrotask, simulatedLatency, quietPeriod or heartbeat from test/helpers/wait.ts. See docs/specs/architecture/index.md#test-trustworthiness
+utils:
+  zero-delay-call:
+    any:
+      - pattern: setTimeout($CB)
+      - pattern: setTimeout($CB, 0)
+      - pattern: setInterval($CB)
+      - pattern: setInterval($CB, 0)
+      - pattern: $OBJ.setTimeout($CB)
+      - pattern: $OBJ.setTimeout($CB, 0)
+      - pattern: $OBJ.setInterval($CB)
+      - pattern: $OBJ.setInterval($CB, 0)
 rule:
   any:
-    - pattern: setTimeout($CB, $MS)
-    - pattern: setTimeout($CB, $MS, $$$REST)
-    - pattern: setInterval($CB, $MS)
-    - pattern: setInterval($CB, $MS, $$$REST)
-    - pattern: Bun.sleep($MS)
-    - pattern: Bun.sleepSync($MS)
+    - all:
+        - any:
+            - kind: identifier
+            - kind: property_identifier
+            - kind: shorthand_property_identifier
+            - kind: shorthand_property_identifier_pattern
+            - kind: string_fragment
+        - regex: ^(setTimeout|setInterval)$
+        - not:
+            any:
+              - inside:
+                  matches: zero-delay-call
+              - inside:
+                  kind: member_expression
+                  inside:
+                    matches: zero-delay-call
+              - inside:
+                  kind: type_query
+                  stopBy: end
+    - all:
+        - any:
+            - pattern: Bun.sleep
+            - pattern: Bun.sleepSync
+            - pattern: Bun["sleep"]
+            - pattern: Bun["sleepSync"]
+        - not:
+            inside:
+              pattern: $F(0)
+    - pattern: const { $$$ } = Bun
+    - pattern: import $$$ from "node:timers"
+    - pattern: import $$$ from "timers"
     - pattern: import $$$ from "node:timers/promises"
     - pattern: import $$$ from "timers/promises"
+    - pattern: import("node:timers")
+    - pattern: import("timers")
     - pattern: import("node:timers/promises")
     - pattern: import("timers/promises")
-constraints:
-  MS:
-    not:
-      regex: ^0$
+    - pattern: require("node:timers")
+    - pattern: require("timers")
+    - pattern: require("node:timers/promises")
+    - pattern: require("timers/promises")

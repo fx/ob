@@ -10,7 +10,7 @@ import { type StoreRow, type VaultStore, openVaultStore } from "../../src/indexe
 import { type Logger, createLogger } from "../../src/log.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { simulatedLatency } from "../helpers/wait.ts";
+import { nextMacrotask, quietPeriod, simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -38,10 +38,6 @@ function fakeEmbedder(dim = 4): Embedder {
 
 const fakeStat = async (): Promise<number> => 1000;
 
-function macrotask(): Promise<void> {
-  return new Promise<void>((r) => setImmediate(r));
-}
-
 function signalledStat(relPath: string): {
   statMtimeMs: (abs: string) => Promise<number>;
   reached: Promise<void>;
@@ -60,7 +56,7 @@ function signalledStat(relPath: string): {
 }
 
 async function waitUntil(predicate: () => boolean): Promise<void> {
-  while (!predicate()) await macrotask();
+  while (!predicate()) await nextMacrotask();
 }
 
 describe("buildPipeline", () => {
@@ -600,7 +596,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     await waitUntil(() => firstStarted);
     const b = pipe.upsert("/abs/b.md", "b.md");
     await bStat.reached;
-    await macrotask();
+    await nextMacrotask();
     expect(batches).toHaveLength(1);
     resolveFirst([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([a, b]);
@@ -640,7 +636,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     await waitUntil(() => firstCalled);
     const upsertB = pipe.upsert("/abs/b.md", "b.md");
     await bStat.reached;
-    await macrotask();
+    await nextMacrotask();
     expect(secondCalled).toBe(false);
     resolveFirstEmbed([Float32Array.from([1, 0, 0, 0])]);
     await Promise.all([upsertA, upsertB]);
@@ -701,6 +697,44 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     expect(batches).toEqual([["a", "b"]]);
   });
 
+  test("a full batch queued during a flush is sent once the flush ends", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const batches: string[][] = [];
+    const gated: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        batches.push(texts);
+        if (batches.length === 1) await gate;
+        return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+      },
+    };
+    const chunk = (embedText: string): Chunk => ({
+      index: 0,
+      headingPath: [],
+      text: embedText,
+      embedText,
+      frontmatter: {},
+      links: [],
+      tags: [],
+    });
+    const batcher = new EmbedBatcher(gated, 1, 2);
+    const first = [batcher.submit([chunk("a")]), batcher.submit([chunk("b")])];
+    await waitFor(() => batches.length > 0);
+    const second = [batcher.submit([chunk("c")]), batcher.submit([chunk("d")])];
+    await nextMacrotask();
+    expect(batches).toEqual([["a", "b"]]);
+    release();
+    await waitFor(() => batches.length > 1);
+    expect(batches).toEqual([
+      ["a", "b"],
+      ["c", "d"],
+    ]);
+    expect((await Promise.all([...first, ...second])).length).toBe(4);
+  });
+
   test("stopping during a flush waits for it, cancels queued work and sends nothing more", async () => {
     let release = (): void => undefined;
     const gate = new Promise<void>((r) => {
@@ -726,7 +760,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     });
     const batcher = new EmbedBatcher(slow, 1, 32);
     const sent = batcher.submit([chunk("a")]);
-    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    await waitFor(() => batches.length > 0);
     const queued = batcher.submit([chunk("b")]);
     const queuedSettled = queued.then(
       () => "resolved",
@@ -737,12 +771,12 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       stopped = true;
     });
     expect(await queuedSettled).toBeInstanceOf(EmbedderError);
-    await new Promise((r) => setTimeout(r, 20));
+    await nextMacrotask();
     expect(stopped).toBe(false);
     release();
     await stopping;
     expect((await sent).length).toBe(1);
-    await new Promise((r) => setTimeout(r, 30));
+    await quietPeriod(30);
     expect(batches).toEqual([["a"]]);
     await expect(batcher.submit([chunk("c")])).rejects.toBeInstanceOf(EmbedderError);
     expect(batches).toEqual([["a"]]);
@@ -776,7 +810,7 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
       batcher.submit([chunk("a")]),
       batcher.submit([chunk("b")]),
     ]);
-    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    await waitFor(() => batches.length > 0);
     const stopping = batcher.stop();
     release();
     await stopping;
@@ -1195,7 +1229,7 @@ describe("markStopped (LDKr)", () => {
     );
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
     await aStat.reached;
-    await macrotask();
+    await nextMacrotask();
     expect(embedCalls).toBe(0);
     await pipe.markStopped();
     expect(await inFlight).toEqual({ indexed: false });

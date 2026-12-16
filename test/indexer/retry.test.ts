@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
@@ -13,14 +12,16 @@ import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import type { WatcherEvent, WatcherHandle } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { quietPeriod, simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
 function tmpDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-retry-${label}-`));
+  return tempDir(`retry-${label}`);
 }
 
 function makeConfig(dataDir: string): Config {
@@ -46,14 +47,6 @@ afterEach(async () => {
     if (f !== undefined) await f();
   }
 });
-
-async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 20));
-  }
-}
 
 interface Switchable extends Embedder {
   up: boolean;
@@ -261,14 +254,13 @@ describe("failed paths are retried", () => {
     emb.up = false;
     await expect(pipe.upsert(join(root, "a.md"), "a.md")).rejects.toThrow("embedder down");
     expect(pipe.unindexed()).toBe(1);
-    await new Promise<void>((r) => setTimeout(r, 60));
+    await waitFor(() => emb.calls.length > 1);
     expect(pipe.unindexed()).toBe(1);
-    expect(emb.calls.length).toBeGreaterThan(1);
     emb.up = true;
     await waitFor(() => pipe.unindexed() === 0);
     expect((await store.fingerprint("a.md"))?.sha256).toBeDefined();
     const settledCalls = emb.calls.length;
-    await new Promise<void>((r) => setTimeout(r, 60));
+    await quietPeriod(60);
     expect(emb.calls.length).toBe(settledCalls);
   });
 
@@ -340,7 +332,7 @@ describe("failed paths are retried", () => {
         embedder: emb,
         logger: silent(),
         readFile: async (p) => {
-          if (p.includes("good")) await new Promise<void>((r) => setTimeout(r, 15));
+          if (p.includes("good")) await simulatedLatency(15);
           return Bun.file(p).text();
         },
       },
@@ -444,7 +436,7 @@ describe("failed paths are retried", () => {
     await expect(pipe.upsert(join(root, "a.md"), "a.md")).rejects.toBeDefined();
     const calls = emb.calls.length;
     pipe.markStopped();
-    await new Promise<void>((r) => setTimeout(r, 100));
+    await quietPeriod(100);
     expect(emb.calls.length).toBe(calls);
   });
 });
@@ -474,7 +466,8 @@ describe("the indexer reports and retries what failed", () => {
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(indexer.status("v")?.unindexed).toBe(20);
     expect(indexer.status("v")?.documents).toBe(0);
-    await new Promise<void>((r) => setTimeout(r, 100));
+    const refusedCalls = emb.calls.length;
+    await waitFor(() => emb.calls.length > refusedCalls);
     expect(indexer.status("v")?.unindexed).toBe(20);
     emb.up = true;
     await waitFor(() => indexer.status("v")?.unindexed === 0);

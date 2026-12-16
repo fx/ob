@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -11,26 +10,27 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
-import { type Indexer, startIndexer } from "../../src/indexer/index.ts";
+import { startIndexer } from "../../src/indexer/index.ts";
 import { readIndexable, scanVault, walkVault } from "../../src/indexer/scanner.ts";
 import { openVaultStore } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { startSupervisor } from "../../src/obsidian/index.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
 function tmpDataDir(label: string): string {
-  return mkdtempSync(join(tmpdir(), `ob-converge-${label}-`));
+  return tempDir(`converge-${label}`);
 }
 
 function makeConfig(over: Partial<Config> = {}): Config {
@@ -57,23 +57,6 @@ afterEach(async () => {
     if (f !== undefined) await f();
   }
 });
-
-async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 10_000,
-  pollMs = 25,
-): Promise<void> {
-  const start = Date.now();
-  while (true) {
-    if (await predicate()) return;
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, pollMs));
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise<void>((r) => setTimeout(r, ms));
-}
 
 function sha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -149,7 +132,7 @@ async function editFromOutside(root: string, seed: number, ops: number): Promise
     } else {
       ageBy(pick(have));
     }
-    await sleep(Math.floor(rand() * 60));
+    await simulatedLatency(Math.floor(rand() * 60));
   }
 }
 
@@ -180,28 +163,29 @@ async function startVault(label: string, embedder: Embedder = buildHashEmbedder(
 async function expectConverged(dataDir: string, root: string): Promise<void> {
   let disk = new Map<string, string>();
   let stored = new Map<string, string>();
-  try {
-    await waitFor(
-      async () => {
-        disk = diskHashes(root);
-        stored = await storedHashes(dataDir, "v");
-        return sameMap(disk, stored);
-      },
-      15_000,
-      200,
-    );
-  } catch {
-    expect(Object.fromEntries(stored)).toEqual(Object.fromEntries(disk));
-  }
+  await waitFor(
+    async () => {
+      disk = diskHashes(root);
+      stored = await storedHashes(dataDir, "v");
+      return sameMap(disk, stored);
+    },
+    15_000,
+    200,
+  ).catch(() => undefined);
+  expect(Object.fromEntries(stored)).toEqual(Object.fromEntries(disk));
 }
 
-function outage(): Embedder & { up: boolean } {
+function outage(): Embedder & { up: boolean; refused: number } {
   const base = buildHashEmbedder(4);
   const e = {
     dim: 4,
     up: true,
+    refused: 0,
     embed(texts: string[]): Promise<Float32Array[]> {
-      if (!e.up) return Promise.reject(new Error("embedder down"));
+      if (!e.up) {
+        e.refused++;
+        return Promise.reject(new Error("embedder down"));
+      }
       return base.embed(texts);
     },
   };
@@ -223,8 +207,9 @@ describe("convergence: the index follows the files", () => {
       await editFromOutside(root, seed, 40);
       if (diskHashes(root).size > 0) {
         await waitFor(() => (indexer.status("v")?.unindexed ?? 0) > 0);
+        const refused = embedder.refused;
+        await waitFor(() => embedder.refused > refused);
       }
-      await sleep(500);
       expect(indexer.status("v")?.state).toBe("ready");
       embedder.up = true;
       await expectConverged(dataDir, root);
@@ -243,12 +228,12 @@ describe("convergence: the index follows the files", () => {
     writeFileSync(join(root, "notes/a.md"), "# A\n\nbravo restored text\n");
     const dayAgo = Date.now() / 1000 - DAY_S;
     utimesSync(join(root, "notes/a.md"), dayAgo, dayAgo);
+    let texts: string[] = [];
     await waitFor(async () => {
-      const hits = await indexer.search("v", "bravo");
-      return (
-        hits.some((h) => h.text.includes("bravo")) && !hits.some((h) => h.text.includes("alpha"))
-      );
+      texts = (await indexer.search("v", "bravo")).map((h) => h.text);
+      return texts.some((t) => t.includes("bravo")) && !texts.some((t) => t.includes("alpha"));
     });
+    expect(texts.some((t) => t.includes("alpha"))).toBe(false);
   }, 30_000);
 
   test("an API reindex of a restored revision stores the new content", async () => {

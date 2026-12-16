@@ -9,6 +9,7 @@ import {
   defaultSleep,
 } from "../../src/embeddings/openai.ts";
 import { EmbedderError } from "../../src/errors.ts";
+import { withImmediateTimers } from "../helpers/wait.ts";
 
 function jsonOk(vectors: number[][]): Response {
   return new Response(JSON.stringify({ data: vectors.map((embedding) => ({ embedding })) }), {
@@ -307,16 +308,8 @@ describe("buildOpenAIEmbedder", () => {
       if (attempts === 1) return new Response("rate", { status: 429 });
       return jsonOk([[1, 2, 3]]);
     };
-    const realSetTimeout = globalThis.setTimeout;
-    Object.assign(globalThis, {
-      setTimeout: (cb: () => void): unknown => realSetTimeout(cb, 1),
-    });
-    try {
-      const e = buildOpenAIEmbedder({ apiKey: "k", model: "m" }, { fetch: fakeFetch });
-      await e.embed(["x"]);
-    } finally {
-      globalThis.setTimeout = realSetTimeout;
-    }
+    const e = buildOpenAIEmbedder({ apiKey: "k", model: "m" }, { fetch: fakeFetch });
+    await withImmediateTimers(() => e.embed(["x"]));
     expect(attempts).toBe(2);
   });
 
