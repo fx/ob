@@ -213,7 +213,6 @@ export async function listPaths(
   slug: string,
   opts: ListPathsOptions = {},
 ): Promise<ListPathsResult> {
-  const v = resolveVault(deps, slug);
   const g = guardContext(deps, slug);
   const limit = Math.min(opts.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
   const cursor = decodeCursor(opts.cursor);

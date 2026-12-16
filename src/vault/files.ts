@@ -144,7 +144,6 @@ export async function readFile(
   raw: string,
 ): Promise<ReadFileResult> {
   const path = vaultPath(raw);
-  const v = resolveVault(deps, slug);
   const { bytes, stat } = await guardedRead(guardContext(deps, slug), path);
   return {
     path,
