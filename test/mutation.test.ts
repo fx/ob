@@ -8,6 +8,7 @@ import {
   moduleScore,
   readModules,
   unassignedFiles,
+  unmatchedTests,
 } from "./mutation.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -55,6 +56,26 @@ describe("mutation modules", () => {
     ]);
   });
 
+  test("every module's test paths select at least one test file in this repository", () => {
+    const modules = readModules(join(ROOT, "stryker.config.json"));
+    expect(unmatchedTests(ROOT, modules)).toEqual([]);
+  });
+
+  test("a test path that selects no test file, and a module without test paths, are named", () => {
+    const root = tree(["test/server.test.ts", "test/http/a.test.ts", "test/helpers/x.ts"]);
+    const modules = {
+      core: { ...mod(["src/*.ts"]), tests: ["test/server", "test/frontmatter"] },
+      http: { ...mod(["src/http/**/*.ts"]), tests: ["test/http"] },
+      helpers: { ...mod(["src/h/**/*.ts"]), tests: ["test/helpers"] },
+      none: mod(["src/n/**/*.ts"]),
+    };
+    expect(unmatchedTests(root, modules)).toEqual([
+      "core: test path test/frontmatter selects no test file",
+      "helpers: test path test/helpers selects no test file",
+      "none: no test paths",
+    ]);
+  });
+
   test("a floor outside 0 to 100 is named", () => {
     const root = tree(["src/a.ts"]);
     expect(unassignedFiles(root, { top: mod(["src/*.ts"], 101) })).toEqual(["top: floor 101"]);
@@ -68,6 +89,19 @@ describe("mutation score", () => {
       "src/y/b.ts": ["Survived", "Survived"],
     });
     expect(moduleScore(r, mod(["src/x/**/*.ts"]))).toEqual({ detected: 2, valid: 4, score: 50 });
+  });
+
+  test("leaves out mutants that do not compile, crash the run or are ignored, as Stryker's own score does", () => {
+    const r = report({
+      "src/x/a.ts": ["Killed", "Survived", "Survived", "CompileError", "RuntimeError", "Ignored"],
+    });
+    expect(moduleScore(r, mod(["src/x/**/*.ts"]))).toEqual({
+      detected: 1,
+      valid: 3,
+      score: 33.33,
+    });
+    const errorsOnly = report({ "src/x/a.ts": ["CompileError", "RuntimeError", "Ignored"] });
+    expect(moduleScore(errorsOnly, mod(["src/x/**/*.ts"])).valid).toBe(0);
   });
 
   test("a score below the floor fails; at the floor passes; well above asks for a higher floor", () => {

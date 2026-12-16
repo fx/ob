@@ -57,6 +57,22 @@ export function unassignedFiles(root: string, modules: Record<string, MutationMo
   return problems;
 }
 
+export function unmatchedTests(root: string, modules: Record<string, MutationModule>): string[] {
+  const tests = (readdirSync(join(root, "test"), { recursive: true }) as string[])
+    .map((f) => `test/${f.split("\\").join("/")}`)
+    .filter((f) => f.endsWith(".test.ts"));
+  const problems: string[] = [];
+  for (const [name, mod] of Object.entries(modules)) {
+    if (mod.tests.length === 0) problems.push(`${name}: no test paths`);
+    for (const filter of mod.tests) {
+      if (!tests.some((f) => f.includes(filter))) {
+        problems.push(`${name}: test path ${filter} selects no test file`);
+      }
+    }
+  }
+  return problems;
+}
+
 export function moduleScore(report: Report, mod: MutationModule): ModuleScore {
   let detected = 0;
   let valid = 0;
@@ -106,7 +122,7 @@ function main(argv: readonly string[]): void {
   const [command, arg, ...rest] = argv;
 
   if (command === "modules") {
-    const problems = unassignedFiles(root, modules);
+    const problems = [...unassignedFiles(root, modules), ...unmatchedTests(root, modules)];
     if (problems.length > 0) {
       for (const p of problems) console.error(`[mutation] ${p}`);
       process.exit(1);
