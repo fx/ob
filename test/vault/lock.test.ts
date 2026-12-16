@@ -1,8 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 
 describe("withPathLock", () => {
+  test("nextWaiter resolves when a caller queues behind a held lock, not when one takes it free", async () => {
+    const key = "nextWaiter-k";
+    let fired = false;
+    const waiting = nextWaiter(key).then(() => {
+      fired = true;
+    });
+    let release!: () => void;
+    const held = withPathLock(
+      key,
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+        }),
+    );
+    await Promise.resolve();
+    expect(fired).toBe(false);
+    let ran = false;
+    const queued = withPathLock(key, async () => {
+      ran = true;
+    });
+    await waiting;
+    expect({ fired, ran }).toEqual({ fired: true, ran: false });
+    release();
+    await Promise.all([held, queued]);
+    expect(ran).toBe(true);
+  });
+
   test("serialises calls on the same key", async () => {
     const order: number[] = [];
     const tasks = Array.from({ length: 5 }, (_v, i) =>

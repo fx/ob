@@ -26,7 +26,7 @@ import {
 } from "../../src/vault/files.ts";
 import { createFolder } from "../../src/vault/folders.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
@@ -71,9 +71,11 @@ async function whileLocked<T>(
   during: () => void,
   op: () => Promise<T>,
 ): Promise<{ result: Promise<T> }> {
+  const key = pathLockKey(fx.root, vaultPath(rel));
+  const waiting = nextWaiter(key);
   let release!: () => void;
   const held = withPathLock(
-    pathLockKey(fx.root, vaultPath(rel)),
+    key,
     () =>
       new Promise<void>((r) => {
         release = r;
@@ -81,7 +83,13 @@ async function whileLocked<T>(
   );
   const result = op();
   result.catch(() => undefined);
-  await new Promise((r) => setTimeout(r, 5));
+  await Promise.race([
+    waiting,
+    result.then(
+      () => Promise.reject(new Error("the operation finished without waiting on the lock")),
+      (e: unknown) => Promise.reject(e),
+    ),
+  ]);
   during();
   release();
   await held;
