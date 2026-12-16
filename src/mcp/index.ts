@@ -1,11 +1,8 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { type Context, Hono } from "hono";
-import type { Indexer } from "../indexer/index.ts";
-import type { Logger } from "../log.ts";
-import type { Supervisor } from "../obsidian/index.ts";
-import type { VaultServiceDeps } from "../vault/files.ts";
 import type { StatusDeps } from "../vault/status.ts";
+import type { McpRoutesDeps, SweepScheduler } from "./deps.ts";
 import { buildResourceHandler, type ResourceHandler } from "./resources.ts";
 import {
   assertScopeRootSafe,
@@ -36,29 +33,19 @@ import { searchTool } from "./tools/search.ts";
 import { vaultStatusTool } from "./tools/vault_status.ts";
 import { writeFileTool } from "./tools/write_file.ts";
 
+export type { McpRoutesDeps } from "./deps.ts";
+
 export const MCP_SSE_KEEP_ALIVE_MS = 15_000;
 export const MCP_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MCP_SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
 export const MCP_MAX_SESSIONS = 1000;
 export const MCP_SESSION_SWEEP_MS = 60_000;
 
-export type SweepScheduler = (sweep: () => void, intervalMs: number) => () => void;
-
 export const unrefSweepScheduler: SweepScheduler = (sweep, intervalMs) => {
   const timer = setInterval(sweep, intervalMs);
   timer.unref();
   return (): void => clearInterval(timer);
 };
-
-export interface McpRoutesDeps extends VaultServiceDeps {
-  readonly supervisor: Supervisor;
-  readonly indexer: Indexer;
-  readonly logger?: Logger;
-  readonly randomUUID?: () => string;
-  readonly keepAliveMs?: number;
-  readonly sweepScheduler?: SweepScheduler;
-  readonly sessionClock?: () => number;
-}
 
 export interface McpRoutes {
   readonly routes: Hono;
