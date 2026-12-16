@@ -5,7 +5,7 @@
 Test the documents against the code, and correct the README, CONTRIBUTING and `.env.example`, which the spec corrections of this series could not touch.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0028, 0031, 0032
 
 ## Motivation
@@ -67,10 +67,10 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] The five tests, run by `check:static` from [0032](0032-merge-gate.md) as well as by `test:cov`, so the `static` job runs them on a docs-only pull request; lychee joins `check:static` too. Where a table cannot be parsed, change the table, not the parser.
-  - [ ] Each test also runs on a copy of its document with one planted error and must fail.
-  - [ ] Correct `.env.example`, README and CONTRIBUTING as listed above.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] The five tests, run by `check:static` from [0032](0032-merge-gate.md) as well as by `test:cov`, so the `static` job runs them on a docs-only pull request; lychee joins `check:static` too. Where a table cannot be parsed, change the table, not the parser.
+  - [x] Each test also runs on a copy of its document with one planted error and must fail.
+  - [x] Correct `.env.example`, README and CONTRIBUTING as listed above.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

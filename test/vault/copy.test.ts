@@ -20,11 +20,11 @@ import {
   VaultNotFoundError,
 } from "../../src/errors.ts";
 import { copyPath } from "../../src/vault/copy.ts";
-import type { VaultServiceDeps } from "../../src/vault/files.ts";
-import type { GuardSite } from "../../src/vault/guarded.ts";
+import type { GuardSite } from "../../src/vault/hooks.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
+import type { VaultServiceDeps } from "../../src/vault/service.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { makeVaultFixture, type VaultFixture } from "./helpers.ts";
 

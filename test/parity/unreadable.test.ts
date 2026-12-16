@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "../../src/log.ts";
-import type { PathOpHooks } from "../../src/vault/files.ts";
+import type { PathOpHooks } from "../../src/vault/hooks.ts";
 import { listPaths } from "../../src/vault/paths.ts";
 import { makeVaultFixture, permissionDenied } from "../vault/helpers.ts";
 import { callMcp, callRestJson, makeParityFixture } from "./helpers.ts";

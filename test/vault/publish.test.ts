@@ -14,20 +14,14 @@ import {
 import { join } from "node:path";
 import { AlreadyExistsError, InvalidPathError } from "../../src/errors.ts";
 import { copyPath } from "../../src/vault/copy.ts";
-import {
-  appendFile,
-  patchFile,
-  readFile,
-  sha256,
-  type VaultServiceDeps,
-  writeFile,
-} from "../../src/vault/files.ts";
+import { appendFile, patchFile, readFile, writeFile } from "../../src/vault/files.ts";
 import { createFolder } from "../../src/vault/folders.ts";
-import type { GuardSite, PublishSite } from "../../src/vault/guarded.ts";
+import type { GuardSite, PublishSite } from "../../src/vault/hooks.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
+import { sha256, type VaultServiceDeps } from "../../src/vault/service.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { guardAt, makeVaultFixture, type VaultFixture } from "./helpers.ts";

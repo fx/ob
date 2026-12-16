@@ -1,6 +1,6 @@
 import { CopyInput } from "../../schemas/index.ts";
 import { copyPath } from "../../vault/copy.ts";
-import type { VaultServiceDeps } from "../../vault/files.ts";
+import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 export function copyTool(deps: VaultServiceDeps): ToolDefinition {

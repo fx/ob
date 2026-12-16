@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import {
   DocNotFoundError,
@@ -8,55 +7,15 @@ import {
   PatchAmbiguousError,
   PatchNoMatchError,
   UnsupportedMediaTypeError,
-  VaultNotFoundError,
 } from "../errors.ts";
 import { serializeNote } from "../frontmatter.ts";
-import type { Indexer } from "../indexer/index.ts";
-import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
-import type { GrepWorkerHandle } from "./grep.ts";
-import { assertContained, atStep, type GuardSite, guardContext, guardedRead } from "./guarded.ts";
+import { assertContained, atStep, guardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { safeJoin, type VaultPath, vaultPath } from "./path.ts";
 import { lstatDestination, publishFile, publishWithParents, warnTempLeft } from "./publish.ts";
+import { resolveVault, sha256, tryReindexResult, type VaultServiceDeps } from "./service.ts";
 import { decodeUtf8 } from "./utf8.ts";
-
-export interface VaultDescriptor {
-  readonly slug: string;
-  readonly name: string;
-  readonly root: string;
-}
-
-export interface VaultServiceDeps {
-  vault(slug: string): VaultDescriptor | null;
-  readonly indexer: Pick<
-    Indexer,
-    "reindex" | "drop" | "dropHidden" | "search" | "tags" | "indexedPaths" | "isIndexable"
-  >;
-  readonly now?: () => number;
-  readonly clock?: () => number;
-  readonly randomUUID?: () => string;
-  readonly logger?: Logger;
-  readonly hooks?: PathOpHooks;
-  readonly linkScope?: (slug: string) => LinkScope | null;
-  readonly spawnGrepWorker?: () => GrepWorkerHandle;
-}
-
-export interface LinkScope {
-  readonly root: string;
-  readonly prefix: string;
-}
-
-export interface PathOpHooks {
-  readonly beforeRead?: (path: string) => Promise<void>;
-  readonly beforeReadDir?: (path: string) => Promise<void>;
-  readonly afterOpenDir?: (path: string) => Promise<void>;
-  readonly beforeListRead?: (path: string) => Promise<void>;
-  readonly beforeRemove?: (path: string) => Promise<void>;
-  readonly afterRemove?: (path: string) => Promise<void>;
-  readonly beforeStep?: (site: GuardSite, paths: readonly string[]) => Promise<void>;
-  readonly onLinkParse?: (path: string) => void;
-}
 
 export interface ReadFileResult {
   readonly path: string;
@@ -91,6 +50,7 @@ export interface AppendFileResult {
   readonly size: number;
   readonly sha256: string;
   readonly contentType: string;
+  readonly created: false;
   readonly indexed: boolean;
 }
 
@@ -106,37 +66,6 @@ export interface PatchFileBody {
 
 export interface PatchFileResult extends WriteFileResult {
   readonly edits: number;
-}
-
-export function sha256(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-export function monotonicNow(): number {
-  return performance.now();
-}
-
-export function resolveVault(deps: VaultServiceDeps, slug: string): VaultDescriptor {
-  const v = deps.vault(slug);
-  if (v === null) throw new VaultNotFoundError(slug);
-  return v;
-}
-
-export async function tryReindexResult(
-  deps: VaultServiceDeps,
-  slug: string,
-  path: VaultPath,
-): Promise<{ ok: boolean; indexed: boolean }> {
-  try {
-    return { ok: true, indexed: (await deps.indexer.reindex(slug, path)).indexed };
-  } catch (e) {
-    deps.logger?.warn("indexer.reindex failed; chokidar will reconcile", {
-      vault: slug,
-      path,
-      error: e instanceof Error ? e.message : String(e),
-    });
-    return { ok: false, indexed: false };
-  }
 }
 
 async function tryReindex(deps: VaultServiceDeps, slug: string, path: VaultPath): Promise<boolean> {
@@ -366,6 +295,7 @@ export async function appendFile(
       size: stat.size,
       sha256: sha256(combined),
       contentType: detectContentType(path),
+      created: false,
       indexed,
     };
   });

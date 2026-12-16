@@ -1,7 +1,7 @@
 import { VaultNotFoundError } from "../errors.ts";
 import type { SearchHit } from "../indexer/index.ts";
 import type { SearchMode } from "../indexer/store.ts";
-import type { VaultServiceDeps } from "./files.ts";
+import type { VaultServiceDeps } from "./service.ts";
 
 export interface SearchArgs {
   readonly query: string;

@@ -2,9 +2,10 @@ import type { Stats } from "node:fs";
 import { constants, promises as fs } from "node:fs";
 import { resolve, sep } from "node:path";
 import { assertSafeRelativePath, DocNotFoundError, InvalidPathError } from "../errors.ts";
-import { type PathOpHooks, resolveVault, type VaultServiceDeps } from "./files.ts";
+import type { GuardContext, GuardSite } from "./hooks.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { assertNotSymlinkEscape, safeJoin, type VaultPath, vaultPath } from "./path.ts";
+import { resolveVault, type VaultServiceDeps } from "./service.ts";
 
 export class OversizeReadError extends Error {
   readonly path: string;
@@ -196,41 +197,6 @@ export async function dropIndexedUnder(
       })) && ok;
   }
   return ok;
-}
-
-export type PublishSite = "write" | "copy" | "rewrite";
-
-export type PublishStep = "openTmp" | "writeTmp" | "statTmp" | "rename" | "link" | "unlinkTmp";
-
-export type GuardSite =
-  | "read.open"
-  | "list.openDir"
-  | "folder.mkdir"
-  | "write.read"
-  | "parents.mkdir"
-  | "parents.rmdir"
-  | "delete.remove"
-  | "move.link"
-  | "move.rename"
-  | "move.beforeSourceCheck"
-  | "move.unlinkSource"
-  | "move.afterPublish"
-  | "copy.read"
-  | "copy.mkdirStaging"
-  | "copy.entry"
-  | "copy.renameStaging"
-  | "copy.rmStaging"
-  | "rewrite.read"
-  | `${PublishSite}.${PublishStep}`;
-
-declare const guardBrand: unique symbol;
-
-export interface GuardContext {
-  readonly root: string;
-  readonly base: string;
-  readonly hooks?: PathOpHooks | undefined;
-  readonly afterCheck?: (() => Promise<void>) | undefined;
-  readonly [guardBrand]: true;
 }
 
 export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext {

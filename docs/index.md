@@ -44,11 +44,11 @@
 | 0027 | [single-write-path](changes/0027-single-write-path.md) | [rest-api](specs/rest-api/) | complete | 0026 |
 | 0028 | [error-contract](changes/0028-error-contract.md) | [rest-api](specs/rest-api/) | complete | 0027 |
 | 0029 | [mcp-connection-lifecycle](changes/0029-mcp-connection-lifecycle.md) | [mcp-server](specs/mcp-server/) | complete | — |
-| 0030 | [strict-static-checks](changes/0030-strict-static-checks.md) | [architecture](specs/architecture/) | draft | 0025, 0027 |
+| 0030 | [strict-static-checks](changes/0030-strict-static-checks.md) | [architecture](specs/architecture/) | complete | 0025, 0027 |
 | 0031 | [test-gates](changes/0031-test-gates.md) | [architecture](specs/architecture/) | complete | — |
 | 0032 | [merge-gate](changes/0032-merge-gate.md) | [architecture](specs/architecture/) | draft | 0031 |
 | 0033 | [image-contents](changes/0033-image-contents.md) | [architecture](specs/architecture/) | complete | — |
-| 0034 | [site-gates](changes/0034-site-gates.md) | [landing-site](specs/landing-site/) | draft | 0030, 0032 |
+| 0034 | [site-gates](changes/0034-site-gates.md) | [landing-site](specs/landing-site/) | complete | 0030, 0032 |
 | 0035 | [move-link-scan](changes/0035-move-link-scan.md) | [rest-api](specs/rest-api/) | complete | 0027 |
 | 0036 | [chunker-completeness](changes/0036-chunker-completeness.md) | [vault-indexer](specs/vault-indexer/) | complete | 0025 |
 | 0037 | [process-lifecycle](changes/0037-process-lifecycle.md) | [obsidian-sync](specs/obsidian-sync/) | complete | 0029 |
@@ -57,4 +57,4 @@
 | 0040 | [bounded-embedding](changes/0040-bounded-embedding.md) | [vault-indexer](specs/vault-indexer/) | complete | 0038 |
 | 0041 | [search-results](changes/0041-search-results.md) | [vault-indexer](specs/vault-indexer/) | complete | — |
 | 0042 | [config-strictness](changes/0042-config-strictness.md) | [architecture](specs/architecture/) | complete | — |
-| 0043 | [docs-parity](changes/0043-docs-parity.md) | [architecture](specs/architecture/) | draft | 0028, 0031, 0032 |
+| 0043 | [docs-parity](changes/0043-docs-parity.md) | [architecture](specs/architecture/) | complete | 0028, 0031, 0032 |

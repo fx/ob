@@ -20,7 +20,7 @@
       "!**/yarn.lock",
       "!**/pnpm-lock.yaml",
       "!**/.tailscale",
-      "!**/site"
+      "site/vite.config.ts"
     ]
   },
   "formatter": {
@@ -39,18 +39,15 @@
       "suspicious": {
         "noExplicitAny": "error",
         "noSkippedTests": "error",
-        "noUnassignedVariables": "error"
-      },
-      "style": {
-        "noRestrictedImports": {
+        "noUnassignedVariables": "error",
+        "noImportCycles": {
           "level": "error",
           "options": {
-            "paths": {
-              "gray-matter": "Frontmatter is read and written only through src/frontmatter.ts.",
-              "js-yaml": "Frontmatter is read and written only through src/frontmatter.ts."
-            }
+            "ignoreTypes": false
           }
-        },
+        }
+      },
+      "style": {
         "noCommonJs": "error"
       },
       "correctness": {
@@ -65,6 +62,11 @@
       "trailingCommas": "all"
     }
   },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
   "assist": {
     "actions": {
       "source": {
@@ -73,16 +75,6 @@
     }
   },
   "overrides": [
-    {
-      "includes": ["**/src/frontmatter.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": "off"
-          }
-        }
-      }
-    },
     {
       "includes": ["src/**"],
       "linter": {

@@ -9,7 +9,8 @@ import {
   InvalidQueryError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
-import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
+import { writeFile } from "../../src/vault/files.ts";
+import type { PathOpHooks } from "../../src/vault/hooks.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import {
@@ -22,6 +23,7 @@ import {
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
+import type { VaultServiceDeps } from "../../src/vault/service.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { guardAt, makeVaultFixture, permissionDenied, type VaultFixture } from "./helpers.ts";
 

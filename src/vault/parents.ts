@@ -1,7 +1,8 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { InvalidPathError } from "../errors.ts";
-import { assertContained, type GuardContext, guarded } from "./guarded.ts";
+import { assertContained, guarded } from "./guarded.ts";
+import type { GuardContext } from "./hooks.ts";
 
 export class ParentVanishedError extends Error {
   constructor(message: string) {

@@ -55,6 +55,15 @@ Scoping confines a cooperating client and is not an access control; see
 
 ## Run
 
+The `ghcr.io/fx/ob` image is private, so pulling it needs access to the
+package. Without that, build the image from a clone and run it as `ob` in
+place of `ghcr.io/<org>/ob:<tag>` below:
+
+```bash
+git clone https://github.com/fx/ob.git && cd ob
+docker build -t ob .
+```
+
 The canonical invocation:
 
 ```bash
@@ -78,7 +87,8 @@ docker run --rm \
 
 All runtime configuration is environment-variable driven (no config files
 baked into the image). The architecture spec is the single source of truth;
-this table mirrors it for convenience.
+this table mirrors it for convenience, and `test/docs/env.test.ts` fails when
+either table, or `.env.example`, disagrees with the code.
 
 | Variable | Required | Description |
 |---|---|---|
@@ -90,7 +100,7 @@ this table mirrors it for convenience.
 | `EMBEDDING_PROVIDER` | no | `transformers` (default) or `openai`. |
 | `EMBEDDING_MODEL` | no | Provider-specific model id. Default `Xenova/all-MiniLM-L6-v2` (384-dim) for `transformers`, `text-embedding-3-small` for `openai`. Changing it or `EMBEDDING_PROVIDER` re-embeds every vault on the next start. |
 | `OPENAI_API_KEY` | when `EMBEDDING_PROVIDER=openai` | API key. |
-| `OPENAI_BASE_URL` | no | Override OpenAI base URL (for OpenAI-compatible endpoints). |
+| `OPENAI_BASE_URL` | no | Override OpenAI base URL (for OpenAI-compatible endpoints), without a trailing `/v1`: ob appends `/v1/embeddings` itself, so `https://host/v1` would request `https://host/v1/v1/embeddings`. |
 | `LOG_LEVEL` | no | `trace`, `debug`, `info`, `warn`, `error`. Default `info`. |
 | `OB_SYNC_FILE_TYPES` | no | Comma-separated subset of `image,audio,pdf,video,unsupported` passed to `ob sync-config --file-types`. Empty string clears the list (sync everything). Unset preserves the on-disk value. |
 | `OB_SYNC_EXCLUDED_FOLDERS` | no | Forwarded verbatim to `ob sync-config --excluded-folders`. Empty string clears. |
@@ -118,12 +128,13 @@ default attachment types AND syncs everything else (the typical fix for
 
 ### First-run latency
 
-With the default `transformers` embedding provider, the first request
-triggers a one-time download of `Xenova/all-MiniLM-L6-v2` (~90 MB) into
-`/data/models/`. Subsequent starts read from the cache, so mounting `/data`
-on a persistent volume keeps that cost paid once. To pre-warm, hit any
-indexing or search endpoint after start; or set `EMBEDDING_PROVIDER=openai`
-to skip the local model entirely.
+With the default `transformers` embedding provider, ob loads the model before
+it opens the port, so the first start downloads `Xenova/all-MiniLM-L6-v2`
+(~90 MB) into `/data/models/` and answers no request, `/healthz` included,
+until that download has finished. The image's health check allows a 60-second
+start period for it. Later starts read the model from the cache, so mounting
+`/data` on a persistent volume pays that cost once. Set
+`EMBEDDING_PROVIDER=openai` to skip the local model entirely.
 
 ### Health & readiness
 
@@ -286,8 +297,8 @@ project got from greenfield to today.
 Every tool version lives once, in `mise.toml`: Bun, Node, `obsidian-headless`,
 hadolint, actionlint, shellcheck, zizmor and lychee, and the minimum mise
 version. `package.json` pins the npm dependencies (`@biomejs/biome`, `oxlint`,
-`@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` writes the Bun
-and Node versions and digests in its `FROM` lines and keeps an
+`knip`, `@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` writes the
+Bun and Node versions and digests in its `FROM` lines and keeps an
 `OBSIDIAN_HEADLESS_VERSION` argument; `test/tool-versions.test.ts` fails when
 any copy of a version differs from `mise.toml`. `bun add` and `bun update`
 take no version published less than 7 days ago (`minimumReleaseAge` in
@@ -314,7 +325,7 @@ coverage and checking the PR title. CI calls the same scripts, so a tree that
 passes it locally passes those checks in CI:
 
 ```bash
-bun run check:static # lint, types, actionlint, zizmor, bun audit, test/docs/ + test/site/
+bun run check:static # lint, types, actionlint, zizmor, lychee, bun audit, test/docs/ + test/site/
 bun run check        # check:static, then the full suite with the coverage gate
 bun run test:cov     # full test suite + 100% coverage gate on src/
 ```
@@ -327,6 +338,10 @@ make static          # bun run check:static
 make test            # tests + coverage only
 make image           # sudo docker build -t ob:dev .   (local sanity build)
 ```
+
+The Docker targets run `docker` through `sudo`. `make image SUDO=` runs it
+without, for a user in the `docker` group or with rootless Docker; the
+[Docker E2E test](#docker-e2e-test) does the same with `OB_DOCKER_SUDO=""`.
 
 ### Releases and image publishing
 
@@ -350,9 +365,9 @@ Pinning guidance for consumers:
 
 | Tag | Use when |
 |-----|----------|
-| `:X.Y.Z` (e.g. `:0.1.2`) | You want exactly one immutable build. The strongest pin. |
-| `:X.Y` (e.g. `:0.1`) | You want patch updates inside a minor line. |
-| `:X` (e.g. `:0`) | You want minor + patch updates inside a major line. (Note: pre-1.0, this floats across feature work; use sparingly.) |
+| `:X.Y.Z` (e.g. `:1.5.0`) | You want exactly one immutable build. The strongest pin. |
+| `:X.Y` (e.g. `:1.5`) | You want patch updates inside a minor line. |
+| `:X` (e.g. `:1`) | You want minor + patch updates inside a major line; a breaking change moves to the next major. |
 | `:latest` | You always want the newest stable release. |
 | `:main` | You want the tip of `main` (rolling). Useful for testing pre-release fixes; not for production. |
 | `:sha-<short>` | You want to pin a specific commit on `main`. |
@@ -366,16 +381,28 @@ are not part of the release path.
 |--------|----------|---------|
 | `RELEASE_PLEASE_TOKEN` | yes | A fine-grained PAT limited to this repository's contents and pull requests, used by the `release` job of `ci.yml`. The default `GITHUB_TOKEN` cannot start other workflow runs, so a release PR or `vX.Y.Z` tag it created would never run CI, and the semver image tags `:X.Y.Z` / `:X.Y` / `:X` / `:latest` would never be published. There is no fallback: `release` fails when the secret is missing. A GitHub App installation token does not fit, because it expires an hour after it is made. |
 
-`bun run lint` runs Biome, oxlint, the ast-grep rules under `rules/`, the comment
-check and `hadolint Dockerfile`. The comment check, `bun run lint:comments`,
+`bun run lint` runs Biome, oxlint, knip, the import check (`bun run lint:imports`,
+which checks the dependency direction on resolved paths), the ast-grep rules under
+`rules/`, the comment check and `hadolint Dockerfile`. The comment check, `bun run lint:comments`,
 fails on any comment in a tracked code or config file (ast-grep for parsed
 languages, `git grep` for the rest and for ast-grep's own ignore directive); see
 [Code Comments](docs/specs/architecture/index.md#code-comments) for what it
 covers and the few directives it allows. `bun run lint:workflows` runs
 actionlint and zizmor over `.github/` (zizmor reads `.github/zizmor.yml`), and
-`bun run audit` fails on any advisory of level high or above. hadolint,
-actionlint, shellcheck and zizmor come from `mise install` and are found only
-with mise activated or under `mise exec --`.
+`bun run lint:links` runs lychee offline over every tracked Markdown file and
+fails on a link to a missing file or anchor, and `bun run audit` fails on any
+advisory of level high or above. hadolint, actionlint, shellcheck, zizmor and
+lychee come from `mise install` and are found only with mise activated or
+under `mise exec --`.
+
+The tests under `test/docs/` hold the documents to the code: the environment
+tables here and in the architecture spec, and `.env.example`, against the
+variables `src/config` reads and their defaults; the REST route headings and
+the code-and-status table against the routes the server holds and
+`src/http/errors.ts`; the MCP tool table against the registered tools; live
+response bodies against the response schemas; and `docs/index.yml` and
+`docs/index.md` against the specs and change documents. See
+[Documentation checks](docs/specs/architecture/index.md#documentation-checks).
 
 ### Docker E2E test
 

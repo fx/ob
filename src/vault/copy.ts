@@ -1,12 +1,10 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { AlreadyExistsError, DocNotFoundError, InvalidPathError } from "../errors.ts";
-import { resolveVault, tryReindexResult, type VaultServiceDeps } from "./files.ts";
 import {
   assertContained,
   atStep,
   createdStagingRoot,
-  type GuardContext,
   guardContext,
   guarded,
   guardedRead,
@@ -14,6 +12,7 @@ import {
   stagingInterior,
   tryDrop,
 } from "./guarded.ts";
+import type { GuardContext } from "./hooks.ts";
 import { pathLockKey, withPathLock, withPathLocks } from "./lock.ts";
 import { ensureParents, errnoOf, ParentVanishedError, removeCreatedParents } from "./parents.ts";
 import { type VaultPath, vaultPath } from "./path.ts";
@@ -36,6 +35,7 @@ import {
   tempSibling,
   warnTempLeft,
 } from "./publish.ts";
+import { resolveVault, tryReindexResult, type VaultServiceDeps } from "./service.ts";
 
 export interface CopyPathOptions {
   readonly destination: string;

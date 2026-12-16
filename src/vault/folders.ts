@@ -1,11 +1,11 @@
 import { promises as fs, type Stats } from "node:fs";
 import { InvalidPathError } from "../errors.ts";
-import { resolveVault, type VaultServiceDeps } from "./files.ts";
 import { assertContained, guardContext, guarded } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { errnoOf } from "./parents.ts";
 import { safeJoin, vaultPath } from "./path.ts";
 import { lstatDestination, publishWithParents } from "./publish.ts";
+import { resolveVault, type VaultServiceDeps } from "./service.ts";
 
 export interface CreateFolderResult {
   readonly path: string;

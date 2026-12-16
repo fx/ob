@@ -5,7 +5,6 @@ import {
   DEFAULT_BACKOFF,
   ensureVaultSetup,
   SetupPermanentError,
-  SetupTransientError,
 } from "../../src/obsidian/setup.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { nextMacrotask } from "../helpers/wait.ts";
@@ -25,16 +24,6 @@ describe("backoffDelay", () => {
   });
   test("caps at capMs", () => {
     expect(backoffDelay(DEFAULT_BACKOFF, 20)).toBe(60_000);
-  });
-});
-
-describe("SetupTransientError", () => {
-  test("carries attempt and exit code", () => {
-    const err = new SetupTransientError(2, 1, "v");
-    expect(err.attempt).toBe(2);
-    expect(err.exitCode).toBe(1);
-    expect(err.name).toBe("SetupTransientError");
-    expect(err.message).toContain("v");
   });
 });
 

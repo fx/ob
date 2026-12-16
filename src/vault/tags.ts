@@ -1,6 +1,6 @@
 import { VaultNotFoundError } from "../errors.ts";
 import type { TagListing, TagListingOptions } from "../indexer/index.ts";
-import type { VaultServiceDeps } from "./files.ts";
+import type { VaultServiceDeps } from "./service.ts";
 
 export interface ListTagsArgs {
   readonly prefix?: string;

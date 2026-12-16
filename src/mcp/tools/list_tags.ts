@@ -1,5 +1,5 @@
 import { ListTagsInput } from "../../schemas/index.ts";
-import type { VaultServiceDeps } from "../../vault/files.ts";
+import type { VaultServiceDeps } from "../../vault/service.ts";
 import { listTags } from "../../vault/tags.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
