@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type WatcherEvent, startWatcher } from "../../src/indexer/watcher.ts";
 import { tempDir } from "../helpers/tmp.ts";
@@ -37,7 +37,7 @@ describe("startWatcher (real fs)", () => {
     mkdirSync(join(root, ".obsidian"), { recursive: true });
     writeFileSync(join(root, ".obsidian", "workspace.json"), "{}");
     writeFileSync(join(root, "sentinel.md"), "x");
-    await waitFor(() => sink.events.length > 0);
+    await waitFor(() => sink.events.some((e) => e.relPath === "sentinel.md"));
     expect(sink.events.map((e) => [e.kind, e.relPath])).toEqual([["upsert", "sentinel.md"]]);
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import type { Config } from "../../src/config/index.ts";
@@ -471,7 +471,9 @@ describe("the scanner, the watcher, and reindex agree", () => {
     cleanup.push(() => w.stop());
     await w.ready();
     seed(root, outside);
-    await waitFor(() => events.filter((e) => e.kind === "upsert").length >= expected.length);
+    await waitFor(() =>
+      expected.every((rel) => events.some((e) => e.kind === "upsert" && e.relPath === rel)),
+    );
     writeFileSync(join(root, "zz-sentinel.md"), "# S");
     await waitFor(() => events.some((e) => e.relPath === "zz-sentinel.md"));
     const upserts = events
@@ -503,7 +505,7 @@ describe("the real watcher drops rows when a note becomes non-indexable", () => 
     const embedder = countingEmbedder();
     const indexer = await start(dataDir, { embedder });
     await waitFor(() => indexer.status("v")?.state === "ready");
-    const staged = mkdtempSync(join(dataDir, "staged-"));
+    const staged = tempDir("staged", dataDir);
     writeFileSync(join(staged, "real.md"), "# Real\n\nbody");
     symlinkSync(join(outside, "secret.md"), join(staged, "ref.md"));
     renameSync(staged, join(root, "moved"));
