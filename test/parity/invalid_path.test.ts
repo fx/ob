@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { McpFixture } from "../mcp/helpers.ts";
 import { type ParityResult, callMcp, callRestJson, makeParityFixture } from "./helpers.ts";
@@ -19,22 +19,15 @@ const LONG = `${"é".repeat(127)}x.md`;
 
 type Answer = [string, ParityResult & { status?: number }];
 
-async function everyFileOperation(fx: McpFixture, path: string, puts = true): Promise<Answer[]> {
+async function everyFileOperation(fx: McpFixture, path: string): Promise<Answer[]> {
   const url = `/v1/vaults/v/files/${encodeURIComponent(path).replaceAll("%2F", "/")}`;
   const json = { "content-type": "application/json" };
   const edits = [{ old: "a", new: "b" }];
-  const out: Answer[] = [
+  return [
     ["GET", await callRestJson(fx, "GET", url)],
     ["read_file", await callMcp(fx, "read_file", { vault: "v", path })],
-  ];
-  if (puts) {
-    out.push([
-      "PUT",
-      await callRestJson(fx, "PUT", url, { headers: json, body: '{"content":"x"}' }),
-    ]);
-    out.push(["write_file", await callMcp(fx, "write_file", { vault: "v", path, content: "x" })]);
-  }
-  out.push(
+    ["PUT", await callRestJson(fx, "PUT", url, { headers: json, body: '{"content":"x"}' })],
+    ["write_file", await callMcp(fx, "write_file", { vault: "v", path, content: "x" })],
     [
       "PATCH",
       await callRestJson(fx, "PATCH", url, { headers: json, body: JSON.stringify({ edits }) }),
@@ -45,8 +38,7 @@ async function everyFileOperation(fx: McpFixture, path: string, puts = true): Pr
       await callRestJson(fx, "POST", `${url}:append`, { headers: json, body: '{"content":"x"}' }),
     ],
     ["append_file", await callMcp(fx, "append_file", { vault: "v", path, content: "x" })],
-  );
-  return out;
+  ];
 }
 
 function expectInvalidPath(results: Answer[]): void {
@@ -126,13 +118,14 @@ test("a backslash does not split a name over 255 bytes: invalid_path on every op
   ).toEqual(["src.md"]);
 });
 
-test("a FIFO at the path is invalid_path for a read, a patch and an append, REST and MCP, and does not hang", async () => {
+test("a FIFO at the path is invalid_path for a read, a write, a patch and an append, REST and MCP, and does not hang", async () => {
   const fx = await makeParityFixture({ label: "p-ip-fifo" });
   cleanup.push(fx.stop);
   for (const name of ["pipe.md", "pipe.png"]) {
     expect(spawnSync("mkfifo", [join(fx.vaultRoot, name)]).status).toBe(0);
-    const results = await everyFileOperation(fx, name, false);
-    expect(results).toHaveLength(6);
+    const results = await everyFileOperation(fx, name);
+    expect(results).toHaveLength(8);
     expectInvalidPath(results.map(([op, r]) => [`${op} ${name}`, r]));
+    expect(lstatSync(join(fx.vaultRoot, name)).isFIFO()).toBe(true);
   }
 });

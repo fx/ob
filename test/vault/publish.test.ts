@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -247,6 +248,19 @@ describe("folders and FIFOs in place of a file", () => {
     await expect(
       appendFile(fx.deps, fx.slug, "pipe.md", new TextEncoder().encode("x")),
     ).rejects.toBeInstanceOf(InvalidPathError);
+  });
+
+  test("a FIFO that appears while a PUT waits for its lock is refused, not replaced", async () => {
+    const fx = makeVaultFixture();
+    const { result } = await whileLocked(
+      fx,
+      "pipe.md",
+      () => expect(spawnSync("mkfifo", [join(fx.root, "pipe.md")]).status).toBe(0),
+      () => writeFile(fx.deps, fx.slug, "pipe.md", { kind: "markdown", content: "X" }),
+    );
+    await expect(result).rejects.toBeInstanceOf(InvalidPathError);
+    expect(lstatSync(join(fx.root, "pipe.md")).isFIFO()).toBe(true);
+    expect(readdirSync(fx.root)).toEqual(["pipe.md"]);
   });
 
   test("a segment over 255 bytes is invalid_path on every file operation", async () => {

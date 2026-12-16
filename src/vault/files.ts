@@ -186,7 +186,7 @@ async function publishLocked(
   const g = guardContext(deps, slug);
   await assertNotSymlinkEscape(abs, g.root);
   const existing = await lstatDestination(abs, path);
-  if (existing?.isDirectory() === true) throw new InvalidPathError(path, FOLDER_IN_PLACE);
+  if (existing !== null) refuseUnlessFile(existing, path);
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
   let stat: Stats | undefined;
   await publishWithParents(g, abs, path, async () => {
@@ -207,9 +207,9 @@ const FOLDER_IN_PLACE = "is a folder, not a file";
 
 const NOT_REGULAR = "not a regular file";
 
-function refuseUnlessFile(st: Stats, path: VaultPath, unlessRegular: boolean): void {
+function refuseUnlessFile(st: Stats, path: VaultPath): void {
   if (st.isDirectory()) throw new InvalidPathError(path, FOLDER_IN_PLACE);
-  if (unlessRegular && !st.isFile()) throw new InvalidPathError(path, NOT_REGULAR);
+  if (!st.isFile()) throw new InvalidPathError(path, NOT_REGULAR);
 }
 
 async function refuseEntry(
@@ -217,12 +217,11 @@ async function refuseEntry(
   slug: string,
   root: string,
   path: VaultPath,
-  unlessRegular: boolean,
 ): Promise<string> {
   const abs = safeJoin(root, path);
   await assertNotSymlinkEscape(abs, guardContext(deps, slug).root);
   const st = await lstatDestination(abs, path);
-  if (st !== null) refuseUnlessFile(st, path, unlessRegular);
+  if (st !== null) refuseUnlessFile(st, path);
   return abs;
 }
 
@@ -245,7 +244,7 @@ export async function writeFile(
 ): Promise<WriteFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const abs = await refuseEntry(deps, slug, v.root, path, false);
+  const abs = await refuseEntry(deps, slug, v.root, path);
   const isMd = isMarkdownPath(path);
   if (body.kind === "markdown" && !isMd) {
     throw new UnsupportedMediaTypeError(
@@ -308,7 +307,7 @@ export async function patchFile(
 ): Promise<PatchFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const abs = await refuseEntry(deps, slug, v.root, path, true);
+  const abs = await refuseEntry(deps, slug, v.root, path);
   if (!isTextPath(path)) {
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
@@ -346,7 +345,7 @@ export async function appendFile(
 ): Promise<AppendFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const abs = await refuseEntry(deps, slug, v.root, path, true);
+  const abs = await refuseEntry(deps, slug, v.root, path);
   if (!isTextPath(path)) {
     throw new UnsupportedMediaTypeError(`append not supported on non-text path "${path}"`, path);
   }
