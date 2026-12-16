@@ -237,9 +237,27 @@ describe("startIndexer round-trip", () => {
       get: () => inner.dim,
     });
 
-    const indexer = await startIndexer(cfg, { logger: silent(), embedder });
+    const upkept = Promise.withResolvers<void>();
+    const indexer = await startIndexer(cfg, {
+      logger: silent(),
+      embedder,
+      openStore: async (c, v, d) => {
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        return {
+          ...store,
+          upkeep: async () => {
+            try {
+              await store.upkeep?.();
+            } finally {
+              upkept.resolve();
+            }
+          },
+        };
+      },
+    });
     cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
+    await upkept.promise;
     const hits = await indexer.search("v", "coffee", { limit: 5 });
     expect(hits.length).toBe(2);
     expect(hits[0]?.path).toBe("a.md");
