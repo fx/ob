@@ -1,4 +1,4 @@
-import { promises as fs, type Dirent } from "node:fs";
+import { constants, promises as fs, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   AlreadyExistsError,
@@ -108,6 +108,8 @@ export type WalkEntry =
       readonly type: "folder";
       readonly rel: VaultPath;
       readonly mtimeMs: number;
+      readonly dev: number;
+      readonly ino: number;
       readonly descended: boolean;
     };
 
@@ -206,7 +208,14 @@ async function* walkEntries(
       const st = await containedDirectory(g, rel, hooks);
       if (st === null) continue;
       if (!descend(rel)) {
-        yield { type: "folder", rel, mtimeMs: st.mtimeMs, descended: false };
+        yield {
+          type: "folder",
+          rel,
+          mtimeMs: st.mtimeMs,
+          dev: st.dev,
+          ino: st.ino,
+          descended: false,
+        };
         continue;
       }
       const before = hooks.beforeReadDir;
@@ -217,7 +226,7 @@ async function* walkEntries(
         before === undefined ? undefined : () => before(rel),
       );
       if (children === null) continue;
-      yield { type: "folder", rel, mtimeMs: st.mtimeMs, descended: true };
+      yield { type: "folder", rel, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino, descended: true };
       yield* walkEntries(g, rel, children, descend, hooks);
     } else if (ent.isFile()) {
       yield { type: "file", rel };
@@ -232,7 +241,7 @@ async function readEntry(
   onReadError: (rel: string, error: unknown) => void,
 ): Promise<PathEntry | null> {
   if (ent.type === "folder") {
-    if (!ent.descended && !(await folderListable(deps, g, ent.rel, onReadError))) return null;
+    if (!ent.descended && !(await folderListable(deps, g, ent, onReadError))) return null;
     return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
   }
   let read: Awaited<ReturnType<typeof guardedRead>>;
@@ -254,22 +263,40 @@ async function readEntry(
   };
 }
 
+const DIR_FLAGS =
+  constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
 async function folderListable(
   deps: VaultServiceDeps,
   g: GuardContext,
-  rel: VaultPath,
+  ent: Extract<WalkEntry, { type: "folder" }>,
   onReadError: (rel: string, error: unknown) => void,
 ): Promise<boolean> {
+  const abs = safeJoin(g.base, ent.rel);
+  const before = deps.hooks?.beforeReadDir;
+  const opening: GuardContext = {
+    ...g,
+    afterCheck: before === undefined ? undefined : () => before(ent.rel),
+  };
+  let handle: import("node:fs/promises").FileHandle;
   try {
-    await deps.hooks?.beforeReadDir?.(rel);
-    const dir = await fs.opendir(join(g.base, rel));
-    await dir.close();
-    return true;
+    handle = await guarded(opening, "list.openDir", [abs], () => fs.open(abs, DIR_FLAGS));
   } catch (e) {
-    if (isGone(e)) return false;
-    onReadError(rel, e);
+    if (isGone(e) || e instanceof InvalidPathError || isNotReached(e)) return false;
+    onReadError(ent.rel, e);
     return false;
   }
+  try {
+    const st = await handle.stat();
+    return st.isDirectory() && st.dev === ent.dev && st.ino === ent.ino;
+  } finally {
+    await handle.close();
+  }
+}
+
+function isNotReached(e: unknown): boolean {
+  const code = (e as NodeJS.ErrnoException | null)?.code;
+  return code === "ELOOP" || code === "ENOTDIR";
 }
 
 export async function listPaths(

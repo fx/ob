@@ -521,6 +521,45 @@ describe("listPaths", () => {
     await expect(listPaths(deps, fx.slug)).rejects.toThrow("not a filesystem error");
   });
 
+  test("recursive=false never opens a folder swapped for an outside symlink after its check", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a/inside.md");
+    put(fx.root, "b.md");
+    const outside = outsideDir();
+    mkdirSync(join(outside, "a"));
+    const swapped: string[] = [];
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p !== "a") return;
+        swapped.push(p);
+        rmSync(join(fx.root, "a"), { recursive: true });
+        symlinkSync(outside, join(fx.root, "a"));
+      },
+    });
+    const page = await listPaths(deps, fx.slug, { recursive: false });
+    expect(swapped).toEqual(["a"]);
+    expect(tags(page.items)).toEqual(["file:b.md"]);
+    expect(JSON.stringify([page, fx.logCalls])).not.toContain(outside);
+    expect(fx.logCalls.warn).toEqual([]);
+  });
+
+  test("recursive=false never accepts a folder reached through an ancestor swapped after its check", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "p/a/inside.md");
+    const outside = outsideDir();
+    mkdirSync(join(outside, "a"));
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p !== "p/a") return;
+        renameSync(join(fx.root, "p"), join(fx.root, "p-real"));
+        symlinkSync(outside, join(fx.root, "p"));
+      },
+    });
+    const page = await listPaths(deps, fx.slug, { prefix: "p/", recursive: false });
+    expect(page).toEqual({ items: [], nextCursor: null });
+    expect(JSON.stringify(fx.logCalls)).not.toContain(outside);
+  });
+
   test("a folder swapped for an outside symlink before its descent is skipped", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "p/f.md");

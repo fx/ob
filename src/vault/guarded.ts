@@ -199,6 +199,7 @@ export type PublishStep = "openTmp" | "writeTmp" | "statTmp" | "rename" | "link"
 
 export type GuardSite =
   | "read.open"
+  | "list.openDir"
   | "folder.mkdir"
   | "write.read"
   | "parents.mkdir"
