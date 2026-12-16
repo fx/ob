@@ -308,6 +308,22 @@ describe("watchdog — resolution", () => {
     wd.stop();
   });
 
+  test("several matching directories with no sync.log yet warn once, not on every poll", async () => {
+    const fs = createFakeWatchdogFs();
+    const driver = createPollDriver();
+    const log = capture();
+    fs.addDir(SYNC_DIR, ["stale", "fresh"]);
+    seedVaultDir(fs, "stale", { configMtime: 100 });
+    seedVaultDir(fs, "fresh", { configMtime: 900 });
+
+    const wd = start(fs, driver, log);
+    for (let i = 0; i < 4; i++) await driver.nextPoll();
+    await driver.settle();
+    expect(wd.snapshot().watchdog.state).toBe("resolving");
+    expect(log.of("multiple sync directories match this vault")).toHaveLength(1);
+    wd.stop();
+  });
+
   test("an exact mtime tie breaks to the lexicographically greatest directory", async () => {
     const fs = createFakeWatchdogFs();
     const driver = createPollDriver();

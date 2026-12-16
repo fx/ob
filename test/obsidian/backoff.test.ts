@@ -4,13 +4,15 @@ import {
   type Backoff,
   DEFAULT_BACKOFF,
   backoffDelay,
-  drain,
   runWithBackoff,
+  sleepUnlessAborted,
 } from "../../src/obsidian/backoff.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });
 const noSleep = async (_ms: number): Promise<void> => undefined;
 const fastBackoff: Backoff = { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 5 };
+const live = (): AbortSignal => new AbortController().signal;
+const abortedSignal = (): AbortSignal => AbortSignal.abort();
 
 describe("backoffDelay", () => {
   test("zero index returns initial", () => {
@@ -25,19 +27,37 @@ describe("backoffDelay", () => {
   });
 });
 
-describe("drain", () => {
-  test("reads to EOF and releases the lock", async () => {
-    const enc = new TextEncoder();
-    const stream = new ReadableStream<Uint8Array>({
-      start(c): void {
-        c.enqueue(enc.encode("hello\n"));
-        c.enqueue(enc.encode("world\n"));
-        c.close();
+describe("sleepUnlessAborted", () => {
+  test("sleeps the whole delay while nothing aborts", async () => {
+    const sleeps: number[] = [];
+    await sleepUnlessAborted(
+      async (ms) => {
+        sleeps.push(ms);
       },
-    });
-    await drain(stream);
-    const reader = stream.getReader();
-    reader.releaseLock();
+      10_000,
+      live(),
+    );
+    expect(sleeps).toEqual([10_000]);
+  });
+
+  test("an aborted signal skips the sleep", async () => {
+    let slept = false;
+    await sleepUnlessAborted(
+      async () => {
+        slept = true;
+      },
+      10_000,
+      abortedSignal(),
+    );
+    expect(slept).toBe(false);
+  });
+
+  test("an abort during the sleep ends it at once and removes its listener", async () => {
+    const ctrl = new AbortController();
+    const forever = new Promise<void>(() => undefined);
+    const done = sleepUnlessAborted(() => forever, 60_000, ctrl.signal);
+    ctrl.abort();
+    await done;
   });
 });
 
@@ -54,7 +74,7 @@ describe("runWithBackoff", () => {
       backoff: fastBackoff,
       sleep: noSleep,
       logger: silentLog,
-      shouldStop: () => false,
+      signal: live(),
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(1);
@@ -75,12 +95,11 @@ describe("runWithBackoff", () => {
         sleeps.push(ms);
       },
       logger: silentLog,
-      shouldStop: () => false,
+      signal: live(),
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(3);
-    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(3_000);
-    expect(sleeps.every((ms) => ms <= 250)).toBe(true);
+    expect(sleeps).toEqual([1_000, 2_000]);
   });
 
   test("returns ok:false with lastExit after every attempt failed", async () => {
@@ -95,7 +114,7 @@ describe("runWithBackoff", () => {
       backoff: fastBackoff,
       sleep: noSleep,
       logger: silentLog,
-      shouldStop: () => false,
+      signal: live(),
     });
     expect(result).toEqual({ ok: false, lastExit: 7 });
     expect(calls).toBe(5);
@@ -115,7 +134,7 @@ describe("runWithBackoff", () => {
       backoff: fastBackoff,
       sleep: noSleep,
       logger: silentLog,
-      shouldStop: () => false,
+      signal: live(),
     });
     expect(result).toEqual({ ok: true });
     expect(calls).toBe(3);
@@ -131,12 +150,12 @@ describe("runWithBackoff", () => {
       backoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 2 },
       sleep: noSleep,
       logger: silentLog,
-      shouldStop: () => false,
+      signal: live(),
     });
     expect(result).toEqual({ ok: false, lastExit: -1, lastError: "nope" });
   });
 
-  test("shouldStop short-circuits before the first attempt", async () => {
+  test("an aborted signal short-circuits before the first attempt", async () => {
     let calls = 0;
     const result = await runWithBackoff({
       opName: "sync-setup",
@@ -148,36 +167,35 @@ describe("runWithBackoff", () => {
       backoff: fastBackoff,
       sleep: noSleep,
       logger: silentLog,
-      shouldStop: () => true,
+      signal: abortedSignal(),
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(0);
   });
 
-  test("shouldStop short-circuits between attempts", async () => {
+  test("an attempt that ends because of the abort is cancelled, not failed", async () => {
     let calls = 0;
-    let stop = false;
+    const ctrl = new AbortController();
     const result = await runWithBackoff({
       opName: "sync-setup",
       vaultSlug: "v",
       attempt: async () => {
         calls++;
-        stop = true;
-        return 1;
+        ctrl.abort();
+        return 143;
       },
       backoff: fastBackoff,
       sleep: noSleep,
       logger: silentLog,
-      shouldStop: () => stop,
+      signal: ctrl.signal,
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(1);
   });
 
-  test("shouldStop short-circuits during the backoff sleep window", async () => {
+  test("an abort during the backoff sleep ends it and cancels", async () => {
     let calls = 0;
-    let sliceCalls = 0;
-    let stop = false;
+    const ctrl = new AbortController();
     const result = await runWithBackoff({
       opName: "sync-config",
       vaultSlug: "v",
@@ -185,17 +203,16 @@ describe("runWithBackoff", () => {
         calls++;
         return 1;
       },
-      backoff: { initialMs: 10_000, factor: 1, capMs: 10_000, maxAttempts: 5 },
-      sleep: async (_ms) => {
-        sliceCalls++;
-        if (sliceCalls === 3) stop = true;
+      backoff: { initialMs: 60_000, factor: 1, capMs: 60_000, maxAttempts: 5 },
+      sleep: () => {
+        ctrl.abort();
+        return new Promise<void>(() => undefined);
       },
       logger: silentLog,
-      shouldStop: () => stop,
+      signal: ctrl.signal,
     });
     expect(result).toEqual({ ok: "cancelled" });
     expect(calls).toBe(1);
-    expect(sliceCalls).toBeLessThan(10);
   });
 
   test("emits log lines with opName/vaultSlug substitution", async () => {
@@ -219,7 +236,7 @@ describe("runWithBackoff", () => {
       backoff: { initialMs: 1, factor: 1, capMs: 1, maxAttempts: 3 },
       sleep: noSleep,
       logger: log,
-      shouldStop: () => false,
+      signal: live(),
     });
     expect(lines.length).toBeGreaterThan(0);
     for (const l of lines) {
@@ -249,7 +266,7 @@ describe("runWithBackoff", () => {
       backoff: fastBackoff,
       sleep: noSleep,
       logger: log,
-      shouldStop: () => true,
+      signal: abortedSignal(),
     });
     const cancelled = lines.find((l) => l.msg === "sync-setup cancelled by stop signal");
     expect(cancelled).toBeDefined();
@@ -279,7 +296,7 @@ describe("runWithBackoff", () => {
       backoff: fastBackoff,
       sleep: noSleep,
       logger: log,
-      shouldStop: () => false,
+      signal: live(),
     });
     const threw = lines.find((l) => l.msg === "sync-setup threw — treating as transient failure");
     expect(threw).toBeDefined();

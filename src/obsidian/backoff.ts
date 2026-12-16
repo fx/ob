@@ -19,15 +19,21 @@ export function backoffDelay(b: Backoff, attemptIndex: number): number {
   return Math.min(raw, b.capMs);
 }
 
-export async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
-  const reader = stream.getReader();
+export async function sleepUnlessAborted(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) return;
+  let onAbort!: () => void;
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = resolve;
+  });
+  signal.addEventListener("abort", onAbort, { once: true });
   try {
-    while (true) {
-      const { done } = await reader.read();
-      if (done) return;
-    }
+    await Promise.race([sleep(ms), aborted]);
   } finally {
-    reader.releaseLock();
+    signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -38,7 +44,7 @@ export interface RunWithBackoffArgs {
   readonly backoff: Backoff;
   readonly sleep: (ms: number) => Promise<void>;
   readonly logger: Logger;
-  readonly shouldStop: () => boolean;
+  readonly signal: AbortSignal;
 }
 
 export type RunWithBackoffResult =
@@ -46,14 +52,12 @@ export type RunWithBackoffResult =
   | { ok: false; lastExit: number; lastError?: string }
   | { ok: "cancelled" };
 
-const STOP_POLL_SLICE_MS = 250;
-
 export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithBackoffResult> {
-  const { opName, vaultSlug, attempt, backoff, sleep, logger, shouldStop } = args;
+  const { opName, vaultSlug, attempt, backoff, sleep, logger, signal } = args;
   let lastExit = -1;
   let lastError: string | undefined;
   for (let i = 1; i <= backoff.maxAttempts; i++) {
-    if (shouldStop()) {
+    if (signal.aborted) {
       logger.info(`${opName} cancelled by stop signal`, { vault: vaultSlug, attempt: i });
       return { ok: "cancelled" };
     }
@@ -75,25 +79,17 @@ export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithB
       logger.info(`${opName} succeeded`, { vault: vaultSlug, attempt: i });
       return { ok: true };
     }
+    if (signal.aborted) {
+      logger.info(`${opName} cancelled by stop signal`, { vault: vaultSlug, attempt: i });
+      return { ok: "cancelled" };
+    }
     lastExit = code;
     logger.warn(`${opName} failed`, { vault: vaultSlug, attempt: i, exitCode: code });
 
     if (i < backoff.maxAttempts) {
       const delay = backoffDelay(backoff, i - 1);
       logger.info(`${opName} backing off`, { vault: vaultSlug, delayMs: delay });
-      let remaining = delay;
-      while (remaining > 0) {
-        if (shouldStop()) {
-          logger.info(`${opName} cancelled by stop signal`, {
-            vault: vaultSlug,
-            attempt: i + 1,
-          });
-          return { ok: "cancelled" };
-        }
-        const slice = Math.min(remaining, STOP_POLL_SLICE_MS);
-        await sleep(slice);
-        remaining -= slice;
-      }
+      await sleepUnlessAborted(sleep, delay, signal);
     }
   }
   return { ok: false, lastExit, ...(lastError !== undefined ? { lastError } : {}) };

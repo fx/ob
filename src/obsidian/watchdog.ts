@@ -149,6 +149,7 @@ export function startWatchdog(
   let discardStraddlingLine = false;
   let decoder = new TextDecoder();
   let warnedUnresolved = false;
+  let warnedCandidates = false;
   let lastActivityObservedAt = 0;
   let anchored = false;
   let observedMtimeMs = 0;
@@ -223,7 +224,8 @@ export function startWatchdog(
 
     if (stopped) return null;
     if (candidates.length === 0) return null;
-    if (candidates.length > 1) {
+    if (candidates.length > 1 && !warnedCandidates) {
+      warnedCandidates = true;
       deps.logger.warn("multiple sync directories match this vault", {
         vault: vault.slug,
         syncDir: deps.syncDir,

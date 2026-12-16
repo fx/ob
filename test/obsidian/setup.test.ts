@@ -88,8 +88,7 @@ describe("ensureVaultSetup", () => {
     };
     await ensureVaultSetup(FAKE_VAULT, { spawner: sp, logger: silentLog, sleep });
     expect(sp.calls).toHaveLength(5);
-    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(7_000);
-    expect(sleeps.every((ms) => ms <= 250)).toBe(true);
+    expect(sleeps).toEqual([1_000, 2_000, 4_000]);
   });
 
   test("throws SetupPermanentError after 5 attempts", async () => {

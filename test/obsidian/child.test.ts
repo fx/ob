@@ -3,6 +3,8 @@ import { createLogger } from "../../src/log.ts";
 import {
   DEFAULT_CHILD_BACKOFF,
   DEFAULT_CRASH_LOOP,
+  SIGKILL_EXIT,
+  SIGKILL_LOCK_DELAY_MS,
   VaultChild,
   attemptRecovered,
   childBackoffDelay,
@@ -535,5 +537,114 @@ describe("DEFAULT_CRASH_LOOP exports", () => {
     expect(DEFAULT_CRASH_LOOP.maxCrashes).toBe(0);
     expect(DEFAULT_CRASH_LOOP.windowMs).toBe(5 * 60_000);
     expect(DEFAULT_CRASH_LOOP.healthyResetMs).toBe(5 * 60_000);
+  });
+});
+
+describe("VaultChild — process lifecycle", () => {
+  test("a child ended by SIGKILL waits for the upstream lock before the next attempt", async () => {
+    expect(SIGKILL_EXIT).toBe(137);
+    expect(SIGKILL_LOCK_DELAY_MS).toBe(6_000);
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 137 });
+    sp.enqueue({ exitCode: 1 });
+    const sleeps: number[] = [];
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        if (sleeps.length === 2) child.requestStop();
+      },
+    });
+    await child.start();
+    expect(sleeps).toEqual([6_000, 2_000]);
+    expect(child.snapshot().consecutiveFailures).toBe(2);
+  });
+
+  test("the lock delay never shortens a longer backoff and can be overridden", async () => {
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 137 });
+    const sleeps: number[] = [];
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        child.requestStop();
+      },
+      backoff: { initialMs: 9_000, factor: 2, capMs: 60_000 },
+      killLockDelayMs: 7_000,
+    });
+    await child.start();
+    expect(sleeps).toEqual([9_000]);
+  });
+
+  test("a read error on the child's output is logged and the loop carries on", async () => {
+    const records: Record<string, unknown>[] = [];
+    const logger = createLogger({
+      level: "warn",
+      write: (line) => records.push(JSON.parse(line) as Record<string, unknown>),
+    });
+    const spawner = {
+      run: () => ({
+        pid: 7,
+        stdout: new ReadableStream<Uint8Array>({
+          pull(c): void {
+            c.error(new Error("EIO"));
+          },
+        }),
+        stderr: new ReadableStream<Uint8Array>({
+          start(c): void {
+            c.close();
+          },
+        }),
+        exited: Promise.resolve(1),
+        kill: (): void => undefined,
+      }),
+    };
+    const child: VaultChild = new VaultChild(VAULT, {
+      spawner,
+      logger,
+      now: () => 0,
+      sleep: async () => child.requestStop(),
+    });
+    await child.start();
+    expect(records.find((r) => r.msg === "ob output read failed")).toMatchObject({
+      vault: "v",
+      stream: "stdout",
+      error: "EIO",
+    });
+    expect(child.snapshot().restarts).toBe(1);
+  });
+
+  test("the stop signal stops the child", async () => {
+    const sp = createFakeSpawner();
+    const kills: NodeJS.Signals[] = [];
+    let release!: (code: number) => void;
+    sp.enqueue({
+      exitWhen: new Promise<number>((r) => {
+        release = r;
+      }),
+      onKill: (signal) => {
+        kills.push(signal);
+        release(143);
+      },
+    });
+    const ctrl = new AbortController();
+    const child = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: noSleep,
+      signal: ctrl.signal,
+    });
+    const loop = child.start();
+    await Bun.sleep(1);
+    ctrl.abort();
+    await loop;
+    expect(kills).toEqual(["SIGTERM"]);
+    expect(child.snapshot().restarts).toBe(0);
   });
 });

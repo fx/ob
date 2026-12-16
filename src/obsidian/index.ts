@@ -52,6 +52,9 @@ export interface SupervisorDeps {
   readonly authFs?: Parameters<typeof ensureAuthToken>[1];
   readonly watchdogFs?: WatchdogFs;
   readonly watchdogMaxTailBytes?: number;
+  readonly oneShotTimeoutMs?: number;
+  readonly killLockDelayMs?: number;
+  readonly outputDrainMs?: number;
 }
 
 const DEFAULT_STOP_GRACE_MS = 5_000;
@@ -67,7 +70,7 @@ function defaultMkdir(path: string, opts: { recursive: true; mode: number }): Pr
 
 export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promise<Supervisor> {
   const spawner = deps.spawner ?? realSpawner;
-  const now = deps.now ?? Date.now;
+  const now = deps.now ?? ((): number => performance.now());
   const sleep = deps.sleep ?? defaultSleep;
   const mkdirImpl = deps.mkdir ?? defaultMkdir;
   const stopGraceMs = deps.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
@@ -95,6 +98,19 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
   }
 
   const children = new Map<string, VaultChild>();
+  const abort = new AbortController();
+  const signal = abort.signal;
+  const oneShot = {
+    spawner,
+    logger: log,
+    sleep,
+    signal,
+    killGraceMs: stopGraceMs,
+    ...(deps.setupBackoff !== undefined ? { backoff: deps.setupBackoff } : {}),
+    ...(deps.obBin !== undefined ? { obBin: deps.obBin } : {}),
+    ...(deps.oneShotTimeoutMs !== undefined ? { timeoutMs: deps.oneShotTimeoutMs } : {}),
+    ...(deps.outputDrainMs !== undefined ? { drainMs: deps.outputDrainMs } : {}),
+  };
 
   for (const v of cfg.vaults) {
     const vaultPath = join(cfg.dataDir, "vaults", v.slug);
@@ -109,7 +125,10 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
       logger: log,
       now,
       sleep,
+      signal,
       ...(deps.childBackoff !== undefined ? { backoff: deps.childBackoff } : {}),
+      ...(deps.killLockDelayMs !== undefined ? { killLockDelayMs: deps.killLockDelayMs } : {}),
+      ...(deps.outputDrainMs !== undefined ? { outputDrainMs: deps.outputDrainMs } : {}),
       crashLoop: deps.crashLoop ?? {
         ...DEFAULT_CRASH_LOOP,
         maxCrashes: cfg.syncHealth.maxCrashes,
@@ -128,11 +147,9 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
     children.set(v.slug, child);
   }
 
-  const initState = { stopped: false };
-
   const initPromise = (async (): Promise<void> => {
     for (const child of children.values()) {
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       const vaultPath = child.vault.path;
       const v = child.vault;
       try {
@@ -143,7 +160,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         child.markFailed(`mkdir failed: ${msg}`);
         continue;
       }
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       try {
         await ensureVaultSetup(
           {
@@ -152,14 +169,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
             path: vaultPath,
             ...(v.e2eePassword !== undefined ? { e2eePassword: v.e2eePassword } : {}),
           },
-          {
-            spawner,
-            logger: log,
-            sleep,
-            ...(deps.setupBackoff !== undefined ? { backoff: deps.setupBackoff } : {}),
-            ...(deps.obBin !== undefined ? { obBin: deps.obBin } : {}),
-            shouldStop: () => initState.stopped,
-          },
+          oneShot,
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -171,7 +181,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         child.markFailed(msg);
         continue;
       }
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       try {
         await applyVaultSyncConfig(
           {
@@ -180,14 +190,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
             path: vaultPath,
             ...(v.e2eePassword !== undefined ? { e2eePassword: v.e2eePassword } : {}),
           },
-          {
-            spawner,
-            logger: log,
-            sleep,
-            ...(deps.setupBackoff !== undefined ? { backoff: deps.setupBackoff } : {}),
-            ...(deps.obBin !== undefined ? { obBin: deps.obBin } : {}),
-            shouldStop: () => initState.stopped,
-          },
+          oneShot,
           cfg.syncConfigEnv,
         );
       } catch (e) {
@@ -200,7 +203,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         child.markFailed(msg);
         continue;
       }
-      if (initState.stopped) return;
+      if (signal.aborted) return;
       void child.start();
     }
   })();
@@ -219,10 +222,8 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
       if (stopPromise !== undefined) return stopPromise;
       stopPromise = (async () => {
         log.info("supervisor stopping", { vaults: children.size });
-        initState.stopped = true;
-        await Promise.allSettled([initPromise]);
+        abort.abort();
         const tasks = Array.from(children.values(), async (child) => {
-          child.requestStop("SIGTERM");
           let timer: ReturnType<typeof setTimeout> | undefined;
           const timeout = new Promise<"timeout">((resolve) => {
             timer = setTimeout(() => resolve("timeout"), stopGraceMs);
@@ -231,14 +232,14 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
             child.awaitExit().then(() => "exited" as const),
             timeout,
           ]);
-          if (timer !== undefined) clearTimeout(timer);
+          clearTimeout(timer);
           if (result === "timeout") {
             log.warn("forcing SIGKILL on stuck child", { vault: child.vault.slug });
             child.forceKill();
             await child.awaitExit();
           }
         });
-        await Promise.all(tasks);
+        await Promise.all([initPromise, ...tasks]);
         log.info("supervisor stopped");
       })();
       return stopPromise;
