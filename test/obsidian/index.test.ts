@@ -189,11 +189,63 @@ describe("startSupervisor — bootstrap", () => {
           writeCalled = true;
         },
         chmod: async () => undefined,
+        stat: async () => ({ mode: 0o100600 }),
       },
     });
     expect(writeCalled).toBe(true);
     resolveSync(0);
     await sup.stop();
+  });
+});
+
+describe("startSupervisor — read-only token mount", () => {
+  async function startWithReadOnlyToken(fileMode: number): Promise<string[]> {
+    const lines: string[] = [];
+    const logger = createLogger({ level: "trace", write: (l) => lines.push(l) });
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 0 });
+    let resolveSync!: (n: number) => void;
+    const syncExit = new Promise<number>((r) => {
+      resolveSync = r;
+    });
+    sp.enqueue({ exitWhen: syncExit });
+    const sup = await startSupervisor(buildConfig(), {
+      logger,
+      spawner: sp,
+      sleep: noSleep,
+      xdgConfigHome: "/ro",
+      homeDir: makeTmp("ob-home-"),
+      authFs: {
+        mkdir: async () => undefined,
+        readFile: async () => "abc",
+        writeFile: async () => undefined,
+        chmod: async () => {
+          throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
+        },
+        stat: async (p) => ({ mode: p.endsWith("auth_token") ? 0o100000 | fileMode : 0o40700 }),
+      },
+    });
+    await waitForCalls(sp, 2);
+    resolveSync(0);
+    await sup.stop();
+    return lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.level === "warn")
+      .map((l) => JSON.stringify({ msg: l.msg, path: l.path, mode: l.mode }));
+  }
+
+  test("mode 0600 starts silently", async () => {
+    expect(await startWithReadOnlyToken(0o600)).toEqual([]);
+  });
+
+  test("mode 0644 starts with one warning naming the path and its mode", async () => {
+    expect(await startWithReadOnlyToken(0o644)).toEqual([
+      JSON.stringify({
+        msg: "auth-token mode cannot be changed",
+        path: "/ro/obsidian-headless/auth_token",
+        mode: "0644",
+      }),
+    ]);
   });
 });
 
@@ -547,6 +599,7 @@ describe("startSupervisor — defaults", () => {
           writes++;
         },
         chmod: async () => undefined,
+        stat: async () => ({ mode: 0o100600 }),
       },
     });
     expect(writes).toBe(1);
@@ -786,6 +839,7 @@ describe("startSupervisor — sync-log watchdog wiring", () => {
           written.push(path);
         },
         chmod: async () => undefined,
+        stat: async () => ({ mode: 0o100600 }),
       },
     });
     expect(written).toEqual(["/home/ob/.config/obsidian-headless/auth_token"]);

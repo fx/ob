@@ -89,6 +89,9 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         ? await ensureAuthToken(authInput, fsArg)
         : await ensureAuthToken(authInput);
     log.info("auth-token bootstrap", { path: result.path, action: result.action });
+    for (const u of result.unhardened) {
+      log.warn("auth-token mode cannot be changed", { path: u.path, mode: u.mode });
+    }
   }
 
   const children = new Map<string, VaultChild>();

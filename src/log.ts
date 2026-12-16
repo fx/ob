@@ -30,6 +30,32 @@ function defaultWrite(line: string): void {
   process.stdout.write(`${line}\n`);
 }
 
+function safeReplacer(): (this: unknown, key: string, value: unknown) => unknown {
+  const ancestors: unknown[] = [];
+  return function (this: unknown, _key: string, value: unknown): unknown {
+    if (typeof value === "bigint") return value.toString();
+    if (value instanceof Error) return value.message;
+    if (typeof value !== "object" || value === null) return value;
+    while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+    if (ancestors.includes(value)) return "[Circular]";
+    ancestors.push(value);
+    return value;
+  };
+}
+
+function serialise(record: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(record, safeReplacer());
+  } catch (e) {
+    return JSON.stringify({
+      ts: record.ts,
+      level: record.level,
+      msg: record.msg,
+      logError: `fields could not be serialised: ${e instanceof Error ? e.message : String(e)}`,
+    });
+  }
+}
+
 export function createLogger(opts: LoggerOptions): Logger {
   const minRank = LEVEL_RANK[opts.level];
   const write = opts.write ?? defaultWrite;
@@ -48,7 +74,7 @@ export function createLogger(opts: LoggerOptions): Logger {
         base[k] = v;
       }
     }
-    write(JSON.stringify(base));
+    write(serialise(base));
   }
 
   const logger: Logger = {

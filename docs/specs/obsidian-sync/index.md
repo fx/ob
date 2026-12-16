@@ -17,7 +17,7 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 
 - Before spawning any `ob` child, the supervisor MUST ensure `${XDG_CONFIG_HOME}/obsidian-headless/auth_token` contains the value of `OBSIDIAN_AUTH_TOKEN`.
 - The bootstrap MUST create parent directories with mode `0700` and the file with mode `0600`, owned by uid 1000.
-- Every start MUST leave the parent directory at `0700` and the file at `0600`, also when the file already holds the env value and when the env var is unset and a mounted file is used. A mounted credential can arrive with looser modes such as `0644`, and matching contents are no reason to leave it readable by others; only the modes change, never the contents. Where the modes cannot be changed, as on a read-only mount, startup goes on and logs one warning naming the path and its mode. (**Planned** for the read-only mount, which stops startup today: [Change 0042](../../changes/0042-config-strictness.md).)
+- Every start MUST leave the parent directory at `0700` and the file at `0600`, also when the file already holds the env value and when the env var is unset and a mounted file is used. A mounted credential can arrive with looser modes such as `0644`, and matching contents are no reason to leave it readable by others; only the modes change, never the contents. Where the modes cannot be changed, as on a read-only mount, startup goes on and logs one warning naming the path and its mode.
 - The bootstrap MUST be idempotent: running it twice with the same env value MUST leave file contents and mode unchanged.
 - If the env value differs from on-disk contents, the env value MUST overwrite the file.
 
@@ -416,7 +416,7 @@ Restarting the `ob sync` child forever is the default because a sync outage is a
   | `OB_SYNC_MAX_STALL_KILLS` | `0` (no ceiling) | Opt-in stall-loop ceiling: the vault goes `failed` once this many stall kills land within the fixed 60-minute rolling stall window. Inert when `OB_SYNC_STALL_TIMEOUT_SECONDS=0`, since nothing is then stall-killed. |
   | `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD` | `3` | `/healthz` returns 503 once any vault's `consecutiveFailures` reaches this value, or any vault is `failed`. `0` takes sync out of `/healthz` entirely. |
 
-- Validation MUST happen at startup, before any `ob` child is spawned, and any violation MUST exit 78 naming the offending variable and its value. Each variable MUST match `^\d+$` (the empty string is rejected) and MUST be at most 10000 — an unbounded value parses to `Infinity`, which would silently disable a ceiling or the liveness check while the configuration claims it is set. No value is cross-validated against the windows: a crash ceiling above about 10, or a stall ceiling above about 12, can never be reached with the default timings and is accepted as effectively unlimited.
+- Validation MUST happen at startup, before any `ob` child is spawned, and any violation MUST exit 78 naming the offending variable and its value. Each variable that is set MUST match `^\d+$` and MUST be at most 10000 (an empty value counts as unset, per [Architecture › Configuration](../architecture/index.md#configuration)) — an unbounded value parses to `Infinity`, which would silently disable a ceiling or the liveness check while the configuration claims it is set. No value is cross-validated against the windows: a crash ceiling above about 10, or a stall ceiling above about 12, can never be reached with the default timings and is accepted as effectively unlimited.
 - These variables MUST reach the supervisor and the HTTP adapter as a resolved `Config` field, never by reading `process.env` inside `src/obsidian/`. They do not feed `ob sync-config`.
 - The `/healthz` rule itself — which vaults fail liveness and the 503 body — is owned by [REST API › Health endpoints](../rest-api/index.md#health-endpoints).
 - Sync health MUST NOT gate request handling. A vault whose sync is down — retrying, past the threshold, or `failed` — MUST keep serving REST and MCP reads and writes from its directory on disk; changes made meanwhile are carried up once sync recovers or the pod restarts.
@@ -510,7 +510,7 @@ src/obsidian/
 
 - All child invocations MUST go through a single `spawn(cmd, args, opts)` helper.
 - The helper MUST inherit `XDG_CONFIG_HOME` from the parent.
-- A child's environment MUST NOT contain `VAULTS_JSON` or `OPENAI_API_KEY`: one holds every vault's password, and `ob` uses neither. (**Planned:** [Change 0042](../../changes/0042-config-strictness.md).)
+- A child's environment MUST NOT contain `VAULTS_JSON` or `OPENAI_API_KEY`: one holds every vault's password, and `ob` uses neither.
 - The helper MUST capture stdout and stderr line by line and forward to the project logger, for the setup commands as for the continuous child, so a failed setup shows why it failed. (**Planned** for the setup commands, whose output is discarded today: [Change 0037](../../changes/0037-process-lifecycle.md).)
 
 ### Supervision
@@ -566,3 +566,4 @@ Only conditions that end a step are error classes. The rest are states of the re
 | 2026-12-16 | Planned: shutdown reaches `sync-status`, `sync-setup` and `sync-config` children, and their output is logged. | [0037](../../changes/0037-process-lifecycle.md) |
 | 2026-12-15 | Stale text corrected against the code: setup is detected by exit code alone, which settles that open question; a crashed vault reads `starting`; any exit restarts the child; only the six sync-config vars trigger `sync-config`; the error table names only classes that exist. | — |
 | 2026-12-15 | Records what the supervisor's code comments held: credential modes are re-hardened on every start, the unresolved-log warning keeps its 300-second timer with stall detection off, and a new Design › Supervision section covers serial vault setup, lifecycle ownership, watchdog stop ordering, tail-before-verdict, and rejection containment. No behaviour change. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
+| 2026-12-16 | Restart ceilings and `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD`: an empty value counts as unset, as Architecture › Configuration requires of every variable but the six sync-config ones, instead of being rejected. | [0042](../../changes/0042-config-strictness.md) |
