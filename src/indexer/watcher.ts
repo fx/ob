@@ -101,6 +101,7 @@ export function startWatcher(
       return lastError;
     },
     async stop(): Promise<void> {
+      resolveReady();
       const fired: Promise<void>[] = [];
       for (const [rel, timer] of pending.entries()) {
         clearTimer(timer);
