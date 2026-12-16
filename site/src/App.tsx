@@ -2,10 +2,15 @@ import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Separator } fr
 import { Container, Github, Plug, RefreshCw, Search } from "lucide-react";
 import { CommandBlock } from "./components/CommandBlock";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { TOOL_COUNT, TOOL_GROUPS } from "./tools";
 
 const REPOSITORY = "https://github.com/fx/ob";
 
-const RUN_COMMAND = `docker run -p 3000:3000 -v ob-data:/data -e OBSIDIAN_AUTH_TOKEN=… -e VAULTS_JSON='[{"name":"vault"}]' ghcr.io/fx/ob:latest`;
+const RUN_COMMANDS = [
+  `git clone ${REPOSITORY}.git && cd ob`,
+  "docker build -t ob .",
+  `docker run -p 3000:3000 -v ob-data:/data -e OBSIDIAN_AUTH_TOKEN=… -e VAULTS_JSON='[{"name":"vault"}]' ob`,
+];
 
 const MCP_CONFIG = `{
   "mcpServers": {
@@ -48,21 +53,6 @@ const SCOPES = [
   },
 ];
 
-const TOOL_GROUPS = [
-  {
-    title: "Files",
-    tools: ["list_files", "read_file", "write_file", "append_file", "patch_file", "delete_file"],
-  },
-  {
-    title: "Folders",
-    tools: ["list_folders", "create_folder", "delete_folder"],
-  },
-  {
-    title: "Vaults and search",
-    tools: ["list_vaults", "vault_status", "search"],
-  },
-];
-
 export function App() {
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -101,7 +91,7 @@ export function App() {
           </p>
 
           <div className="mt-10">
-            <CommandBlock commands={[RUN_COMMAND]} label="Run" />
+            <CommandBlock commands={RUN_COMMANDS} label="Build and run" />
           </div>
 
           <div className="mt-6 flex flex-wrap gap-3">
@@ -190,7 +180,7 @@ export function App() {
         <section className="py-20">
           <h2 className="text-sm uppercase tracking-widest text-muted-foreground">MCP tools</h2>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Twelve tools, with the same names in every scope.
+            {TOOL_COUNT} tools, with the same names in every scope.
           </p>
           <div className="mt-8 grid gap-8 sm:grid-cols-3">
             {TOOL_GROUPS.map(({ title, tools }) => (
