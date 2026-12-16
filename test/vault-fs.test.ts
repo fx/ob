@@ -61,6 +61,11 @@ const LATER_CALLS: Record<string, string> = {
   "unguarded-second-path": `${HEAD}export const f = (g: G, p: string, q: string) => guarded(g, "s", [p, q], async () => { await fs.unlink(q); await fs.rename(p, q); });\n`,
   "unguarded-handle-write": `${HEAD}export const f = (g: G, t: string, h: H, b: Uint8Array) => guarded(g, "s", [t], async () => { await h.truncate(0); await h.writeFile(b); });\n`,
   "unguarded-handle-write-staging": `${HEAD}export const f = (s: S, t: string, h: H, b: Uint8Array) => stagingInterior(s, t, async () => { await h.truncate(0); await h.writeFile(b); });\n`,
+  "unguarded-call-await-arg": `${HEAD}export const f = (g: G, p: string, b: () => Promise<string>) => guarded(g, "s", [p], async () => fs.writeFile(p, await b()));\n`,
+  "unguarded-call-staging-await-arg": `${HEAD}export const f = (s: S, t: string, b: () => Promise<string>) => stagingInterior(s, t, async () => fs.writeFile(t, await b()));\n`,
+  "unguarded-second-path-await-arg": `${HEAD}export const f = (g: G, p: string, q: string, m: () => Promise<number>) => guarded(g, "s", [p, q], async () => fs.copyFile(p, q, await m()));\n`,
+  "unguarded-handle-write-await-arg": `${HEAD}export const f = (g: G, t: string, h: H, b: () => Promise<Uint8Array>) => guarded(g, "s", [t], async () => h.writeFile(await b()));\n`,
+  "unguarded-handle-write-staging-await-arg": `${HEAD}export const f = (s: S, t: string, h: H, b: () => Promise<Uint8Array>) => stagingInterior(s, t, async () => h.writeFile(await b()));\n`,
 };
 
 const CORRECT = `${HEAD}import type { Stats } from "node:fs";
@@ -88,7 +93,7 @@ test("a call after another step inside a guarded operation fails the rule it fal
   const { code, findings } = scan(files);
   expect(code).not.toBe(0);
   for (const name of Object.keys(LATER_CALLS)) {
-    const rule = `vault-fs-${name.replace(/-(after-hook|nested|function-body|staging)$/, "")}`;
+    const rule = `vault-fs-${name.replace(/-(after-hook|nested|function-body|staging|await-arg|staging-await-arg)$/, "")}`;
     const hits = findings.filter((f) => f.file.endsWith(`/${name}.ts`)).map((f) => f.ruleId);
     expect({ name, flagged: hits.includes(rule) }).toEqual({ name, flagged: true });
   }

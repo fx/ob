@@ -1,7 +1,7 @@
 id: vault-fs-unguarded-call
 language: TypeScript
 severity: error
-message: A mutating filesystem call in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call, on a path the guard names. See docs/specs/rest-api/index.md#path-operations
+message: A mutating filesystem call in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call with no await in its arguments, on a path the guard names. See docs/specs/rest-api/index.md#path-operations
 rule:
   kind: call_expression
   all:
@@ -21,48 +21,53 @@ rule:
           nthChild: 1
           pattern: $P
   not:
-    any:
-      - inside:
-          kind: arrow_function
-          field: body
-          nthChild: 4
-          inside:
-            kind: arguments
-            inside:
-              kind: call_expression
-              all:
-                - has:
-                    field: function
-                    regex: ^guarded$
-                - has:
-                    field: arguments
-                    has:
-                      nthChild: 3
-                      kind: array
-                      has:
-                        pattern: $P
-      - inside:
-          kind: arrow_function
-          field: body
-          nthChild: 3
-          inside:
-            kind: arguments
-            inside:
-              kind: call_expression
-              all:
-                - has:
-                    field: function
-                    regex: ^stagingInterior$
-                - has:
-                    field: arguments
-                    has:
-                      nthChild: 2
-                      pattern: $P
+    all:
+      - not:
+          has:
+            stopBy: end
+            kind: await_expression
+      - any:
+          - inside:
+              kind: arrow_function
+              field: body
+              nthChild: 4
+              inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  all:
+                    - has:
+                        field: function
+                        regex: ^guarded$
+                    - has:
+                        field: arguments
+                        has:
+                          nthChild: 3
+                          kind: array
+                          has:
+                            pattern: $P
+          - inside:
+              kind: arrow_function
+              field: body
+              nthChild: 3
+              inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  all:
+                    - has:
+                        field: function
+                        regex: ^stagingInterior$
+                    - has:
+                        field: arguments
+                        has:
+                          nthChild: 2
+                          pattern: $P
 ---
 id: vault-fs-unguarded-second-path
 language: TypeScript
 severity: error
-message: A filesystem call that touches two paths in src/vault must be the whole operation of guarded, an arrow whose body is that one call, with both paths named. See docs/specs/rest-api/index.md#path-operations
+message: A filesystem call that touches two paths in src/vault must be the whole operation of guarded, an arrow whose body is that one call with no await in its arguments, with both paths named. See docs/specs/rest-api/index.md#path-operations
 rule:
   kind: call_expression
   all:
@@ -82,30 +87,35 @@ rule:
           nthChild: 2
           pattern: $Q
   not:
-    inside:
-      kind: arrow_function
-      field: body
-      nthChild: 4
-      inside:
-        kind: arguments
-        inside:
-          kind: call_expression
-          all:
-            - has:
-                field: function
-                regex: ^guarded$
-            - has:
-                field: arguments
-                has:
-                  nthChild: 3
-                  kind: array
-                  has:
-                    pattern: $Q
+    all:
+      - not:
+          has:
+            stopBy: end
+            kind: await_expression
+      - inside:
+          kind: arrow_function
+          field: body
+          nthChild: 4
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              all:
+                - has:
+                    field: function
+                    regex: ^guarded$
+                - has:
+                    field: arguments
+                    has:
+                      nthChild: 3
+                      kind: array
+                      has:
+                        pattern: $Q
 ---
 id: vault-fs-unguarded-handle-write
 language: TypeScript
 severity: error
-message: A write through a file handle in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call. See docs/specs/rest-api/index.md#path-operations
+message: A write through a file handle in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call with no await in its arguments. See docs/specs/rest-api/index.md#path-operations
 rule:
   kind: call_expression
   has:
@@ -120,29 +130,34 @@ rule:
           field: property
           regex: ^(appendFile|chmod|chown|createWriteStream|datasync|sync|truncate|utimes|write|writeFile|writev)$
   not:
-    any:
-      - inside:
-          kind: arrow_function
-          field: body
-          nthChild: 4
-          inside:
-            kind: arguments
-            inside:
-              kind: call_expression
-              has:
-                field: function
-                regex: ^guarded$
-      - inside:
-          kind: arrow_function
-          field: body
-          nthChild: 3
-          inside:
-            kind: arguments
-            inside:
-              kind: call_expression
-              has:
-                field: function
-                regex: ^stagingInterior$
+    all:
+      - not:
+          has:
+            stopBy: end
+            kind: await_expression
+      - any:
+          - inside:
+              kind: arrow_function
+              field: body
+              nthChild: 4
+              inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  has:
+                    field: function
+                    regex: ^guarded$
+          - inside:
+              kind: arrow_function
+              field: body
+              nthChild: 3
+              inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  has:
+                    field: function
+                    regex: ^stagingInterior$
 ---
 id: vault-fs-alias
 language: TypeScript
