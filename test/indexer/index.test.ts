@@ -1029,9 +1029,11 @@ describe("startIndexer round-trip", () => {
           errors: number;
         }>,
     });
+    await waitFor(() => indexer.status("v")?.state === "scanning");
     const start = Date.now();
     await indexer.stop();
     const elapsed = Date.now() - start;
+    expect(elapsed).toBeGreaterThanOrEqual(45);
     expect(elapsed).toBeLessThan(2_000);
   });
 });
