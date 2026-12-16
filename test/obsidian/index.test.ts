@@ -521,6 +521,38 @@ describe("Supervisor public surface", () => {
     await sup.stop();
   });
 
+  test("a child that ignores SIGTERM is force-killed without logging the password", async () => {
+    const cfg = buildConfig({
+      vaults: [{ name: "private", slug: "private", e2eePassword: "private" }],
+    });
+    const lines: string[] = [];
+    const sp = createFakeSpawner();
+    sp.enqueue({ exitCode: 0 });
+    let resolveExit!: (n: number) => void;
+    const exitWhen = new Promise<number>((r) => {
+      resolveExit = r;
+    });
+    sp.enqueue({
+      exitWhen,
+      onKill: (sig) => {
+        if (sig === "SIGKILL") resolveExit(137);
+      },
+    });
+    const sup = await startSupervisor(cfg, {
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      stopGraceMs: 5,
+    });
+    await waitForCalls(sp, 2);
+    await sup.stop();
+    const forced = lines.find((l) => l.includes("forcing SIGKILL on stuck child"));
+    expect(forced).toBeDefined();
+    expect(forced).toContain('"vault":"[redacted]"');
+    expect(lines.join("\n")).not.toContain("private");
+  });
+
   test("stop returns immediately on a never-started vault (markFailed path)", async () => {
     const cfg = buildConfig();
     const sup = await startSupervisor(cfg, {

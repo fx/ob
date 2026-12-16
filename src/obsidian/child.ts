@@ -153,7 +153,7 @@ export class VaultChild {
   private watchdogMemory: WatchdogMemory = EMPTY_WATCHDOG_MEMORY;
   private attemptActivityAt: number | null = null;
   private readonly secrets: readonly string[];
-  private readonly log: Logger;
+  readonly log: Logger;
 
   constructor(vault: ChildVault, deps: ChildDeps) {
     this.vault = vault;

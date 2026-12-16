@@ -13,7 +13,6 @@ import {
   type VaultState,
   type VaultStatus,
 } from "./child.ts";
-import { redactingLogger, secretsOf } from "./redact.ts";
 import { SetupPermanentError, ensureVaultSetup } from "./setup.ts";
 import { type Spawner, realSpawner } from "./spawn.ts";
 import { SyncConfigPermanentError, applyVaultSyncConfig } from "./syncconfig.ts";
@@ -153,12 +152,11 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
       if (signal.aborted) return;
       const vaultPath = child.vault.path;
       const v = child.vault;
-      const vlog = redactingLogger(log, secretsOf(v));
       try {
         await mkdirImpl(vaultPath, { recursive: true, mode: 0o700 });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        vlog.error("vault directory mkdir failed", { vault: v.slug, error: msg });
+        child.log.error("vault directory mkdir failed", { vault: v.slug, error: msg });
         child.markFailed(`mkdir failed: ${msg}`);
         continue;
       }
@@ -175,7 +173,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        vlog.error("vault setup permanently failed", {
+        child.log.error("vault setup permanently failed", {
           vault: v.slug,
           error: msg,
           permanent: e instanceof SetupPermanentError,
@@ -197,7 +195,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        vlog.error("vault sync-config permanently failed", {
+        child.log.error("vault sync-config permanently failed", {
           vault: v.slug,
           error: msg,
           permanent: e instanceof SyncConfigPermanentError,
@@ -236,7 +234,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
           ]);
           clearTimeout(timer);
           if (result === "timeout") {
-            log.warn("forcing SIGKILL on stuck child", { vault: child.vault.slug });
+            child.log.warn("forcing SIGKILL on stuck child", { vault: child.vault.slug });
             child.forceKill();
             await child.awaitExit();
           }
