@@ -71,6 +71,9 @@ export class NoteQueue {
   private stopped = false;
 
   constructor(size: number) {
+    if (!Number.isInteger(size) || size < 1) {
+      throw new RangeError(`note queue size must be a positive integer, got ${size}`);
+    }
     this.size = size;
   }
 
@@ -183,6 +186,9 @@ export class EmbedBatcher {
   private readonly abort = new AbortController();
 
   constructor(embedder: Embedder, windowMs: number, maxChunks: number) {
+    if (!Number.isInteger(maxChunks) || maxChunks < 1) {
+      throw new RangeError(`embedding call size must be a positive integer, got ${maxChunks}`);
+    }
     this.embedder = embedder;
     this.windowMs = windowMs;
     this.maxChunks = maxChunks;

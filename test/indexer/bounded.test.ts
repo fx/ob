@@ -644,3 +644,30 @@ describe("1500 notes at once", () => {
     expect(indexer.status("v")?.unindexed).toBe(0);
   }, 90_000);
 });
+
+describe("limits that would never let work through are refused", () => {
+  test("an embedding call size that is not a positive integer is refused before any work", () => {
+    const emb = recording();
+    for (const size of [0, -1, 1.5, Number.NaN]) {
+      expect(() => new EmbedBatcher(emb, 10, size)).toThrow(RangeError);
+    }
+    expect(emb.calls).toEqual([]);
+  });
+
+  test("a pipeline with such a call size is refused when it is built", async () => {
+    const dir = tmpDir("bad-size");
+    const store = await openStore(dir);
+    expect(() =>
+      buildPipeline(
+        { slug: "v", store, embedder: recording(), logger: silent() },
+        { batchMaxChunks: 0 },
+      ),
+    ).toThrow("embedding call size must be a positive integer, got 0");
+  });
+
+  test("a note queue size that is not a positive integer is refused", () => {
+    for (const size of [0, -1, 2.5, Number.NaN]) {
+      expect(() => new NoteQueue(size)).toThrow(RangeError);
+    }
+  });
+});
