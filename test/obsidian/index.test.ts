@@ -460,6 +460,110 @@ describe("startSupervisor — failure paths", () => {
   });
 });
 
+describe("Supervisor stop during startup", () => {
+  const twoVaults = (): Config =>
+    buildConfig({
+      vaults: [
+        { name: "one", slug: "one" },
+        { name: "two", slug: "two" },
+      ],
+      syncConfigEnv: { mode: "bidirectional" },
+    });
+
+  async function stopWhile(
+    hangOn: (call: { args: readonly string[] }) => boolean,
+    calls: number,
+  ): Promise<string[]> {
+    const cfg = twoVaults();
+    let finish!: (code: number) => void;
+    const hung = new Promise<number>((r) => {
+      finish = r;
+    });
+    const sp = createFakeSpawner({ defaultHandle: { exitCode: 0 } });
+    for (let i = 0; i < 50; i++) {
+      sp.enqueue((call) => {
+        if (hangOn(call)) return { exitWhen: hung };
+        if (call.args[0] !== "sync") return { exitCode: 0 };
+        let exit!: (code: number) => void;
+        const exited = new Promise<number>((r) => {
+          exit = r;
+        });
+        return { exitWhen: exited, onKill: () => exit(0) };
+      });
+    }
+    const sup = await startSupervisor(cfg, {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+    });
+    await waitForCalls(sp, calls);
+    const stopped = sup.stop();
+    finish(0);
+    await stopped;
+    return sp.calls.map(
+      (c) => `${c.args[0]} ${c.args[c.args.indexOf("--path") + 1]?.split("/").at(-1)}`,
+    );
+  }
+
+  async function stopDuringMkdir(fails: boolean): Promise<string[]> {
+    const sp = createFakeSpawner();
+    const made: string[] = [];
+    let entered!: () => void;
+    const inMkdir = new Promise<void>((r) => {
+      entered = r;
+    });
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => {
+      finish = r;
+    });
+    const sup = await startSupervisor(twoVaults(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      skipAuthBootstrap: true,
+      mkdir: async (path) => {
+        made.push(String(path).split("/").at(-1) as string);
+        entered();
+        await gate;
+        if (fails) throw new Error("mkdir failed");
+      },
+    });
+    await inMkdir;
+    const stopped = sup.stop();
+    finish();
+    await stopped;
+    return [...made.map((m) => `mkdir ${m}`), ...sp.calls.map((c) => c.args.join(" "))];
+  }
+
+  test("a stop while the first vault's folder is created starts nothing", async () => {
+    expect(await stopDuringMkdir(false)).toEqual(["mkdir one"]);
+  });
+
+  test("a stop while the first vault's folder fails to be created starts nothing", async () => {
+    expect(await stopDuringMkdir(true)).toEqual(["mkdir one"]);
+  });
+
+  test("a stop while the first vault checks its setup starts nothing more", async () => {
+    expect(await stopWhile((c) => c.args[0] === "sync-status", 1)).toEqual(["sync-status one"]);
+  });
+
+  test("a stop while the first vault applies its sync config starts nothing more", async () => {
+    expect(await stopWhile((c) => c.args[0] === "sync-config", 2)).toEqual([
+      "sync-status one",
+      "sync-config one",
+    ]);
+  });
+
+  test("a stop while the second vault checks its setup leaves it unstarted", async () => {
+    const out = await stopWhile(
+      (c) => c.args[0] === "sync-status" && String(c.args[2]).endsWith("/two"),
+      4,
+    );
+    expect(out.filter((c) => c.endsWith(" two"))).toEqual(["sync-status two"]);
+  });
+});
+
 describe("Supervisor public surface", () => {
   test("list and get reflect every configured vault", async () => {
     const cfg = buildConfig({

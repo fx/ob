@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Hono } from "hono";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
+import type { Embedder } from "../../src/embeddings/index.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
 import { type Indexer, startIndexer } from "../../src/indexer/index.ts";
 import type { Logger } from "../../src/log.ts";
@@ -41,7 +42,11 @@ export interface HttpFixture {
 export async function makeHttpFixture(
   label = "http",
   status: Partial<VaultStatus> = {},
-  opts: { readonly clock?: () => number; readonly seed?: (vaultRoot: string) => void } = {},
+  opts: {
+    readonly clock?: () => number;
+    readonly seed?: (vaultRoot: string) => void;
+    readonly embedder?: Embedder;
+  } = {},
 ): Promise<HttpFixture> {
   const dataDir = tempDir(label);
   const slug = "v";
@@ -65,7 +70,7 @@ export async function makeHttpFixture(
 
   const indexer = await startIndexer(cfg, {
     logger: silent(),
-    embedder: buildHashEmbedder(8),
+    embedder: opts.embedder ?? buildHashEmbedder(8),
   });
 
   const supervisor = fakeSupervisor([makeVaultStatus({ ...status, slug })]);

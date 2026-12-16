@@ -22,6 +22,7 @@ import {
 import { copyPath } from "../../src/vault/copy.ts";
 import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
+import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
@@ -717,5 +718,104 @@ describe("destination races across operations", () => {
     ).rejects.toBeInstanceOf(AlreadyExistsError);
     expect(readdirSync(fx.root).sort()).toEqual(["d2", "e"]);
     expect(readdirSync(join(fx.root, "e"))).toEqual(["x.md"]);
+  });
+});
+
+describe("copyPath: locks", () => {
+  function flush(): Promise<void> {
+    return new Promise<void>((r) => setImmediate(r));
+  }
+
+  async function pausedAt(
+    fx: VaultFixture,
+    site: GuardSite,
+    start: (deps: VaultServiceDeps) => Promise<unknown>,
+  ): Promise<{ resume: () => void; done: Promise<unknown> }> {
+    let resume!: () => void;
+    const gate = new Promise<void>((r) => {
+      resume = r;
+    });
+    let reach!: () => void;
+    const reached = new Promise<void>((r) => {
+      reach = r;
+    });
+    const done = start(
+      stepping(fx, async (s) => {
+        if (s !== site) return;
+        reach();
+        await gate;
+      }),
+    );
+    await reached;
+    return { resume, done };
+  }
+
+  async function blockedWhile(
+    fx: VaultFixture,
+    rels: readonly string[],
+    paused: { resume: () => void; done: Promise<unknown> },
+  ): Promise<string[]> {
+    const ran: string[] = [];
+    const probes = rels.map((rel) =>
+      withPathLock(pathLockKey(fx.root, rel), async () => {
+        ran.push(rel);
+      }),
+    );
+    await flush();
+    const whilePaused = ran.slice();
+    paused.resume();
+    await paused.done;
+    await Promise.all(probes);
+    expect(ran.sort()).toEqual([...rels].sort());
+    return whilePaused;
+  }
+
+  test("a file copy holds the locks of its source and its destination", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md", "A");
+    const paused = await pausedAt(fx, "copy.read", (deps) =>
+      copyPath(deps, fx.slug, "a.md", { destination: "b.md" }),
+    );
+    expect(await blockedWhile(fx, ["a.md", "b.md", "c.md"], paused)).toEqual(["c.md"]);
+    expect(read(fx.root, "b.md")).toBe("A");
+  });
+
+  test("a folder copy holds both locks while it checks, and the destination's while it publishes", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "src/a.md", "A");
+    const checking = await pausedAt(fx, "parents.mkdir", (deps) =>
+      copyPath(deps, fx.slug, "src", { destination: "new/dst", recursive: true }),
+    );
+    expect(await blockedWhile(fx, ["src", "new/dst", "other"], checking)).toEqual(["other"]);
+    rmSync(join(fx.root, "new"), { recursive: true });
+
+    const publishing = await pausedAt(fx, "copy.renameStaging", (deps) =>
+      copyPath(deps, fx.slug, "src", { destination: "dst", recursive: true }),
+    );
+    expect(await blockedWhile(fx, ["dst", "src"], publishing)).toEqual(["src"]);
+    expect(read(fx.root, "dst/a.md")).toBe("A");
+  });
+});
+
+describe("copyPath and movePath: partial indexing failure", () => {
+  test("a folder copy where one of two notes fails to reindex is not indexed", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "d/x.md", "X");
+    put(fx.root, "d/y.md", "Y");
+    fx.failNextReindex(new Error("embedder down"));
+    const res = await copyPath(fx.deps, fx.slug, "d", { destination: "d2", recursive: true });
+    expect(res.files).toBe(2);
+    expect(fx.calls.reindex.map((c) => c.path).sort()).toEqual(["d2/x.md", "d2/y.md"]);
+    expect(res.indexed).toBe(false);
+  });
+
+  test("a folder move where one of two notes fails to reindex is not indexed", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "d/x.md", "X");
+    put(fx.root, "d/y.md", "Y");
+    fx.failNextReindex(new Error("embedder down"));
+    const res = await movePath(fx.deps, fx.slug, "d", { destination: "d2", updateLinks: false });
+    expect(fx.calls.reindex.map((c) => c.path).sort()).toEqual(["d2/x.md", "d2/y.md"]);
+    expect(res.indexed).toBe(false);
   });
 });

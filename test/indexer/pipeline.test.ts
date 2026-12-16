@@ -912,6 +912,76 @@ describe("per-path serialisation (LDKd)", () => {
     store.close();
   });
 
+  test("upserts of one path run one at a time, in arrival order", async () => {
+    const dir = tmpDir("pipe-order");
+    const real = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const events: string[] = [];
+    const store: VaultStore = {
+      ...real,
+      dim: real.dim,
+      upsert: async (path, rows) => {
+        events.push(`store ${rows[0]?.sha256}`);
+        return real.upsert(path, rows);
+      },
+      fingerprint: real.fingerprint.bind(real),
+      fingerprints: real.fingerprints.bind(real),
+      storedVectors: real.storedVectors.bind(real),
+      hasRows: real.hasRows.bind(real),
+      chunkCount: real.chunkCount.bind(real),
+      close: () => real.close(),
+    };
+    const gates: (() => void)[] = [];
+    let reads = 0;
+    const pipe = buildPipeline({
+      slug: "v",
+      store,
+      embedder: {
+        dim: 4,
+        async embed(texts) {
+          events.push("embed");
+          await new Promise<void>((r) => gates.push(r));
+          return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+        },
+      },
+      logger: silent(),
+      readFile: async () => {
+        const n = reads++;
+        events.push(`read ${n}`);
+        return `# H\n\nversion ${n}`;
+      },
+      statMtimeMs: async () => 1000,
+      sha256: (c) => c.slice(c.indexOf("version")),
+    });
+    const settle = async (n: number): Promise<void> => {
+      while (gates.length < n) await new Promise<void>((r) => setImmediate(r));
+      await new Promise<void>((r) => setImmediate(r));
+    };
+    const first = [0, 1, 2].map(() => pipe.upsert("/a.md", "a.md"));
+    await settle(1);
+    expect(events).toEqual(["read 0", "embed"]);
+    gates[0]?.();
+    await settle(2);
+    const late = pipe.upsert("/a.md", "a.md");
+    await new Promise<void>((r) => setImmediate(r));
+    expect(events).toEqual(["read 0", "embed", "store version 0", "read 1", "embed"]);
+    for (let i = 1; i < 4; i++) {
+      gates[i]?.();
+      await settle(i + 2 > 4 ? 4 : i + 2);
+    }
+    await Promise.all([...first, late]);
+    expect(events.slice(5)).toEqual([
+      "store version 1",
+      "read 2",
+      "embed",
+      "store version 2",
+      "read 3",
+      "embed",
+      "store version 3",
+    ]);
+    expect((await real.fingerprint("a.md"))?.sha256).toBe("version 3");
+    real.close();
+  });
+
   test("new content with an older time than the stored rows is still written", async () => {
     let written: readonly StoreRow[] = [];
     const wrappingStore: VaultStore = {

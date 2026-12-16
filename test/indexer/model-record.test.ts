@@ -204,6 +204,21 @@ describe("reconcileStore", () => {
     expect(lines.some((l) => l.includes("old") && l.includes("model-b"))).toBe(true);
   });
 
+  for (const [label, model] of [
+    ["only the provider", { provider: "openai", model: MODEL_A.model }],
+    ["only the model", { provider: MODEL_A.provider, model: "model-b" }],
+  ] as const) {
+    test(`a change of ${label} drops every table and records the new model`, async () => {
+      const dataDir = tmpDataDir(`switch-${label.replaceAll(" ", "-")}`);
+      await seedTable(dataDir, "v", 4);
+      writePipelineVersion(dataDir, PIPELINE_VERSION);
+      writeEmbeddingModel(dataDir, MODEL_A);
+      await reconcileStore({ ...base, dataDir, model });
+      expect(await tableNames(dataDir)).toEqual([]);
+      expect(readEmbeddingModel(dataDir)).toEqual(model);
+    });
+  }
+
   test("a malformed record rebuilds every table", async () => {
     const dataDir = tmpDataDir("malformed-rebuild");
     await seedTable(dataDir, "v", 4);

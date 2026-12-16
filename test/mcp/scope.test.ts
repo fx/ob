@@ -1114,11 +1114,21 @@ describe("scopeStatusDeps", () => {
   });
 
   test("filters both indexer accessors to the scoped slug", () => {
-    const fx = makeScopeFixture(["v"]);
+    const fx = makeScopeFixture(["v", "w"]);
     const scoped = scopeStatusDeps(fx.statusDeps, AGENTS_A);
     expect(scoped.indexer.status("v")).toEqual(idxStatus("v"));
     expect(scoped.indexer.status("w")).toBe(null);
+    expect(fx.statusDeps.indexer.list().map((i) => i.slug)).toEqual(["v", "w"]);
     expect(scoped.indexer.list().map((i) => i.slug)).toEqual(["v"]);
+  });
+
+  test("filters both supervisor accessors to the scoped slug", () => {
+    const fx = makeScopeFixture(["v", "w"]);
+    const scoped = scopeStatusDeps(fx.statusDeps, AGENTS_A);
+    expect(scoped.supervisor.get("v")?.slug).toBe("v");
+    expect(scoped.supervisor.get("w")).toBe(null);
+    expect(fx.statusDeps.supervisor.list().map((s) => s.slug)).toEqual(["v", "w"]);
+    expect(scoped.supervisor.list().map((s) => s.slug)).toEqual(["v"]);
   });
 
   test("listVaults falls back to the empty indexer status when the indexer has no entry", () => {

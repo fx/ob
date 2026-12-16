@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import fc from "fast-check";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 
@@ -159,5 +160,94 @@ describe("withMoveMutex", () => {
     release();
     await Promise.all([first, second]);
     expect(order).toEqual(["v1", "w", "path", "v2"]);
+  });
+});
+
+describe("withPathLock under random schedules", () => {
+  type Op = { readonly kind: "arrive" | "release"; readonly key: "a" | "b" };
+
+  function flush(): Promise<void> {
+    return new Promise<void>((r) => setImmediate(r));
+  }
+
+  let run = 0;
+
+  async function replay(ops: readonly Op[]): Promise<{
+    overlapped: boolean;
+    arrived: Record<string, number[]>;
+    acquired: Record<string, number[]>;
+  }> {
+    const prefix = `fc-${run++}`;
+    const arrived: Record<string, number[]> = { a: [], b: [] };
+    const acquired: Record<string, number[]> = { a: [], b: [] };
+    const holding = new Map<string, number>();
+    const gates = new Map<number, () => void>();
+    const holders: Record<string, number[]> = { a: [], b: [] };
+    const tasks: Promise<void>[] = [];
+    let overlapped = false;
+    let next = 0;
+    const release = (key: string): void => {
+      const id = (holders[key] as number[]).shift();
+      if (id === undefined) return;
+      gates.get(id)?.();
+      gates.delete(id);
+    };
+    for (const op of ops) {
+      if (op.kind === "arrive") {
+        const id = next++;
+        const key = op.key;
+        (arrived[key] as number[]).push(id);
+        tasks.push(
+          withPathLock(`${prefix}:${key}`, async () => {
+            const held = (holding.get(key) ?? 0) + 1;
+            holding.set(key, held);
+            if (held > 1) overlapped = true;
+            (acquired[key] as number[]).push(id);
+            (holders[key] as number[]).push(id);
+            await new Promise<void>((r) => gates.set(id, r));
+            holding.set(key, (holding.get(key) ?? 1) - 1);
+          }),
+        );
+      } else {
+        release(op.key);
+      }
+      await flush();
+    }
+    let settled = false;
+    void Promise.all(tasks).then(() => {
+      settled = true;
+    });
+    while (!settled) {
+      release("a");
+      release("b");
+      await flush();
+    }
+    return { overlapped, arrived, acquired };
+  }
+
+  test("one holder per key at a time, in arrival order, for any interleaving", async () => {
+    const op = fc.record({
+      kind: fc.constantFrom<"arrive" | "release">("arrive", "release"),
+      key: fc.constantFrom<"a" | "b">("a", "b"),
+    });
+    await fc.assert(
+      fc.asyncProperty(fc.array(op, { maxLength: 24 }), async (ops) => {
+        const out = await replay(ops);
+        expect(out.overlapped).toBe(false);
+        expect(out.acquired).toEqual(out.arrived);
+      }),
+      { numRuns: 500 },
+    );
+  });
+
+  test("a third waiter that arrives after the first released still waits for the second", async () => {
+    const out = await replay([
+      { kind: "arrive", key: "a" },
+      { kind: "arrive", key: "a" },
+      { kind: "release", key: "a" },
+      { kind: "arrive", key: "a" },
+    ]);
+    expect(out.overlapped).toBe(false);
+    expect(out.acquired.a).toEqual([0, 1, 2]);
   });
 });
