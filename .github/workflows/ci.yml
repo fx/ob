@@ -304,6 +304,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
+      contents: read
       packages: write
     steps:
       - uses: actions/download-artifact@v4
@@ -320,6 +321,9 @@ jobs:
       - env:
           ID: ${{ needs.image.outputs.id }}
           TAGS: ${{ needs.image.outputs.tags }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
         run: |
           docker load --input "$RUNNER_TEMP/image/image.tar.gz"
           loaded=$(docker image inspect --format '{{.Id}}' ob:test)
@@ -329,6 +333,15 @@ jobs:
           fi
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
+            case "$tag" in
+              *:main)
+                tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+                if [ "$tip" != "$SHA" ]; then
+                  echo "main is at $tip, not $SHA; the run for $tip moves $tag"
+                  continue
+                fi
+                ;;
+            esac
             docker tag ob:test "$tag"
             docker push "$tag"
           done <<< "$TAGS"
@@ -340,9 +353,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-    concurrency:
-      group: release
-      cancel-in-progress: false
+      pull-requests: read
     steps:
       - env:
           TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
@@ -352,24 +363,30 @@ jobs:
             exit 1
           fi
 
-      - id: tip
+      - id: kind
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          if [ "$tip" = "$SHA" ]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
+          heads=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.repo.full_name + " " + .head.ref')
+          if printf '%s\n' "$heads" | awk -v repo="$REPO" '$1 == repo && index($2, "release-please--") == 1 { found = 1 } END { exit !found }'; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
           else
-            echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "main is at $tip, not $SHA; the run for $tip releases once its gate passes"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "$SHA merges no release pull request; nothing to release"
           fi
 
-      - if: steps.tip.outputs.current == 'true'
+      - if: steps.kind.outputs.release == 'true'
         uses: googleapis/release-please-action@v4
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          skip-github-pull-request: true
+
+      - uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          skip-github-release: true
 
   deploy-site:
     needs: [gate, site]
@@ -380,28 +397,23 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
       - id: fresh
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          newer=$(git log --format=%H "$SHA..origin/main" -- site/)
-          if [ -z "$newer" ]; then
+          latest=$(gh api "repos/$REPO/commits?sha=main&path=site&per_page=1" --jq '.[0].sha')
+          relation=$(gh api "repos/$REPO/compare/$latest...$SHA" --jq .status)
+          if [ "$relation" = identical ] || [ "$relation" = ahead ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
             echo "current=false" >> "$GITHUB_OUTPUT"
-            printf 'newer commits on main change site/, and their run deploys:\n%s\n' "$newer"
+            echo "$latest on main changes site/ after $SHA, and its run deploys"
           fi
 
       - id: deployment

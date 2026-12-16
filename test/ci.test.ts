@@ -336,32 +336,58 @@ describe("ci.yml", () => {
     }
   });
 
-  test("release runs one at a time and only for the commit at the tip of main", () => {
-    const j = job("release");
-    expect(j.concurrency).toEqual({ group: "release", "cancel-in-progress": false });
-    const steps = j.steps ?? [];
-    const tip = steps.findIndex((s) => s.id === "tip");
-    const please = steps.findIndex((s) => s.uses?.startsWith("googleapis/release-please-action@"));
-    expect(tip).toBeGreaterThan(-1);
-    expect(please).toBeGreaterThan(tip);
-    expect(steps[tip]?.run).toContain('gh api "repos/$REPO/commits/main"');
-    expect(steps[tip]?.run).toContain('[ "$tip" = "$SHA" ]');
-    expect(steps[tip]?.env?.SHA).toBe("${{ github.sha }}");
-    expect(steps[please]?.if).toBe("steps.tip.outputs.current == 'true'");
+  test("no job joins a concurrency group, so no pending release or deployment is ever replaced", () => {
+    const grouped = Object.entries(ci.jobs)
+      .filter(([, j]) => j.concurrency !== undefined)
+      .map(([name]) => name);
+    expect(grouped).toEqual([]);
   });
 
-  test("deploy-site deploys one at a time and skips when a newer commit on main changed the site", () => {
-    const j = job("deploy-site");
-    expect(j.concurrency).toEqual({ group: "pages", "cancel-in-progress": false });
-    const steps = j.steps ?? [];
-    const checkout = steps.findIndex((s) => s.uses?.startsWith("actions/checkout@"));
+  test("release creates a release only in the run of the commit that merged the release pull request", () => {
+    const steps = job("release").steps ?? [];
+    const please = steps.flatMap((s, i) =>
+      s.uses?.startsWith("googleapis/release-please-action@") === true ? [i] : [],
+    );
+    expect(please).toHaveLength(2);
+    const [releases = -1, pulls = -1] = please;
+    const kind = steps.findIndex((s) => s.id === "kind");
+    expect(kind).toBe(releases - 1);
+    expect(steps[kind]?.env?.SHA).toBe("${{ github.sha }}");
+    expect(steps[kind]?.run).toContain('gh api "repos/$REPO/commits/$SHA/pulls"');
+    expect(steps[kind]?.run).toContain('index($2, "release-please--") == 1');
+    expect(steps[kind]?.run).toContain("$1 == repo");
+    expect(steps[releases]?.if).toBe("steps.kind.outputs.release == 'true'");
+    expect(steps[releases]?.with?.["skip-github-pull-request"]).toBe(true);
+    expect(steps[releases]?.with?.["skip-github-release"]).toBeUndefined();
+    expect(pulls).toBeGreaterThan(releases);
+    expect(steps[pulls]?.if).toBeUndefined();
+    expect(steps[pulls]?.with?.["skip-github-release"]).toBe(true);
+  });
+
+  test("publish moves the rolling :main tag only for the commit at the tip of main", () => {
+    const steps = job("publish").steps ?? [];
+    const push = steps.find((s) => s.run?.includes("docker push") === true);
+    expect(push?.env?.SHA).toBe("${{ github.sha }}");
+    const run = push?.run ?? "";
+    const main = run.indexOf("*:main)");
+    const check = run.indexOf('gh api "repos/$REPO/commits/main"');
+    const pushAt = run.indexOf('docker push "$tag"');
+    expect(main).toBeGreaterThan(-1);
+    expect(check).toBeGreaterThan(main);
+    expect(pushAt).toBeGreaterThan(check);
+    expect(run).toContain('if [ "$tip" != "$SHA" ]; then');
+  });
+
+  test("deploy-site deploys only when no newer commit on main changed the site, checked just before", () => {
+    const steps = job("deploy-site").steps ?? [];
     const fresh = steps.findIndex((s) => s.id === "fresh");
     const deploy = steps.findIndex((s) => s.uses?.startsWith("actions/deploy-pages@"));
-    expect(steps[checkout]?.with?.["fetch-depth"]).toBe(0);
-    expect(fresh).toBeGreaterThan(checkout);
-    expect(deploy).toBeGreaterThan(fresh);
-    expect(steps[fresh]?.run).toContain('git log --format=%H "$SHA..origin/main" -- site/');
+    expect(fresh).toBeGreaterThan(-1);
+    expect(deploy).toBe(fresh + 1);
     expect(steps[fresh]?.env?.SHA).toBe("${{ github.sha }}");
+    expect(steps[fresh]?.run).toContain("commits?sha=main&path=site&per_page=1");
+    expect(steps[fresh]?.run).toContain("compare/$latest...$SHA");
+    expect(steps[fresh]?.run).toContain('[ "$relation" = identical ] || [ "$relation" = ahead ]');
     expect(steps[deploy]?.if).toBe("steps.fresh.outputs.current == 'true'");
     expect(job("site").if).toBe("needs.changes.outputs.site == 'true'");
   });
