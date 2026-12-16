@@ -176,7 +176,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   const openStore =
     deps.openStore ??
     ((c, v, d): Promise<VaultStore> =>
-      openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d }));
+      openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d, logger: log }));
   const startWatcherImpl = deps.startWatcher ?? startWatcher;
   const scanVaultImpl = deps.scanVault ?? scanVault;
   const buildPipelineImpl = deps.buildPipeline ?? buildPipeline;
@@ -191,7 +191,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         await rt.watcher.stop().catch(() => undefined);
         await Promise.allSettled(Array.from(rt.inFlight));
         try {
-          rt.store.close();
+          await rt.store.close();
         } catch {}
       }),
     );
@@ -254,6 +254,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
             },
           );
           progress.state = "ready";
+          await store.upkeep?.();
         } catch (e) {
           progress.state = "failed";
           log.error("indexer: scan failed", {
@@ -377,7 +378,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
               await rt.watcher.stop();
               await Promise.allSettled(Array.from(rt.inFlight));
               await rt.readyPromise;
-              rt.store.close();
+              await rt.store.close();
             }),
           ),
           stopTimeoutMs,

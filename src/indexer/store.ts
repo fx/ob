@@ -11,6 +11,10 @@ export const FTS_INDEX_THRESHOLD = 256;
 
 export const PIPELINE_VERSION = 3;
 
+export const UPKEEP_COMMIT_INTERVAL = 50;
+export const UPKEEP_RETENTION_MS = 10 * 60_000;
+export const UPKEEP_CUTOFF_SLACK_MS = 60_000;
+
 export interface StoreRow {
   readonly path: string;
   readonly chunkIndex: number;
@@ -86,7 +90,8 @@ export interface VaultStore {
   fingerprint(path: string): Promise<PathFingerprint | undefined>;
   fingerprints(): Promise<Map<string, PathFingerprint>>;
   storedVectors(path: string): Promise<Map<string, Float32Array>>;
-  close(): void;
+  upkeep?(): Promise<void>;
+  close(): void | Promise<void>;
 }
 
 export class StoreDimensionMismatchError extends Error {
@@ -107,6 +112,24 @@ export interface OpenVaultStoreOptions {
   readonly slug: string;
   readonly dim: number;
   readonly connect?: typeof lancedb.connect;
+  readonly logger?: Logger;
+  readonly upkeep?: UpkeepOptions;
+}
+
+export interface UpkeepOptions {
+  readonly commitInterval?: number;
+  readonly retentionMs?: number;
+  readonly cutoffSlackMs?: number;
+}
+
+function retentionCutoff(versions: readonly lancedb.Version[], since: number): number {
+  const sorted = [...versions].sort((a, b) => a.version - b.version);
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    if ((sorted[i + 1] as lancedb.Version).timestamp.getTime() > since) {
+      return (sorted[i] as lancedb.Version).timestamp.getTime();
+    }
+  }
+  return (sorted[sorted.length - 1] as lancedb.Version).timestamp.getTime();
 }
 
 function makeSchema(dim: number): Schema {
@@ -345,11 +368,71 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
     });
   }
 
+  const commitInterval = opts.upkeep?.commitInterval ?? UPKEEP_COMMIT_INTERVAL;
+  const retentionMs = opts.upkeep?.retentionMs ?? UPKEEP_RETENTION_MS;
+  const cutoffSlackMs = opts.upkeep?.cutoffSlackMs ?? UPKEEP_CUTOFF_SLACK_MS;
+  let commitsSinceUpkeep = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingUpkeep: Promise<boolean> | undefined;
+  let closed = false;
+
+  async function runUpkeep(mark: boolean): Promise<void> {
+    if (closed) return;
+    await table.optimize({ cleanupOlderThan: new Date(0) });
+    if (mark) await table.delete("false");
+    const cutoff = retentionCutoff(await table.listVersions(), Date.now() - retentionMs);
+    await table.optimize({ cleanupOlderThan: new Date(cutoff - cutoffSlackMs) });
+  }
+
+  function upkeep(mark = false): Promise<boolean> {
+    commitsSinceUpkeep = 0;
+    const run = buildIndexSerialised(() => runUpkeep(mark)).then(
+      () => true,
+      (e: unknown) => {
+        opts.logger?.warn("indexer: store upkeep failed", {
+          vault: opts.slug,
+          error: e instanceof Error ? e.message : String(e),
+        });
+        return false;
+      },
+    );
+    pendingUpkeep = run;
+    void run.then(() => {
+      if (pendingUpkeep === run) pendingUpkeep = undefined;
+    });
+    return run;
+  }
+
+  function scheduleQuietRun(delayMs: number, followUp: boolean): void {
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      void upkeep(followUp).then((ok) => {
+        if (closed || idleTimer !== undefined) return;
+        if (!ok) scheduleQuietRun(retentionMs, true);
+        else if (followUp) scheduleQuietRun(retentionMs, false);
+      });
+    }, delayMs);
+    idleTimer.unref();
+  }
+
+  function noteCommit(): void {
+    if (closed) return;
+    commitsSinceUpkeep++;
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    scheduleQuietRun(2 * cutoffSlackMs, true);
+    if (commitsSinceUpkeep >= commitInterval) void upkeep();
+  }
+
+  async function commit(write: () => Promise<unknown>): Promise<void> {
+    await write();
+    noteCommit();
+  }
+
   return {
     dim: opts.dim,
     async upsert(path: string, rows: readonly StoreRow[]): Promise<void> {
       if (rows.length === 0) {
-        await table.delete(`path = ${sqlString(path)}`);
+        await commit(() => table.delete(`path = ${sqlString(path)}`));
         return;
       }
       const records = rows.map((r) => rowToInsert(opts.slug, r));
@@ -359,11 +442,15 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
         .whenNotMatchedInsertAll()
         .whenNotMatchedBySourceDelete({ where: `path = ${sqlString(path)}` })
         .execute(records);
-      await maybeBuildIndex();
-      await maybeBuildFtsIndex();
+      try {
+        await maybeBuildIndex();
+        await maybeBuildFtsIndex();
+      } finally {
+        noteCommit();
+      }
     },
     async drop(path: string): Promise<void> {
-      await table.delete(`path = ${sqlString(path)}`);
+      await commit(() => table.delete(`path = ${sqlString(path)}`));
     },
     async hasRows(path: string): Promise<boolean> {
       const rows = await table
@@ -566,9 +653,19 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       }
       return out;
     },
-    close(): void {
-      table.close();
-      db.close();
+    async upkeep(): Promise<void> {
+      await upkeep();
+      if (!closed && idleTimer === undefined) scheduleQuietRun(2 * cutoffSlackMs, true);
+    },
+    close(): void | Promise<void> {
+      closed = true;
+      if (idleTimer !== undefined) clearTimeout(idleTimer);
+      const shut = (): void => {
+        table.close();
+        db.close();
+      };
+      if (pendingUpkeep === undefined) return shut();
+      return pendingUpkeep.then(shut);
     },
   };
 }

@@ -426,7 +426,7 @@ src/indexer/
   watcher.ts      # chokidar wrapper, debounce, ignore rules
   scanner.ts      # initial directory walk + sha256 diff
   chunker.ts      # markdown → chunks
-  store.ts        # LanceDB open, schema, upsert, delete, search
+  store.ts        # LanceDB open, schema, upsert, delete, search, upkeep
   pipeline.ts    # path → chunks → vectors → upsert
 src/embeddings/
   index.ts        # provider selection from env
@@ -468,11 +468,24 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 
 #### Upkeep
 
-> **Planned:** [Change 0039](../../changes/0039-store-maintenance.md). Not implemented yet.
-
 - The store MUST be compacted while the server runs, so that its size on disk and the time one write takes follow the amount of indexed text and not the number of writes ever made.
 - Rows added after an index was built MUST be brought into it by the same upkeep, so a growing vault does not slowly turn into an unindexed one.
 - Upkeep MUST NOT make a search or a write fail, and a failed upkeep run is logged and tried again later without failing anything else. The one exception is a search still reading a table 10 minutes after a later commit to it, whose version upkeep may already have removed.
+
+Upkeep runs after every 50 commits to a table, once after the initial scan (the vault reports `ready` first), and twice after the last commit to a table: 2 minutes after it, and again 10 minutes after that run. The same pair follows the run after the initial scan when the scan committed nothing, so a store reopened unchanged still shrinks. An idle vault gets nothing more. It runs in the queue the index builds use, and calls LanceDB's `optimize` twice on the store's own table handle:
+
+- The first call compacts and brings new rows into the indexes, with a cleanup cutoff at the epoch, which prunes nothing. `optimize` is never called without a cutoff, because its default prunes every version created more than 7 days ago, even one a commit has only just superseded.
+- The second call prunes. A version is removed once the commit that superseded it is more than 10 minutes old, so a search that started on it has 10 minutes from that commit however old the version itself is. LanceDB's cutoff is on creation time, so upkeep lists the table's versions and passes the creation time of the oldest version superseded less than 10 minutes ago, or, when none was, the creation time of the current version. The commits upkeep itself makes count: the version a compaction supersedes is kept for 10 minutes like any other.
+- LanceDB 0.27.2 turns the cutoff into a duration when the call starts and prunes after that call's own compaction, so the cutoff moves forward by the call's run time. The cutoff passed is one minute earlier than the one chosen, to cover it.
+- The two runs after the last commit make a burst of writes followed by quiet shrink, even a burst shorter than the one-minute margin. The cutoff is never later than the creation time of the newest version minus the margin, so the versions of such a burst stay until some version newer than the burst by more than the margin exists and the version it superseded has aged out. The first quiet run comes 2 minutes after the last commit, twice the margin, and commits an empty delete as well as its compaction, because `optimize` commits nothing on a table with nothing to compact or index; that version supersedes the last write. The second run, 10 minutes later, finds that write aged out, and its cutoff, a minute before the empty delete, falls after the whole burst. With the defaults, 500 rewrites of a note shrink 12 minutes after the last one.
+- Versions are kept for 10 minutes rather than removed at once because removing all of them through a second handle broke the first one in a test ("Not found" on a data file).
+
+The interval, the retention and the one-minute margin are constants in `store.ts`. A failed run is logged as `indexer: store upkeep failed` and runs again after the next 50 commits, or with the runs after the last commit. A failed quiet run starts the pair again 10 minutes later, so cleanup that needs no commit to start does not wait for one to be retried. Closing a store waits for a running upkeep, because closing a LanceDB table while `optimize` runs on it crashed the process (Bun 1.4.4); shutdown therefore waits for it within its 10 s bound.
+
+Known limits:
+
+- A compaction that a concurrent rewrite of rows in the same fragments commits first fails as a commit conflict. The write succeeds and the upkeep run is logged as failed, so a vault rewritten without pause compacts mostly at the runs after the last commit.
+- Each run that finds rows outside the vector index adds a delta to that index instead of merging it, and LanceDB 0.27.2 offers no option to merge them from `optimize`. Searches read every delta.
 
 ##### Scenario: One note rewritten many times
 
@@ -535,3 +548,4 @@ Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight 
 | 2026-12-15 | Knowledge moved out of code comments: the checked read sequence and which read failures drop rows, the scan's mtime gate, tag and wikilink grammar, frontmatter dates, multi-list sections, refusal of a newer pipeline-version sidecar, absolute scores and deterministic tie-breaks, which relevance-evaluation cases fail the build; new Design notes on batching, per-path locking, store writes and index builds, embedding providers, and startup and shutdown order. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-15 | New "Reindex" section: an unchanged `sha256` stops a reindex before chunking, and changed notes reuse the path's stored vectors by exact `embed_text`, never all-zero or wrong-length ones. The embedder must return one vector per text or the batch fails. A new embedding-model sidecar rebuilds every table on a model switch, replacing the "Provider switch detected" exit with a rebuild; the dimension error stays for a store with no record and for a model id that changes dimension. LanceDB store gains the startup order. Design records the limits and settles the "Self-write loopback" open question, which assumed a pipeline short-circuit the code did not have. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |
 | 2026-12-16 | Chunker: text beside the list in a flat-list section is chunked in document order, a heading closes every open heading of its level or deeper, paragraphs split at blank lines whatever the line ends, and a long paragraph is cut at the last space before the limit, never through a character. The pipeline-version rebuild drops every table, and the pipeline version is 3. | [0036](../../changes/0036-chunker-completeness.md) |
+| 2026-12-16 | Store upkeep implemented: compaction and pruning after every 50 commits, after the initial scan, and 2 and 12 minutes after the last commit, keeping 10 minutes of superseded versions; Design records how the cutoff is chosen, why closing waits for upkeep, and its known limits. | [0039](../../changes/0039-store-maintenance.md) |

@@ -299,7 +299,7 @@ changes:
     path: changes/0039-store-maintenance.md
     description: Regular compaction of the LanceDB tables, so write time and disk use stop growing with the number of writes.
     spec: vault-indexer
-    status: draft
+    status: complete
     depends_on: []
   - id: "0040"
     name: bounded-embedding
