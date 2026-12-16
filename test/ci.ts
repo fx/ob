@@ -5,6 +5,8 @@ export interface Changes {
 
 export const EVERYTHING: Changes = { code: true, site: true };
 
+export const SITE_PREFIX = "site/";
+
 export const SITE_INPUTS: readonly string[] = [".github/workflows/ci.yml", "mise.toml"];
 
 export function classify(files: readonly string[]): Changes {
@@ -12,7 +14,7 @@ export function classify(files: readonly string[]): Changes {
   let site = false;
   for (const file of files) {
     if (file === "") continue;
-    if (file.startsWith("site/")) site = true;
+    if (file.startsWith(SITE_PREFIX)) site = true;
     else if (SITE_INPUTS.includes(file)) {
       code = true;
       site = true;
@@ -37,24 +39,30 @@ export const STALE: Fresh = { image: false, site: false };
 
 export const COMPARE_FILE_CAP = 300;
 
-export interface Compare {
-  readonly status?: unknown;
-  readonly files?: readonly {
-    readonly filename?: unknown;
-    readonly previous_filename?: unknown;
-  }[];
+function changedPaths(files: unknown): string[] | null {
+  if (!Array.isArray(files) || files.length >= COMPARE_FILE_CAP) return null;
+  const paths: string[] = [];
+  for (const entry of files as unknown[]) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const file = entry as { readonly filename?: unknown; readonly previous_filename?: unknown };
+    if (typeof file.filename !== "string") return null;
+    paths.push(file.filename);
+    if ("previous_filename" in file) {
+      if (typeof file.previous_filename !== "string") return null;
+      paths.push(file.previous_filename);
+    }
+  }
+  return paths;
 }
 
-export function freshFromCompare(compare: Compare): Fresh {
-  if (compare.status === "identical") return fresh([]);
-  if (compare.status !== "ahead") return STALE;
-  const files = compare.files;
-  if (files === undefined || files.length >= COMPARE_FILE_CAP) return STALE;
-  const names = files.flatMap((f) =>
-    f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename],
-  );
-  if (!names.every((n): n is string => typeof n === "string")) return STALE;
-  return fresh(names);
+export function freshFromCompare(compare: unknown): Fresh {
+  if (typeof compare !== "object" || compare === null) return STALE;
+  const answer = compare as { readonly status?: unknown; readonly files?: unknown };
+  const paths = changedPaths(answer.files);
+  if (paths === null) return STALE;
+  if (answer.status === "identical") return paths.length === 0 ? fresh([]) : STALE;
+  if (answer.status !== "ahead") return STALE;
+  return fresh(paths);
 }
 
 export const TITLE =
@@ -117,7 +125,7 @@ async function main(args: readonly string[]): Promise<number> {
     return 0;
   }
   if (command === "fresh") {
-    const current = freshFromCompare(JSON.parse(await Bun.stdin.text()) as Compare);
+    const current = freshFromCompare(JSON.parse(await Bun.stdin.text()));
     process.stdout.write(`image_current=${current.image}\nsite_current=${current.site}\n`);
     return 0;
   }

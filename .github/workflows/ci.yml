@@ -288,7 +288,6 @@ jobs:
       contents: read
     outputs:
       site_current: ${{ steps.fresh.outputs.site_current }}
-      main_sha: ${{ steps.fresh.outputs.main_sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -311,13 +310,8 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          if ! [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "could not read the tip of main" >&2
-            exit 1
-          fi
           compare=$(mktemp)
-          gh api "repos/$REPO/compare/$SHA...$tip" > "$compare"
+          gh api "repos/$REPO/compare/$SHA...main" > "$compare"
           current=$(bun --no-env-file test/ci.ts fresh < "$compare")
           printf '%s\n' "$current"
           for name in image_current site_current; do
@@ -326,7 +320,7 @@ jobs:
               exit 1
             fi
           done
-          printf '%s\nmain_sha=%s\n' "$current" "$tip" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$current" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [gate, image]
@@ -483,20 +477,42 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - env:
+      - id: recheck
+        env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          CHECKED: ${{ needs.gate.outputs.main_sha }}
+          SHA: ${{ github.sha }}
         run: |
-          if ! [[ "$CHECKED" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "gate did not report the main it checked" >&2
-            exit 1
-          fi
-          status=$(gh api "repos/$REPO/compare/$CHECKED...main" --jq .status)
-          if [ "$status" != identical ]; then
-            echo "main moved on from $CHECKED after gate checked it ($status); rerun all jobs to decide again" >&2
-            exit 1
-          fi
+          compare=$(mktemp)
+          gh api "repos/$REPO/compare/$SHA...main" > "$compare"
+          decision=$(jq -r '
+            try (
+              [
+                .files
+                | if type == "array" and length < 300 then .[] else error("stale") end
+                | if type == "object" and (.filename | type) == "string" then . else error("stale") end
+                | .filename, (if has("previous_filename") then .previous_filename else empty end)
+                | if type == "string" then . else error("stale") end
+              ] as $paths
+              | if .status == "identical" and ($paths | length) == 0 then "current"
+                elif .status != "ahead" then "stale"
+                elif any($paths[]; startswith("site/") or . == ".github/workflows/ci.yml" or . == "mise.toml") then "stale"
+                else "current"
+                end
+            ) catch "stale"
+          ' "$compare")
+          case "$decision" in
+            current) echo "current=true" >> "$GITHUB_OUTPUT" ;;
+            stale)
+              echo "a newer commit on main changes the site, or the answer cannot be trusted; this run does not deploy"
+              echo "current=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "unexpected decision: $decision" >&2
+              exit 1
+              ;;
+          esac
 
       - id: deployment
+        if: steps.recheck.outputs.current == 'true'
         uses: actions/deploy-pages@v4

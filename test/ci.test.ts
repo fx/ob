@@ -10,6 +10,7 @@ import {
   LEFT_OUT,
   type Need,
   SITE_INPUTS,
+  SITE_PREFIX,
   STALE,
   TITLE,
 } from "./ci.ts";
@@ -54,6 +55,13 @@ function job(name: string): Job {
   const found = ci.jobs[name];
   if (found === undefined) throw new Error(`ci.yml has no job ${name}`);
   return found;
+}
+
+function deploySiteProgram(): string {
+  const run = job("deploy-site").steps?.find((s) => s.id === "recheck")?.run ?? "";
+  const match = /decision=\$\(jq -r '([^']*)' "\$compare"\)/.exec(run);
+  if (match?.[1] === undefined) throw new Error("deploy-site has no jq program");
+  return match[1];
 }
 
 function needsOf(j: Job): string[] {
@@ -359,6 +367,27 @@ describe("freshness from the compare API", () => {
     expect(freshFromCompare(ahead(...capped))).toEqual(STALE);
     expect(freshFromCompare(ahead(...capped.slice(1)))).toEqual({ image: true, site: true });
   });
+
+  test("the file list is checked before the status decides, identical included", () => {
+    expect(freshFromCompare({ status: "identical" })).toEqual(STALE);
+    expect(freshFromCompare({ status: "identical", files: null })).toEqual(STALE);
+    expect(freshFromCompare({ status: "identical", files: [{ filename: 3 }] })).toEqual(STALE);
+    expect(freshFromCompare({ status: "identical", files: [{ filename: "docs/x.md" }] })).toEqual(
+      STALE,
+    );
+    expect(freshFromCompare({ status: "ahead", files: {} })).toEqual(STALE);
+    expect(freshFromCompare({ status: "ahead", files: [null] })).toEqual(STALE);
+    expect(freshFromCompare({ status: "ahead", files: ["docs/x.md"] })).toEqual(STALE);
+    expect(
+      freshFromCompare({
+        status: "ahead",
+        files: [{ filename: "docs/x.md", previous_filename: null }],
+      }),
+    ).toEqual(STALE);
+    expect(freshFromCompare(null)).toEqual(STALE);
+    expect(freshFromCompare([])).toEqual(STALE);
+    expect(freshFromCompare("identical")).toEqual(STALE);
+  });
 });
 
 describe("ci.yml", () => {
@@ -572,17 +601,9 @@ describe("ci.yml", () => {
       REPO: "${{ github.repository }}",
       SHA: "${{ github.sha }}",
     });
-    const run = step?.run ?? "";
-    const tip = run.indexOf('tip=$(gh api "repos/$REPO/commits/main" --jq .sha)');
-    const compare = run.indexOf('gh api "repos/$REPO/compare/$SHA...$tip" > "$compare"');
-    expect(tip).toBeGreaterThan(-1);
-    expect(compare).toBeGreaterThan(tip);
-    expect(run).toContain('bun --no-env-file test/ci.ts fresh < "$compare"');
-    expect(run).toContain('printf \'%s\\nmain_sha=%s\\n\' "$current" "$tip" >> "$GITHUB_OUTPUT"');
-    expect(j.outputs).toEqual({
-      site_current: "${{ steps.fresh.outputs.site_current }}",
-      main_sha: "${{ steps.fresh.outputs.main_sha }}",
-    });
+    expect(step?.run).toContain('gh api "repos/$REPO/compare/$SHA...main" > "$compare"');
+    expect(step?.run).toContain('bun --no-env-file test/ci.ts fresh < "$compare"');
+    expect(j.outputs).toEqual({ site_current: "${{ steps.fresh.outputs.site_current }}" });
   });
 
   test("no step reads main from the checkout, whose origin/main is the run's own commit on a push", () => {
@@ -638,24 +659,89 @@ describe("ci.yml", () => {
     expect(run.slice(login)).toContain("*:main)");
   });
 
-  test("deploy-site deploys only if main has not moved since gate decided", () => {
+  test("deploy-site asks the API again just before deploying, and skips when the site is stale", () => {
     const j = job("deploy-site");
     expect(topLevelTerms(unwrap(j.if ?? ""), "&&")).toContain(
       "needs.gate.outputs.site_current == 'true'",
     );
     const steps = j.steps ?? [];
+    expect(steps.map((s) => s.id)).toEqual(["recheck", "deployment"]);
     expect(steps.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/deploy-pages"]);
-    const check = steps[0];
-    expect(check?.env?.CHECKED).toBe("${{ needs.gate.outputs.main_sha }}");
-    const run = check?.run ?? "";
-    const valid = run.indexOf('if ! [[ "$CHECKED" =~ ^[0-9a-f]{40}$ ]]; then');
-    const ask = run.indexOf('status=$(gh api "repos/$REPO/compare/$CHECKED...main" --jq .status)');
-    const moved = run.indexOf('if [ "$status" != identical ]; then', ask);
-    expect(valid).toBeGreaterThan(-1);
-    expect(run.indexOf("exit 1", valid)).toBeLessThan(ask);
-    expect(ask).toBeGreaterThan(valid);
-    expect(moved).toBeGreaterThan(ask);
-    expect(run.indexOf("exit 1", moved)).toBeGreaterThan(moved);
+    const recheck = steps[0];
+    expect(recheck?.env).toEqual({
+      GH_TOKEN: "${{ github.token }}",
+      REPO: "${{ github.repository }}",
+      SHA: "${{ github.sha }}",
+    });
+    const run = recheck?.run ?? "";
+    const ask = run.indexOf('gh api "repos/$REPO/compare/$SHA...main" > "$compare"');
+    const decide = run.indexOf("decision=$(jq -r '");
+    const current = run.indexOf('current) echo "current=true" >> "$GITHUB_OUTPUT" ;;');
+    const stale = run.indexOf('echo "current=false" >> "$GITHUB_OUTPUT"');
+    const other = run.indexOf("*)", stale);
+    expect(ask).toBeGreaterThan(-1);
+    expect(decide).toBeGreaterThan(ask);
+    expect(current).toBeGreaterThan(decide);
+    expect(stale).toBeGreaterThan(current);
+    expect(run.indexOf("exit 1", other)).toBeGreaterThan(other);
+    expect(steps[1]?.if).toBe("steps.recheck.outputs.current == 'true'");
+  });
+
+  test("deploy-site's jq program names exactly the site inputs classify uses", () => {
+    const program = deploySiteProgram();
+    expect([...program.matchAll(/startswith\("([^"]*)"\)/g)].map((m) => m[1])).toEqual([
+      SITE_PREFIX,
+    ]);
+    expect([...program.matchAll(/\. == "([^"]*)"/g)].map((m) => m[1])).toEqual([...SITE_INPUTS]);
+    expect(program).toContain(`length < ${COMPARE_FILE_CAP}`);
+  });
+
+  test("deploy-site's jq program decides as freshFromCompare does for the site", () => {
+    const jq = Bun.which("jq", { PATH: "/usr/bin:/usr/local/bin:/bin:/opt/homebrew/bin" });
+    if (jq === null) throw new Error("this test runs deploy-site's program with jq; install jq");
+    const program = deploySiteProgram();
+    const ahead = (...files: unknown[]) => ({ status: "ahead", files });
+    const capped = Array.from({ length: COMPARE_FILE_CAP }, (_, i) => ({
+      filename: `docs/${i}.md`,
+    }));
+    const answers: unknown[] = [
+      { status: "identical", files: [] },
+      { status: "identical" },
+      { status: "identical", files: [{ filename: "docs/x.md" }] },
+      ahead({ filename: "docs/x.md" }, { filename: "README.md" }),
+      ahead({ filename: "src/server.ts" }),
+      ahead({ filename: "site/index.html" }),
+      ahead({ filename: ".github/workflows/ci.yml" }),
+      ahead({ filename: "mise.toml" }),
+      ahead({ filename: ".github/workflows/mutation.yml" }),
+      ahead({ filename: "docs/old.html", previous_filename: "site/old.html" }),
+      ahead({ filename: "src/new.ts", previous_filename: "docs/new.ts" }),
+      ahead({ filename: "docs/x.md", previous_filename: null }),
+      ahead({ filename: "docs/x.md", previous_filename: 7 }),
+      ahead({ filename: 3 }),
+      ahead(null),
+      ahead("docs/x.md"),
+      ahead(),
+      { status: "ahead" },
+      { status: "ahead", files: {} },
+      { status: "behind", files: [] },
+      { status: "diverged", files: [] },
+      {},
+      null,
+      [],
+      "identical",
+      ahead(...capped),
+      ahead(...capped.slice(1)),
+    ];
+    for (const answer of answers) {
+      const result = Bun.spawnSync([jq, "-r", program], {
+        stdin: new TextEncoder().encode(JSON.stringify(answer)),
+        env: {},
+      });
+      expect(result.exitCode, JSON.stringify(answer)).toBe(0);
+      const expected = freshFromCompare(answer).site ? "current" : "stale";
+      expect(result.stdout.toString().trim(), JSON.stringify(answer)).toBe(expected);
+    }
   });
 
   test("release fails without its token and has no fallback", () => {
