@@ -5,12 +5,13 @@ import {
   unknownSyncVariables,
   withoutEmptyValues,
 } from "./config/index.ts";
-import { buildHttpApp } from "./http/index.ts";
+import { buildHttpService } from "./http/index.ts";
 import { type Indexer, StoreDimensionMismatchError, startIndexer } from "./indexer/index.ts";
 import { type Logger, createLogger } from "./log.ts";
 import { AuthMissingError, type Supervisor, startSupervisor } from "./obsidian/index.ts";
 
 export const SHUTDOWN_TIMEOUT_MS = 10_000;
+export const HTTP_IDLE_TIMEOUT_S = 60;
 
 type BunServer = ReturnType<typeof Bun.serve>;
 
@@ -24,6 +25,7 @@ interface RunningServer {
 export type ServeImpl = (options: {
   port: number;
   hostname: string;
+  idleTimeout: number;
   fetch: (req: Request) => Response | Promise<Response>;
 }) => BunServer;
 
@@ -33,22 +35,26 @@ export interface StartOptions {
   readonly indexer: Indexer;
   readonly logger?: Logger;
   readonly serveImpl?: ServeImpl;
+  readonly idleTimeoutS?: number;
+  readonly mcpKeepAliveMs?: number;
 }
 
 export function startServer(opts: StartOptions): RunningServer {
   const log = opts.logger ?? createLogger({ level: opts.config.logLevel });
-  const app = buildHttpApp({
+  const http = buildHttpService({
     supervisor: opts.supervisor,
     indexer: opts.indexer,
     config: opts.config,
     logger: log,
+    ...(opts.mcpKeepAliveMs !== undefined && { mcpKeepAliveMs: opts.mcpKeepAliveMs }),
   });
   const serve = opts.serveImpl ?? Bun.serve;
 
   const server = serve({
     port: opts.config.httpPort,
     hostname: opts.config.httpHost,
-    fetch: app.fetch,
+    idleTimeout: opts.idleTimeoutS ?? HTTP_IDLE_TIMEOUT_S,
+    fetch: http.app.fetch,
   });
 
   log.info("server listening", {
@@ -64,7 +70,7 @@ export function startServer(opts: StartOptions): RunningServer {
     const attempt = withTimeout(
       (async (): Promise<void> => {
         const results = await Promise.allSettled([
-          Promise.resolve().then(() => server.stop()),
+          http.close().then(() => server.stop()),
           opts.supervisor.stop(),
           opts.indexer.stop(),
         ]);

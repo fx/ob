@@ -36,11 +36,32 @@ import { searchTool } from "./tools/search.ts";
 import { vaultStatusTool } from "./tools/vault_status.ts";
 import { writeFileTool } from "./tools/write_file.ts";
 
+export const MCP_SSE_KEEP_ALIVE_MS = 15_000;
+export const MCP_SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
+export const MCP_MAX_SESSIONS = 1000;
+export const MCP_SESSION_SWEEP_MS = 60_000;
+
+export type SweepScheduler = (sweep: () => void, intervalMs: number) => () => void;
+
+export const unrefSweepScheduler: SweepScheduler = (sweep, intervalMs) => {
+  const timer = setInterval(sweep, intervalMs);
+  timer.unref();
+  return (): void => clearInterval(timer);
+};
+
 export interface McpRoutesDeps extends VaultServiceDeps {
   readonly supervisor: Supervisor;
   readonly indexer: Indexer;
   readonly logger?: Logger;
   readonly randomUUID?: () => string;
+  readonly keepAliveMs?: number;
+  readonly sweepScheduler?: SweepScheduler;
+  readonly sessionClock?: () => number;
+}
+
+export interface McpRoutes {
+  readonly routes: Hono;
+  readonly close: () => Promise<void>;
 }
 
 export function buildToolRegistry(deps: McpRoutesDeps): ToolRegistry {
@@ -97,10 +118,60 @@ interface McpSurface {
   readonly instructions: string | undefined;
 }
 
-interface SessionPair {
+interface Session {
+  readonly id: string;
   readonly transport: WebStandardStreamableHTTPServerTransport;
   readonly server: Server;
   readonly scopeKey: string | undefined;
+  readonly ended: Promise<Response>;
+  readonly end: () => void;
+  lastActive: number;
+  running: number;
+  streams: number;
+}
+
+function jsonRpcError(status: number, code: number, message: string): Response {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id: null }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function unknownSession(): Response {
+  return jsonRpcError(404, -32001, "Session not found");
+}
+
+function trackStream(
+  body: ReadableStream<Uint8Array>,
+  onEnd: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let open = true;
+  const finish = (): void => {
+    if (!open) return;
+    open = false;
+    onEnd();
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller): Promise<void> {
+      try {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          finish();
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk.value);
+      } catch (e) {
+        finish();
+        controller.error(e);
+      }
+    },
+    cancel(reason): Promise<void> {
+      finish();
+      return reader.cancel(reason);
+    },
+  });
 }
 
 function rejectMissingSession(c: Context): Response {
@@ -114,15 +185,8 @@ function rejectMissingSession(c: Context): Response {
   );
 }
 
-function rejectUnknownSession(c: Context): Response {
-  return c.json(
-    {
-      jsonrpc: "2.0",
-      error: { code: -32001, message: "Session not found" },
-      id: null,
-    },
-    404,
-  );
+function rejectUnavailable(message: string): Response {
+  return jsonRpcError(503, -32000, `Service Unavailable: ${message}`);
 }
 
 function rejectInvalidScope(c: Context): Response {
@@ -147,14 +211,20 @@ function rejectUnknownVault(c: Context, slug: string): Response {
   );
 }
 
-export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
+export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
   const registry = buildToolRegistry(deps);
   const slugs = (): readonly string[] => deps.supervisor.list().map((s) => s.slug);
   const resources = buildResourceHandler(deps, slugs);
   const unscopedSurface: McpSurface = { registry, resources, instructions: undefined };
-  const sessions = new Map<string, SessionPair>();
+  const sessions = new Map<string, Session>();
   const newSessionId = deps.randomUUID ?? ((): string => crypto.randomUUID());
   const scopeSurfaces = new Map<string, McpSurface>();
+  const now = deps.sessionClock ?? ((): number => performance.now());
+  const keepAliveMs = deps.keepAliveMs ?? MCP_SSE_KEEP_ALIVE_MS;
+  const schedule = deps.sweepScheduler ?? unrefSweepScheduler;
+  let stopSweep: (() => void) | undefined;
+  let admitting = 0;
+  let closed = false;
 
   function resolveScope(c: Context): ResolvedScope | Response {
     const parsed = parseScope(rawScopeSegments(c), (slug) => deps.vault(slug) !== null);
@@ -224,12 +294,69 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
     return built;
   }
 
-  function disposeServer(server: Server): void {
-    void server.close().catch((e: unknown) => {
+  function disposeServer(server: Server): Promise<void> {
+    return server.close().catch((e: unknown) => {
       deps.logger?.warn("mcp server.close failed", {
         error: e instanceof Error ? e.message : String(e),
       });
     });
+  }
+
+  function idle(session: Session): boolean {
+    return session.running === 0 && session.streams === 0;
+  }
+
+  function release(id: string): Promise<void> {
+    const session = sessions.get(id);
+    if (session === undefined) return Promise.resolve();
+    sessions.delete(id);
+    session.end();
+    if (sessions.size === 0 && stopSweep !== undefined) {
+      stopSweep();
+      stopSweep = undefined;
+    }
+    return disposeServer(session.server);
+  }
+
+  function sweep(): void {
+    const at = now();
+    for (const session of [...sessions.values()]) {
+      if (idle(session) && at - session.lastActive >= MCP_SESSION_IDLE_MS) void release(session.id);
+    }
+  }
+
+  function register(
+    id: string,
+    transport: WebStandardStreamableHTTPServerTransport,
+    server: Server,
+    key: string | undefined,
+  ): void {
+    const { promise: ended, resolve } = Promise.withResolvers<Response>();
+    const end = (): void => resolve(unknownSession());
+    sessions.set(id, {
+      id,
+      transport,
+      server,
+      scopeKey: key,
+      ended,
+      end,
+      lastActive: now(),
+      running: 0,
+      streams: 0,
+    });
+    if (stopSweep === undefined) stopSweep = schedule(sweep, MCP_SESSION_SWEEP_MS);
+  }
+
+  function admit(): boolean {
+    if (sessions.size + admitting < MCP_MAX_SESSIONS) return true;
+    let oldest: Session | undefined;
+    for (const session of sessions.values()) {
+      if (!idle(session)) continue;
+      if (oldest === undefined || session.lastActive < oldest.lastActive) oldest = session;
+    }
+    if (oldest === undefined) return false;
+    void release(oldest.id);
+    return true;
   }
 
   async function createPair(
@@ -240,20 +367,17 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: newSessionId,
       enableJsonResponse: true,
+      keepAliveMs,
       onsessioninitialized: (id: string): void => {
-        sessions.set(id, { transport, server, scopeKey: key });
+        register(id, transport, server, key);
       },
       onsessionclosed: (id: string): void => {
-        const pair = sessions.get(id);
-        if (pair !== undefined) disposeServer(pair.server);
-        sessions.delete(id);
+        void release(id);
       },
     });
     transport.onclose = (): void => {
       if (transport.sessionId === undefined) return;
-      const pair = sessions.get(transport.sessionId);
-      if (pair !== undefined) disposeServer(pair.server);
-      sessions.delete(transport.sessionId);
+      void release(transport.sessionId);
     };
     transport.onerror = (e: Error): void => {
       deps.logger?.warn("mcp transport error", { error: e.message });
@@ -268,20 +392,58 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
     return transport;
   }
 
-  function pairFor(sid: string, key: string | undefined): SessionPair | undefined {
-    const pair = sessions.get(sid);
-    if (pair === undefined || pair.scopeKey !== key) return undefined;
-    return pair;
+  function sessionFor(sid: string, key: string | undefined): Session | undefined {
+    const session = sessions.get(sid);
+    if (session === undefined || session.scopeKey !== key) return undefined;
+    return session;
+  }
+
+  function withStreamTracked(session: Session, res: Response): Response {
+    const isStream = res.headers.get("content-type")?.startsWith("text/event-stream") === true;
+    if (!isStream || res.body === null) return res;
+    session.streams++;
+    const body = trackStream(res.body, () => {
+      session.streams--;
+      session.lastActive = now();
+    });
+    return new Response(body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
+  }
+
+  async function forward(session: Session, req: Request): Promise<Response> {
+    session.running++;
+    session.lastActive = now();
+    let running = true;
+    const finish = (): void => {
+      if (!running) return;
+      running = false;
+      session.running--;
+      session.lastActive = now();
+    };
+    req.signal.addEventListener("abort", finish, { once: true });
+    try {
+      const handled = session.transport.handleRequest(req);
+      const res =
+        req.method === "POST" ? await Promise.race([handled, session.ended]) : await handled;
+      return withStreamTracked(session, res);
+    } finally {
+      req.signal.removeEventListener("abort", finish);
+      finish();
+    }
   }
 
   async function handlePost(c: Context, resolved: ResolvedScope | undefined): Promise<Response> {
     const key = resolved === undefined ? undefined : scopeKey(resolved.scope);
     const sid = c.req.header("mcp-session-id");
     if (sid !== undefined) {
-      const pair = pairFor(sid, key);
-      if (pair === undefined) return rejectUnknownSession(c);
-      return pair.transport.handleRequest(c.req.raw);
+      const session = sessionFor(sid, key);
+      if (session === undefined) return unknownSession();
+      return forward(session, c.req.raw);
     }
+    if (closed) return rejectUnavailable("server is shutting down");
     if (resolved !== undefined) {
       try {
         await assertScopeRootSafe(
@@ -293,17 +455,23 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
         return rejectInvalidScope(c);
       }
     }
-    const transport = await createPair(resolved, key);
-    return transport.handleRequest(c.req.raw);
+    if (!admit()) return rejectUnavailable("too many MCP sessions");
+    admitting++;
+    try {
+      const transport = await createPair(resolved, key);
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      admitting--;
+    }
   }
 
   async function handleSession(c: Context, resolved: ResolvedScope | undefined): Promise<Response> {
     const sid = c.req.header("mcp-session-id");
     if (sid === undefined) return rejectMissingSession(c);
     const key = resolved === undefined ? undefined : scopeKey(resolved.scope);
-    const pair = pairFor(sid, key);
-    if (pair === undefined) return rejectUnknownSession(c);
-    return pair.transport.handleRequest(c.req.raw);
+    const session = sessionFor(sid, key);
+    if (session === undefined) return unknownSession();
+    return forward(session, c.req.raw);
   }
 
   function scoped(
@@ -328,5 +496,10 @@ export function buildMcpRoutes(deps: McpRoutesDeps): Hono {
     app.delete(pattern, scoped(handleSession));
   }
 
-  return app;
+  async function close(): Promise<void> {
+    closed = true;
+    await Promise.all([...sessions.keys()].map(release));
+  }
+
+  return { routes: app, close };
 }

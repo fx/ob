@@ -1146,7 +1146,7 @@ describe("per-scope surface memo", () => {
       logger: silent(),
     };
     const app = new Hono();
-    app.route("/mcp", buildMcpRoutes(deps));
+    app.route("/mcp", buildMcpRoutes(deps).routes);
     return { app, lookups, vaultRoot };
   }
 
