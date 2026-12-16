@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   DocNotFoundError,
   InvalidBodyError,
+  InvalidInputError,
   PatchAmbiguousError,
   PatchNoMatchError,
   UnsupportedMediaTypeError,
@@ -64,7 +65,7 @@ export type WriteBody =
   | { readonly kind: "raw"; readonly contentType: string; readonly bytes: Uint8Array }
   | {
       readonly kind: "markdown";
-      readonly content: string;
+      readonly content: string | Uint8Array;
       readonly frontmatter?: Record<string, unknown>;
     };
 
@@ -190,6 +191,17 @@ async function existed(abs: string): Promise<boolean> {
   }
 }
 
+function markdownBytes(
+  content: string | Uint8Array,
+  frontmatter?: Record<string, unknown>,
+): Uint8Array {
+  const text = typeof content === "string" ? content : decodeUtf8(content);
+  if (text === null) {
+    throw new InvalidInputError("Markdown content is not UTF-8 text");
+  }
+  return serializeMarkdown(text, frontmatter);
+}
+
 export async function writeFile(
   deps: VaultServiceDeps,
   slug: string,
@@ -206,9 +218,9 @@ export async function writeFile(
       path,
     );
   }
+  const bytes =
+    body.kind === "markdown" ? markdownBytes(body.content, body.frontmatter) : body.bytes;
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const bytes =
-      body.kind === "markdown" ? serializeMarkdown(body.content, body.frontmatter) : body.bytes;
     const wasExisting = await existed(abs);
     const randomUUID = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
     await atomicWrite(abs, bytes, randomUUID);

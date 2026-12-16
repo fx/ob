@@ -1,8 +1,6 @@
 import { z } from "zod";
-import { InvalidInputError } from "../../errors.ts";
 import { isMarkdownPath } from "../../vault/contentType.ts";
 import { type VaultServiceDeps, type WriteBody, writeFile } from "../../vault/files.ts";
-import { decodeUtf8 } from "../../vault/utf8.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 const Base64 = z.base64();
@@ -44,13 +42,9 @@ function bodyOf(args: WriteArgs): WriteBody {
       bytes: decoded,
     };
   }
-  const content = args.encoding === "base64" ? decodeUtf8(decoded) : args.content;
-  if (content === null) {
-    throw new InvalidInputError("base64 content sent with frontmatter is not UTF-8 text");
-  }
   return {
     kind: "markdown",
-    content,
+    content: args.encoding === "base64" ? decoded : args.content,
     ...(args.frontmatter !== undefined ? { frontmatter: args.frontmatter } : {}),
   };
 }

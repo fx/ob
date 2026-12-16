@@ -76,3 +76,60 @@ test("write_file frontmatter on a non-Markdown path parity (unsupported_media_ty
   expect(existsSync(join(fx.vaultRoot, "mcp.txt"))).toBe(false);
   expect(existsSync(join(fx.vaultRoot, "rest.txt"))).toBe(false);
 });
+
+test("write_file binary base64 with frontmatter on a non-Markdown path parity", async () => {
+  const fx = await makeParityFixture({ label: "p-wf-fm-bin" });
+  cleanup.push(fx.stop);
+  const mcp = await callMcp(fx, "write_file", {
+    vault: "v",
+    path: "notes.txt",
+    content: Buffer.from([0x23, 0xe9, 0xff, 0x00]).toString("base64"),
+    encoding: "base64",
+    frontmatter: { title: "hi" },
+  });
+  const rest = await callRestJson(fx, "PUT", "/v1/vaults/v/files/notes.txt", {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: "#\u00e9", frontmatter: { title: "hi" } }),
+  });
+  expect(rest.status).toBe(415);
+  expect((mcp.body as { code: string }).code).toBe("unsupported_media_type");
+  expect((rest.body as { code: string }).code).toBe("unsupported_media_type");
+  expect(existsSync(join(fx.vaultRoot, "notes.txt"))).toBe(false);
+});
+
+test("write_file malformed content with frontmatter on a non-Markdown path parity", async () => {
+  const fx = await makeParityFixture({ label: "p-wf-fm-bad" });
+  cleanup.push(fx.stop);
+  const mcp = await callMcp(fx, "write_file", {
+    vault: "v",
+    path: "notes.txt",
+    content: "not base64!",
+    encoding: "base64",
+    frontmatter: { title: "hi" },
+  });
+  const rest = await callRestJson(fx, "PUT", "/v1/vaults/v/files/notes.txt", {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: 5, frontmatter: { title: "hi" } }),
+  });
+  expect((mcp.body as { code: string }).code).toBe("invalid_input");
+  expect((rest.body as { code: string }).code).toBe("invalid_input");
+  expect(existsSync(join(fx.vaultRoot, "notes.txt"))).toBe(false);
+});
+
+test("write_file frontmatter to an unknown vault parity (vault_not_found)", async () => {
+  const fx = await makeParityFixture({ label: "p-wf-fm-novault" });
+  cleanup.push(fx.stop);
+  const mcp = await callMcp(fx, "write_file", {
+    vault: "nope",
+    path: "notes.txt",
+    content: Buffer.from([0x23, 0xe9]).toString("base64"),
+    encoding: "base64",
+    frontmatter: { title: "hi" },
+  });
+  const rest = await callRestJson(fx, "PUT", "/v1/vaults/nope/files/notes.txt", {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: "x", frontmatter: { title: "hi" } }),
+  });
+  expect((mcp.body as { code: string }).code).toBe("vault_not_found");
+  expect((rest.body as { code: string }).code).toBe("vault_not_found");
+});

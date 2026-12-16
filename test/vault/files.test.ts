@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   DocNotFoundError,
   InvalidBodyError,
+  InvalidInputError,
   InvalidPathError,
   PatchAmbiguousError,
   PatchNoMatchError,
@@ -90,6 +91,41 @@ describe("writeFile", () => {
     expect(result.indexed).toBe(true);
     const onDisk = readFileSync(join(fx.root, "n.md"), "utf8");
     expect(onDisk).toBe("---\ntags:\n  - a\n  - b\nwhen: '2026-05-03T00:00:00.000Z'\n---\nbody");
+  });
+
+  test("Markdown body given as UTF-8 bytes is written as its text", async () => {
+    const fx = makeVaultFixture();
+    await writeFile(fx.deps, fx.slug, "n.md", {
+      kind: "markdown",
+      content: new TextEncoder().encode("# héllo"),
+      frontmatter: { title: "hi" },
+    });
+    expect(readFileSync(join(fx.root, "n.md"), "utf8")).toBe("---\ntitle: hi\n---\n# héllo");
+  });
+
+  test("Markdown body bytes that are not UTF-8 are invalid_input and write nothing", async () => {
+    const fx = makeVaultFixture();
+    await expect(
+      writeFile(fx.deps, fx.slug, "n.md", {
+        kind: "markdown",
+        content: new Uint8Array([0x23, 0xe9]),
+        frontmatter: { title: "hi" },
+      }),
+    ).rejects.toBeInstanceOf(InvalidInputError);
+    expect(existsSync(join(fx.root, "n.md"))).toBe(false);
+    expect(fx.calls.reindex).toEqual([]);
+  });
+
+  test("a non-Markdown path refuses a Markdown body before its bytes are decoded", async () => {
+    const fx = makeVaultFixture();
+    await expect(
+      writeFile(fx.deps, fx.slug, "notes.txt", {
+        kind: "markdown",
+        content: new Uint8Array([0x23, 0xe9]),
+        frontmatter: { title: "hi" },
+      }),
+    ).rejects.toBeInstanceOf(UnsupportedMediaTypeError);
+    expect(existsSync(join(fx.root, "notes.txt"))).toBe(false);
   });
 
   test("Markdown PUT with empty frontmatter object does not emit fences", async () => {

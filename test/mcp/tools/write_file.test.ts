@@ -129,11 +129,16 @@ test("write_file base64 to a Markdown path keeps every byte", async () => {
 test("write_file frontmatter on a non-Markdown path is unsupported_media_type", async () => {
   const fx = await makeMcpFixture({ label: "tool-wf-fm-txt" });
   cleanup.push(fx.stop);
-  for (const encoding of ["utf-8", "base64"] as const) {
+  const sent = [
+    { encoding: "utf-8", content: "body" },
+    { encoding: "base64", content: Buffer.from("body").toString("base64") },
+    { encoding: "base64", content: Buffer.from([0x23, 0xe9, 0xff]).toString("base64") },
+  ];
+  for (const { encoding, content } of sent) {
     const r = await fx.callTool("write_file", {
       vault: "v",
       path: "notes.txt",
-      content: encoding === "base64" ? Buffer.from("body").toString("base64") : "body",
+      content,
       encoding,
       frontmatter: { title: "hi" },
     });
@@ -171,4 +176,43 @@ test("write_file base64 with frontmatter that is not UTF-8 is invalid_input", as
   expect(r.isError).toBe(true);
   expect((r.parsed as { code: string }).code).toBe("invalid_input");
   expect(existsSync(join(fx.vaultRoot, "n.md"))).toBe(false);
+});
+
+test("write_file checks vault, path and media type before the frontmatter text", async () => {
+  const fx = await makeMcpFixture({ label: "tool-wf-order" });
+  cleanup.push(fx.stop);
+  const notUtf8 = Buffer.from([0x23, 0xe9]).toString("base64");
+  const cases = [
+    { vault: "nope", path: "n.md", code: "vault_not_found" },
+    { vault: "v", path: "../n.md", code: "invalid_path" },
+    { vault: "v", path: "n.txt", code: "unsupported_media_type" },
+    { vault: "v", path: "n.md", code: "invalid_input" },
+  ];
+  for (const c of cases) {
+    const r = await fx.callTool("write_file", {
+      vault: c.vault,
+      path: c.path,
+      content: notUtf8,
+      encoding: "base64",
+      frontmatter: { title: "hi" },
+    });
+    expect(r.isError).toBe(true);
+    expect((r.parsed as { code: string }).code).toBe(c.code);
+  }
+});
+
+test("write_file invalid base64 is invalid_input whatever the path and frontmatter", async () => {
+  const fx = await makeMcpFixture({ label: "tool-wf-bad-b64-fm" });
+  cleanup.push(fx.stop);
+  for (const path of ["n.md", "n.txt"]) {
+    const r = await fx.callTool("write_file", {
+      vault: "v",
+      path,
+      content: "not base64!",
+      encoding: "base64",
+      frontmatter: { title: "hi" },
+    });
+    expect(r.isError).toBe(true);
+    expect((r.parsed as { code: string }).code).toBe("invalid_input");
+  }
 });
