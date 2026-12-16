@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
 
@@ -83,6 +83,26 @@ describe("check-coverage", () => {
       [record("src/loaded.ts", 1, 1)],
     );
     expect(check(root)).toEqual({ code: 0, stderr: "" });
+  });
+
+  test("only src/ must be loaded: an unloaded file under test/ is not a gap", () => {
+    const root = project(
+      {
+        "src/loaded.ts": "export const a = 1;\n",
+        "test/helpers/unused.ts": "export function b(): number {\n  return 2;\n}\n",
+      },
+      [record("src/loaded.ts", 1, 1)],
+    );
+    expect(check(root)).toEqual({ code: 0, stderr: "" });
+  });
+
+  test("bunfig.toml leaves test/ out of the report the check reads", () => {
+    const config = Bun.TOML.parse(
+      readFileSync(resolve(import.meta.dir, "..", "bunfig.toml"), "utf8"),
+    ) as {
+      test: { coveragePathIgnorePatterns: string[] };
+    };
+    expect(config.test.coveragePathIgnorePatterns).toEqual(["test/**"]);
   });
 
   test("a file that holds only types needs no test", () => {
