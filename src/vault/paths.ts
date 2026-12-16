@@ -244,6 +244,12 @@ export async function listPaths(
   return { items, nextCursor: null };
 }
 
+function refuseSpecialEntry(st: import("node:fs").Stats | null, rel: VaultPath): void {
+  if (st !== null && !st.isFile() && !st.isDirectory()) {
+    throw new InvalidPathError(rel, "not a regular file or folder");
+  }
+}
+
 export async function deletePath(
   deps: VaultServiceDeps,
   slug: string,
@@ -255,6 +261,7 @@ export async function deletePath(
   const abs = safeJoin(v.root, rel);
   const g = guardContext(deps, slug);
   await assertContained(g, abs);
+  refuseSpecialEntry(await lstatOrNull(abs), rel);
   const removedFolder = await withPathLock(pathLockKey(v.root, rel), async (): Promise<boolean> => {
     let st: import("node:fs").Stats;
     try {
@@ -262,6 +269,7 @@ export async function deletePath(
     } catch (e) {
       throw isGone(e) ? new DocNotFoundError(rel) : e;
     }
+    refuseSpecialEntry(st, rel);
     if (st.isDirectory()) {
       await removeFolder(deps, g, abs, rel, opts.recursive === true);
       return true;

@@ -118,13 +118,17 @@ test("a backslash does not split a name over 255 bytes: invalid_path on every op
   ).toEqual(["src.md"]);
 });
 
-test("a FIFO at the path is invalid_path for a read, a write, a patch and an append, REST and MCP, and does not hang", async () => {
+test("a FIFO at the path is invalid_path for a read, a write, a patch, an append and a delete, REST and MCP, and does not hang", async () => {
   const fx = await makeParityFixture({ label: "p-ip-fifo" });
   cleanup.push(fx.stop);
   for (const name of ["pipe.md", "pipe.png"]) {
     expect(spawnSync("mkfifo", [join(fx.vaultRoot, name)]).status).toBe(0);
-    const results = await everyFileOperation(fx, name);
-    expect(results).toHaveLength(8);
+    const results: Answer[] = [
+      ...(await everyFileOperation(fx, name)),
+      ["DELETE", await callRestJson(fx, "DELETE", `/v1/vaults/v/paths/${name}`)],
+      ["delete", await callMcp(fx, "delete", { vault: "v", path: name })],
+    ];
+    expect(results).toHaveLength(10);
     expectInvalidPath(results.map(([op, r]) => [`${op} ${name}`, r]));
     expect(lstatSync(join(fx.vaultRoot, name)).isFIFO()).toBe(true);
   }

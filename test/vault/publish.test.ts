@@ -263,6 +263,22 @@ describe("folders and FIFOs in place of a file", () => {
     expect(readdirSync(fx.root)).toEqual(["pipe.md"]);
   });
 
+  test("a FIFO that appears while a delete waits for its lock is refused, not removed", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "pipe.md", "X");
+    const { result } = await whileLocked(
+      fx,
+      "pipe.md",
+      () => {
+        unlinkSync(join(fx.root, "pipe.md"));
+        expect(spawnSync("mkfifo", [join(fx.root, "pipe.md")]).status).toBe(0);
+      },
+      () => deletePath(fx.deps, fx.slug, "pipe.md"),
+    );
+    await expect(result).rejects.toBeInstanceOf(InvalidPathError);
+    expect(lstatSync(join(fx.root, "pipe.md")).isFIFO()).toBe(true);
+  });
+
   test("a segment over 255 bytes is invalid_path on every file operation", async () => {
     const fx = makeVaultFixture();
     const long = `${"é".repeat(127)}x.md`;
