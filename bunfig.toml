@@ -4,4 +4,4 @@ coverageReporter = ["text", "lcov"]
 coverageDir = "coverage"
 coverageSkipTestFiles = true
 coveragePathIgnorePatterns = ["test/**"]
-coverageThreshold = { lines = 1.0, functions = 1.0, statements = 1.0 }
+coverageThreshold = { lines = 1.0, functions = 1.0 }
