@@ -566,8 +566,10 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     const unwatch = watchAbort(c.req.raw.signal, () => admission.answer(requestAborted()));
     try {
       const res = await Promise.race([admission.answered, initialize(c, resolved, key, admission)]);
-      if (!(await handedOut(admission, res))) abandon(admission);
-      return res;
+      const handed = await handedOut(admission, res);
+      const answer = admission.done ? await admission.answered : res;
+      if (!handed) abandon(admission);
+      return answer;
     } catch (e) {
       abandon(admission);
       throw e;
@@ -610,8 +612,8 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
 
   async function close(): Promise<void> {
     closed = true;
+    for (const admission of admissions) admission.answer(rejectShuttingDown());
     const pending = [...admissions].filter((admission) => admission.session === undefined);
-    for (const admission of pending) admission.answer(rejectShuttingDown());
     await Promise.all([
       ...pending.flatMap((admission) =>
         admission.pair === undefined ? [] : [disposeServer(admission.pair.server)],

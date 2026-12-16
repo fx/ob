@@ -518,10 +518,29 @@ describe("MCP session release", () => {
 });
 
 describe("MCP initialize that does not hand out its session", () => {
-  type After = (res: Response, abort: AbortController) => Promise<Response>;
-  const outcomes: [string, After][] = [
+  type After = (res: Response, abort: AbortController, h: Harness) => Promise<Response>;
+
+  function heldBody(res: Response, onRead: () => void | Promise<void>): Promise<Response> {
+    return res.text().then((text) => {
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller): Promise<void> {
+            await onRead();
+            controller.enqueue(new TextEncoder().encode(text));
+            controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return new Response(body, { status: res.status, headers: res.headers });
+    });
+  }
+
+  const outcomes: [string, number, boolean, After][] = [
     [
       "the client aborts after registration",
+      499,
+      false,
       async (_res, abort): Promise<Response> => {
         abort.abort();
         return new Promise<Response>(() => undefined);
@@ -529,17 +548,23 @@ describe("MCP initialize that does not hand out its session", () => {
     ],
     [
       "the transport fails after registration",
+      500,
+      false,
       async (): Promise<Response> => {
         throw new Error("transport failed");
       },
     ],
     [
       "the answer is an HTTP error",
+      400,
+      false,
       async (res): Promise<Response> =>
         new Response(await res.text(), { status: 400, headers: res.headers }),
     ],
     [
       "the answer is a JSON-RPC error",
+      200,
+      false,
       async (res): Promise<Response> =>
         Response.json(
           { jsonrpc: "2.0", id: 1, error: { code: -32603, message: "boom" } },
@@ -548,32 +573,31 @@ describe("MCP initialize that does not hand out its session", () => {
     ],
     [
       "the answer is not JSON",
+      200,
+      false,
       async (res): Promise<Response> => new Response("nope", { headers: res.headers }),
     ],
     [
       "the answer carries no session id",
+      200,
+      false,
       async (res): Promise<Response> => Response.json(await res.json()),
     ],
     [
       "the client aborts while the answer is being checked",
-      async (res, abort): Promise<Response> => {
-        const text = await res.text();
-        const body = new ReadableStream<Uint8Array>(
-          {
-            pull(controller): void {
-              abort.abort();
-              controller.enqueue(new TextEncoder().encode(text));
-              controller.close();
-            },
-          },
-          { highWaterMark: 0 },
-        );
-        return new Response(body, { status: res.status, headers: res.headers });
-      },
+      499,
+      false,
+      (res, abort): Promise<Response> => heldBody(res, () => abort.abort()),
+    ],
+    [
+      "shutdown begins while the answer is being checked",
+      503,
+      true,
+      (res, _abort, h): Promise<Response> => heldBody(res, () => h.mcp.close()),
     ],
   ];
 
-  for (const [outcome, after] of outcomes) {
+  for (const [outcome, expected, closes, after] of outcomes) {
     test(`releases the registered session when ${outcome}`, async () => {
       const h = await harness(`life-init-${outcome.split(" ").slice(-2).join("-")}`);
       const original = WebStandardStreamableHTTPServerTransport.prototype.handleRequest;
@@ -585,7 +609,7 @@ describe("MCP initialize that does not hand out its session", () => {
         this: WebStandardStreamableHTTPServerTransport,
         req: Request,
       ): Promise<Response> {
-        return after(await original.call(this, req), abort);
+        return after(await original.call(this, req), abort, h);
       });
       try {
         const res = await h.app.request("/mcp", {
@@ -594,6 +618,7 @@ describe("MCP initialize that does not hand out its session", () => {
           body: INITIALIZE,
           signal: abort.signal,
         });
+        expect(res.status).toBe(expected);
         await res.text();
         expect(h.uuids()).toBe(1);
       } finally {
@@ -601,14 +626,15 @@ describe("MCP initialize that does not hand out its session", () => {
       }
       expect(await status(h.app, h.lastUuid())).toBe(404);
       expect(h.sweeping()).toBe(false);
-      const kept = await open(h.app);
-      expect(await status(h.app, kept)).toBe(200);
+      const next = await initialize(h.app);
+      expect(next.status).toBe(closes ? 503 : 200);
+      await next.text();
     });
   }
 });
 
 describe("MCP shutdown", () => {
-  test("an initialize registered when shutdown begins is answered as unknown and releases its session", async () => {
+  test("an initialize registered when shutdown begins is refused and releases its session", async () => {
     const h = await harness("life-close-registered");
     const original = WebStandardStreamableHTTPServerTransport.prototype.handleRequest;
     const handle = spyOn(
@@ -624,8 +650,8 @@ describe("MCP shutdown", () => {
     });
     try {
       const res = await initialize(h.app);
-      expect(res.status).toBe(404);
-      expect((await errorOf(res)).code).toBe(-32001);
+      expect(res.status).toBe(503);
+      expect((await errorOf(res)).code).toBe(-32000);
     } finally {
       handle.mockRestore();
     }
