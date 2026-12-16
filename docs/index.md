@@ -40,7 +40,7 @@
 | 0023 | [zero-code-comments](changes/0023-zero-code-comments.md) | [architecture](specs/architecture/) | complete | — |
 | 0024 | [incremental-embedding](changes/0024-incremental-embedding.md) | [vault-indexer](specs/vault-indexer/) | complete | 0007, 0020 |
 | 0025 | [frontmatter-safety](changes/0025-frontmatter-safety.md) | [rest-api](specs/rest-api/) | complete | — |
-| 0026 | [exact-file-edits](changes/0026-exact-file-edits.md) | [rest-api](specs/rest-api/) | draft | — |
+| 0026 | [exact-file-edits](changes/0026-exact-file-edits.md) | [rest-api](specs/rest-api/) | complete | — |
 | 0027 | [single-write-path](changes/0027-single-write-path.md) | [rest-api](specs/rest-api/) | draft | 0026 |
 | 0028 | [error-contract](changes/0028-error-contract.md) | [rest-api](specs/rest-api/) | draft | 0027 |
 | 0029 | [mcp-connection-lifecycle](changes/0029-mcp-connection-lifecycle.md) | [mcp-server](specs/mcp-server/) | draft | — |

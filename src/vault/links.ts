@@ -9,6 +9,7 @@ import { type LinkScope, type VaultServiceDeps, tryReindexResult } from "./files
 import { type GuardContext, atStep, guarded, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
+import { decodeUtf8 } from "./utf8.ts";
 
 export interface FoundLink {
   readonly kind: "wiki" | "md";
@@ -395,7 +396,6 @@ export interface ReindexOutcome {
 }
 
 const MARKDOWN = /\.(?:md|markdown)$/i;
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 class UnresolvableLinkError extends OBError {
   override readonly code = "invalid_path" as const;
@@ -453,12 +453,8 @@ async function rewriteNote(
   return withPathLock(pathLockKey(g.root, local), async () => {
     await atStep(g, "rewrite.read", [abs]);
     const { bytes } = await guardedRead(g.root, local);
-    let text: string;
-    try {
-      text = strictUtf8.decode(bytes);
-    } catch {
-      return null;
-    }
+    const text = decodeUtf8(bytes);
+    if (text === null) return null;
     const plan = planRewrite(text, s0, s1, args);
     if (plan === null) return null;
     if (plan === "unresolvable") {

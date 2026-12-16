@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   DocNotFoundError,
   InvalidBodyError,
+  InvalidInputError,
   PatchAmbiguousError,
   PatchNoMatchError,
   UnsupportedMediaTypeError,
@@ -16,6 +17,7 @@ import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts"
 import type { GuardSite } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { decodeUtf8 } from "./utf8.ts";
 
 export interface VaultDescriptor {
   readonly slug: string;
@@ -63,7 +65,7 @@ export type WriteBody =
   | { readonly kind: "raw"; readonly contentType: string; readonly bytes: Uint8Array }
   | {
       readonly kind: "markdown";
-      readonly content: string;
+      readonly content: string | Uint8Array;
       readonly frontmatter?: Record<string, unknown>;
     };
 
@@ -189,6 +191,17 @@ async function existed(abs: string): Promise<boolean> {
   }
 }
 
+function markdownBytes(
+  content: string | Uint8Array,
+  frontmatter?: Record<string, unknown>,
+): Uint8Array {
+  const text = typeof content === "string" ? content : decodeUtf8(content);
+  if (text === null) {
+    throw new InvalidInputError("Markdown content is not UTF-8 text");
+  }
+  return serializeMarkdown(text, frontmatter);
+}
+
 export async function writeFile(
   deps: VaultServiceDeps,
   slug: string,
@@ -205,9 +218,9 @@ export async function writeFile(
       path,
     );
   }
+  const bytes =
+    body.kind === "markdown" ? markdownBytes(body.content, body.frontmatter) : body.bytes;
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const bytes =
-      body.kind === "markdown" ? serializeMarkdown(body.content, body.frontmatter) : body.bytes;
     const wasExisting = await existed(abs);
     const randomUUID = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
     await atomicWrite(abs, bytes, randomUUID);
@@ -246,10 +259,10 @@ function applyEdits(buffer: string, edits: readonly PatchEditInput[]): string {
     const occurrences = countOccurrences(buf, edit.old);
     if (occurrences === 0) throw new PatchNoMatchError(i);
     if (edit.replaceAll === true) {
-      buf = buf.replaceAll(edit.old, edit.new);
+      buf = buf.replaceAll(edit.old, () => edit.new);
     } else {
       if (occurrences > 1) throw new PatchAmbiguousError(i, occurrences);
-      buf = buf.replace(edit.old, edit.new);
+      buf = buf.replace(edit.old, () => edit.new);
     }
   }
   return buf;
@@ -268,15 +281,19 @@ export async function patchFile(
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    let original: string;
+    let raw: Buffer;
     try {
-      original = await fs.readFile(abs, "utf8");
+      raw = await fs.readFile(abs);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new DocNotFoundError(path);
       throw e;
     }
-    if (original.length === 0) {
+    if (raw.byteLength === 0) {
       throw new DocNotFoundError(path);
+    }
+    const original = decodeUtf8(new Uint8Array(raw));
+    if (original === null) {
+      throw new UnsupportedMediaTypeError(`patch not supported on "${path}": not UTF-8 text`, path);
     }
     const next = applyEdits(original, body.edits);
     const bytes = new TextEncoder().encode(next);

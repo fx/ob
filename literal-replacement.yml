@@ -1,0 +1,68 @@
+id: literal-replacement-typescript
+language: TypeScript
+severity: error
+message: The replacement passed to replace or replaceAll must be a string literal or a function. See docs/specs/architecture/index.md#testing--lint
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        has:
+          field: property
+          regex: ^(replace|replaceAll)$
+    - has:
+        field: arguments
+        has:
+          nthChild: 2
+          not:
+            any:
+              - kind: string
+              - kind: arrow_function
+              - kind: function_expression
+---
+id: literal-replacement-tsx
+language: Tsx
+severity: error
+message: The replacement passed to replace or replaceAll must be a string literal or a function. See docs/specs/architecture/index.md#testing--lint
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        has:
+          field: property
+          regex: ^(replace|replaceAll)$
+    - has:
+        field: arguments
+        has:
+          nthChild: 2
+          not:
+            any:
+              - kind: string
+              - kind: arrow_function
+              - kind: function_expression
+---
+id: literal-replacement-javascript
+language: JavaScript
+severity: error
+message: The replacement passed to replace or replaceAll must be a string literal or a function. See docs/specs/architecture/index.md#testing--lint
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        has:
+          field: property
+          regex: ^(replace|replaceAll)$
+    - has:
+        field: arguments
+        has:
+          nthChild: 2
+          not:
+            any:
+              - kind: string
+              - kind: arrow_function
+              - kind: function_expression

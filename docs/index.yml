@@ -208,7 +208,7 @@ changes:
     path: changes/0026-exact-file-edits.md
     description: PATCH replacement text is literal, text that is not UTF-8 is refused instead of re-encoded, and MCP write_file rejects invalid base64 and frontmatter on non-Markdown paths.
     spec: rest-api
-    status: draft
+    status: complete
     depends_on: []
   - id: "0027"
     name: single-write-path
