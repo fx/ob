@@ -1,50 +1,12 @@
 import type { Stats } from "node:fs";
 import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
-import { type GuardContext, guardedRead, OversizeReadError } from "./guarded.ts";
+import type { GrepMatch, ScanParams, ScanReason, WorkerMessage } from "./grepProtocol.ts";
+import { guardedRead, OversizeReadError } from "./guarded.ts";
 import type { VaultPath } from "./path.ts";
 import { isUnreadable, type WalkHooks, walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
-
-export type ScanReason = "limit" | "bytes" | null;
-
-export interface ScanParams {
-  readonly boundary: GuardContext;
-  readonly prefix: string;
-  readonly source: string;
-  readonly flags: string;
-  readonly limit: number;
-  readonly context: number;
-  readonly byteBudget: number;
-  readonly maxFileBytes: number;
-}
-
-export interface GrepMatch {
-  readonly path: string;
-  readonly line: number;
-  readonly column: number;
-  readonly text: string;
-  readonly textStart: number;
-  readonly before?: string[];
-  readonly after?: string[];
-}
-
-export interface Checkpoint {
-  readonly type: "checkpoint";
-  readonly matches: GrepMatch[];
-  readonly filesScanned: number;
-  readonly filesSkipped: number;
-  readonly unreadable?: string[];
-  readonly done?: { readonly reason: ScanReason };
-}
-
-export interface ScanFailure {
-  readonly type: "error";
-  readonly message: string;
-}
-
-export type WorkerMessage = Checkpoint | ScanFailure;
 
 export interface ScanHooks {
   readonly beforeReadDir?: (path: string) => Promise<void>;

@@ -1,8 +1,8 @@
 import type { Hono } from "hono";
 import { InvalidBodyError } from "../../errors.ts";
 import { GrepBody } from "../../schemas/index.ts";
-import { monotonicNow } from "../../vault/files.ts";
 import { grep } from "../../vault/grep.ts";
+import { monotonicNow } from "../../vault/service.ts";
 import { getArrivedAt } from "../middleware/arrival.ts";
 import { getParam } from "./params.ts";
 import type { RouteDeps } from "./types.ts";

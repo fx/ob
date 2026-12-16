@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isMarkdownPath } from "../../vault/contentType.ts";
-import { type VaultServiceDeps, type WriteBody, writeFile } from "../../vault/files.ts";
+import { type WriteBody, writeFile } from "../../vault/files.ts";
+import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 const Base64 = z.base64();

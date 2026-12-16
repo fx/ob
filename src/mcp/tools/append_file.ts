@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { appendFile, type VaultServiceDeps } from "../../vault/files.ts";
+import { appendFile } from "../../vault/files.ts";
+import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 const Input = z

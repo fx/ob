@@ -1,9 +1,9 @@
 import { InvalidInputError } from "../errors.ts";
-import { monotonicNow, type VaultServiceDeps } from "./files.ts";
-import type { GrepMatch, ScanParams, WorkerMessage } from "./grepWorker.ts";
+import type { GrepMatch, GrepWorkerHandle, ScanParams, WorkerMessage } from "./grepProtocol.ts";
 import { guardContext } from "./guarded.ts";
+import { monotonicNow, type VaultServiceDeps } from "./service.ts";
 
-export type { GrepMatch } from "./grepWorker.ts";
+export type { GrepMatch } from "./grepProtocol.ts";
 
 export const GREP_TIME_BUDGET_MS = 5_000;
 export const GREP_BYTE_BUDGET = 64 * 1024 * 1024;
@@ -30,14 +30,6 @@ export interface GrepResult {
   readonly reason: GrepReason | null;
   readonly filesScanned: number;
   readonly filesSkipped: number;
-}
-
-export interface GrepWorkerHandle {
-  start(params: ScanParams): void;
-  onMessage(cb: (message: WorkerMessage) => void): void;
-  onError(cb: (error: Error) => void): void;
-  terminate(): void;
-  readonly exited: Promise<void>;
 }
 
 export interface GrepRuntime {

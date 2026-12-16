@@ -2,7 +2,8 @@ import { promises as fs, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { AlreadyExistsError, InvalidPathError } from "../errors.ts";
 import type { Logger } from "../log.ts";
-import { type GuardContext, guarded, type PublishSite } from "./guarded.ts";
+import { guarded } from "./guarded.ts";
+import type { GuardContext, PublishSite } from "./hooks.ts";
 import { ensureParents, errnoOf, ParentVanishedError, removeCreatedParents } from "./parents.ts";
 
 export interface PublishArgs {

@@ -8,10 +8,11 @@ import type {
 } from "../../src/indexer/index.ts";
 import { isIndexablePath } from "../../src/indexer/scanner.ts";
 import type { LogFields, Logger } from "../../src/log.ts";
-import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
-import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
-import { type ScanHooks, scan, type WorkerMessage } from "../../src/vault/grepWorker.ts";
-import { type GuardContext, guardContext } from "../../src/vault/guarded.ts";
+import type { GrepWorkerHandle, WorkerMessage } from "../../src/vault/grepProtocol.ts";
+import { type ScanHooks, scan } from "../../src/vault/grepWorker.ts";
+import { guardContext } from "../../src/vault/guarded.ts";
+import type { GuardContext, PathOpHooks } from "../../src/vault/hooks.ts";
+import type { VaultDescriptor, VaultServiceDeps } from "../../src/vault/service.ts";
 import { tempDir } from "../helpers/tmp.ts";
 
 export interface FakeIndexerCalls {

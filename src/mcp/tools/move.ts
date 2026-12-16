@@ -1,6 +1,6 @@
 import { MoveInput } from "../../schemas/index.ts";
-import type { VaultServiceDeps } from "../../vault/files.ts";
 import { movePath } from "../../vault/paths.ts";
+import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 export function moveTool(deps: VaultServiceDeps): ToolDefinition {

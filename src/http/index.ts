@@ -5,13 +5,9 @@ import type { Indexer, IndexerStatus } from "../indexer/index.ts";
 import { createLogger, type Logger } from "../log.ts";
 import { buildMcpRoutes } from "../mcp/index.ts";
 import { isAllRunning, type Supervisor, unhealthyVaults } from "../obsidian/index.ts";
-import {
-  monotonicNow,
-  type PathOpHooks,
-  type VaultDescriptor,
-  type VaultServiceDeps,
-} from "../vault/files.ts";
-import type { GrepWorkerHandle } from "../vault/grep.ts";
+import type { GrepWorkerHandle } from "../vault/grepProtocol.ts";
+import type { PathOpHooks } from "../vault/hooks.ts";
+import { monotonicNow, type VaultDescriptor, type VaultServiceDeps } from "../vault/service.ts";
 import { startingIndexerStatus } from "../vault/status.ts";
 import { mapErrorToHttp } from "./errors.ts";
 import { arrivalMiddleware } from "./middleware/arrival.ts";

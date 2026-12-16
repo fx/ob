@@ -21,12 +21,13 @@ import {
   InvalidPathError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
-import { patchFile, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
-import type { GuardSite } from "../../src/vault/guarded.ts";
+import { patchFile, writeFile } from "../../src/vault/files.ts";
+import type { GuardSite } from "../../src/vault/hooks.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { PostPublicationError } from "../../src/vault/publish.ts";
+import type { VaultServiceDeps } from "../../src/vault/service.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { makeVaultFixture, type VaultFixture } from "./helpers.ts";

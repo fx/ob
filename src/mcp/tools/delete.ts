@@ -1,6 +1,6 @@
 import { DeletePathInput } from "../../schemas/index.ts";
-import type { VaultServiceDeps } from "../../vault/files.ts";
 import { deletePath } from "../../vault/paths.ts";
+import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 export function deleteTool(deps: VaultServiceDeps): ToolDefinition {
