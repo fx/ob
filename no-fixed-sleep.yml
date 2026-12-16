@@ -7,12 +7,16 @@ utils:
     any:
       - pattern: setTimeout($CB)
       - pattern: setTimeout($CB, 0)
+      - pattern: setTimeout($CB, 0, $$$REST)
       - pattern: setInterval($CB)
       - pattern: setInterval($CB, 0)
+      - pattern: setInterval($CB, 0, $$$REST)
       - pattern: $OBJ.setTimeout($CB)
       - pattern: $OBJ.setTimeout($CB, 0)
+      - pattern: $OBJ.setTimeout($CB, 0, $$$REST)
       - pattern: $OBJ.setInterval($CB)
       - pattern: $OBJ.setInterval($CB, 0)
+      - pattern: $OBJ.setInterval($CB, 0, $$$REST)
 rule:
   any:
     - all:
@@ -43,11 +47,38 @@ rule:
         - not:
             inside:
               pattern: $F(0)
-    - pattern: const { $$$ } = Bun
-    - pattern: import $$$ from "node:timers"
-    - pattern: import $$$ from "timers"
-    - pattern: import $$$ from "node:timers/promises"
-    - pattern: import $$$ from "timers/promises"
+    - all:
+        - kind: object_pattern
+        - inside:
+            kind: variable_declarator
+            has:
+              field: value
+              regex: ^Bun$
+        - has:
+            any:
+              - kind: shorthand_property_identifier_pattern
+                regex: ^(sleep|sleepSync)$
+              - kind: pair_pattern
+                has:
+                  field: key
+                  regex: ^["']?(sleep|sleepSync)["']?$
+    - all:
+        - kind: import_statement
+        - has:
+            field: source
+            regex: ^["'](node:)?timers(/promises)?["']$
+        - has:
+            kind: import_clause
+            has:
+              any:
+                - kind: namespace_import
+                - kind: identifier
+                - kind: named_imports
+                  has:
+                    kind: import_specifier
+                    has:
+                      field: name
+                      regex: ^(scheduler|promises)$
     - pattern: import("node:timers")
     - pattern: import("timers")
     - pattern: import("node:timers/promises")
