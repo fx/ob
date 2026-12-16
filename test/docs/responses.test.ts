@@ -1,14 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ZodType } from "zod";
 import {
   CopyResponse,
   CreateFolderResponse,
+  DeletePathResponse,
   GrepResponse,
   ListPathsResponse,
   ListTagsResponse,
   MoveResponse,
   PatchFileResponse,
   ReadFileMarkdownResponse,
+  ReadFileResponse,
   SearchResponse,
   VaultSummary,
   VaultsListResponse,
@@ -79,28 +83,31 @@ const REST_CALLS: readonly RestCall[] = [
   },
 ];
 
-const MCP_CALLS: readonly (readonly [string, Record<string, unknown>, ZodType])[] = [
-  [
-    "write_file",
-    { vault: "v", path: "m/a.md", content: "# M\n\nhello #topic\n" },
-    WriteFileResponse,
-  ],
-  [
-    "patch_file",
+const MCP_SEED: Readonly<Record<string, string>> = {
+  "m/a.md": "# M\n\nhello #topic\n",
+  "m/mv.md": "# Move me\n",
+  "m/del.md": "# Delete me\n",
+};
+
+const MCP_SAMPLES: Readonly<Record<string, readonly [Record<string, unknown>, ZodType]>> = {
+  list_vaults: [{}, VaultsListResponse],
+  vault_status: [{ vault: "v" }, VaultSummary],
+  list: [{ vault: "v" }, ListPathsResponse],
+  read_file: [{ vault: "v", path: "m/a.md" }, ReadFileResponse],
+  write_file: [{ vault: "v", path: "m/w.md", content: "# W\n" }, WriteFileResponse],
+  patch_file: [
     { vault: "v", path: "m/a.md", edits: [{ old: "hello", new: "hi" }] },
     PatchFileResponse,
   ],
-  ["append_file", { vault: "v", path: "m/a.md", content: "more\n" }, WriteFileResponse],
-  ["create_folder", { vault: "v", path: "m/empty" }, CreateFolderResponse],
-  ["list", { vault: "v" }, ListPathsResponse],
-  ["list_vaults", {}, VaultsListResponse],
-  ["vault_status", { vault: "v" }, VaultSummary],
-  ["search", { vault: "v", query: "hi" }, SearchResponse],
-  ["list_tags", { vault: "v" }, ListTagsResponse],
-  ["grep", { vault: "v", pattern: "hi", context: 1 }, GrepResponse],
-  ["copy", { vault: "v", path: "m/a.md", destination: "m/b.md" }, CopyResponse],
-  ["move", { vault: "v", path: "m/b.md", destination: "m/c.md" }, MoveResponse],
-];
+  append_file: [{ vault: "v", path: "m/a.md", content: "more\n" }, WriteFileResponse],
+  create_folder: [{ vault: "v", path: "m/empty" }, CreateFolderResponse],
+  delete: [{ vault: "v", path: "m/del.md" }, DeletePathResponse],
+  move: [{ vault: "v", path: "m/mv.md", destination: "m/c.md" }, MoveResponse],
+  copy: [{ vault: "v", path: "m/a.md", destination: "m/b.md" }, CopyResponse],
+  search: [{ vault: "v", query: "hi" }, SearchResponse],
+  list_tags: [{ vault: "v" }, ListTagsResponse],
+  grep: [{ vault: "v", pattern: "hi", context: 1 }, GrepResponse],
+};
 
 function unknownKeys(parsed: unknown, value: unknown, at: string): string[] {
   if (Array.isArray(value)) {
@@ -129,6 +136,7 @@ function strictProblems(body: Body): string[] {
 describe("live response bodies against the response schemas", () => {
   let fx: McpFixture;
   const bodies: Body[] = [];
+  let tools: string[] = [];
 
   beforeAll(async () => {
     fx = await makeMcpFixture({ label: "docs-responses" });
@@ -145,7 +153,15 @@ describe("live response bodies against the response schemas", () => {
         throw new Error(`${label} answered ${res.status}: ${await res.text()}`);
       bodies.push({ label, schema: call.schema, value: await res.json() });
     }
-    for (const [name, args, schema] of MCP_CALLS) {
+    for (const [path, text] of Object.entries(MCP_SEED)) {
+      mkdirSync(dirname(join(fx.vaultRoot, path)), { recursive: true });
+      writeFileSync(join(fx.vaultRoot, path), text);
+    }
+    tools = fx.registry.list().map((t) => t.name);
+    for (const name of tools) {
+      const sample = MCP_SAMPLES[name];
+      if (sample === undefined) continue;
+      const [args, schema] = sample;
       const r = await fx.callTool(name, args);
       if (r.isError === true) throw new Error(`${name} failed: ${JSON.stringify(r.parsed)}`);
       bodies.push({ label: `MCP ${name}`, schema, value: r.parsed });
@@ -156,8 +172,14 @@ describe("live response bodies against the response schemas", () => {
     await fx.stop();
   });
 
+  test("every registered tool has a sample call and a response schema, and no other", () => {
+    expect(tools.length).toBeGreaterThan(0);
+    expect(tools.filter((name) => MCP_SAMPLES[name] === undefined)).toEqual([]);
+    expect(Object.keys(MCP_SAMPLES).filter((name) => !tools.includes(name))).toEqual([]);
+  });
+
   test("every REST and MCP body parses strictly, with no key the schema leaves out", () => {
-    expect(bodies.length).toBe(REST_CALLS.length + MCP_CALLS.length);
+    expect(bodies.length).toBe(REST_CALLS.length + tools.length);
     expect(bodies.flatMap(strictProblems)).toEqual([]);
   });
 

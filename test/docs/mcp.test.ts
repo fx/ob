@@ -158,8 +158,16 @@ function toolProblems(doc: string, live: Live): string[] {
   for (const t of live.tools) {
     if (!documented.includes(t.name)) problems.push(`${t.name} is registered but not documented`);
   }
-  for (const row of table.rows) {
-    const name = documented[table.rows.indexOf(row)] ?? "";
+  for (const name of new Set(documented.filter((n, i) => documented.indexOf(n) !== i))) {
+    problems.push(`${name} has more than one row`);
+  }
+  if (documented.length !== live.tools.length) {
+    problems.push(
+      `the table has ${documented.length} rows for ${live.tools.length} registered tools`,
+    );
+  }
+  for (const [i, row] of table.rows.entries()) {
+    const name = documented[i] ?? "";
     const def = live.tools.find((t) => t.name === name);
     if (def === undefined) {
       problems.push(`${name} is documented but not registered`);
@@ -213,6 +221,15 @@ describe("the MCP tool table", () => {
     );
     expect(toolProblems(doc, live)).toEqual([
       "create_folder output: mtimeMs is returned but not documented",
+    ]);
+  });
+
+  test("a tool listed twice fails", () => {
+    const doc = readRepoFile("docs/specs/mcp-server/index.md");
+    const row = doc.split("\n").find((line) => line.startsWith("| `grep` |")) ?? "";
+    expect(toolProblems(plant(doc, `${row}\n`, `${row}\n${row}\n`), live)).toEqual([
+      "grep has more than one row",
+      `the table has ${live.tools.length + 1} rows for ${live.tools.length} registered tools`,
     ]);
   });
 

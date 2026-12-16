@@ -243,6 +243,11 @@ describe("environment variables in the documents", () => {
     ]);
   });
 
+  test("a variable is never checked against a provider setting that sets it itself", () => {
+    expect(firstChange(BASES, "EMBEDDING_PROVIDER", "transformers")).toBeUndefined();
+    expect(firstChange(BASES, "EMBEDDING_PROVIDER", "openai")).toEqual({});
+  });
+
   test("a commented-out model in .env.example that is wrong for another provider fails", () => {
     const src = sources();
     const envExample = plant(
