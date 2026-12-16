@@ -264,7 +264,7 @@ changes:
     path: changes/0034-site-gates.md
     description: The landing page joins root lint and strict compiler flags, and its tool list is tested against the server.
     spec: landing-site
-    status: draft
+    status: complete
     depends_on: ["0030", "0032"]
   - id: "0035"
     name: move-link-scan

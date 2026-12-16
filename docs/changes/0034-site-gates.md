@@ -5,7 +5,7 @@
 Hold the landing page to the same lint and compiler rules as the server, and fail a pull request that makes its tool list wrong.
 
 **Spec:** [Landing Site](../specs/landing-site/), [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0030, 0032
 
 ## Motivation
@@ -55,12 +55,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Lint and compiler flags for `site/`, the tool list as data with its test, and the corrected page text.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Lint and compiler flags for `site/`, the tool list as data with its test, and the corrected page text.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## Open Questions
 
-- [ ] Should the image become public? The page tells visitors to pull it. But it contains `obsidian-headless`, whose package declares the license `UNLICENSED`, so publishing it may not be allowed. **Default:** it stays private, and the page shows how to build the image from source instead.
+- [x] Should the image become public? The page tells visitors to pull it. But it contains `obsidian-headless`, whose package declares the license `UNLICENSED`, so publishing it may not be allowed. **Default:** it stays private, and the page shows how to build the image from source instead. **Resolved:** the default; the page shows `git clone`, `docker build` and `docker run` against the local image.
 
 ## References
 
