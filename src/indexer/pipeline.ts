@@ -107,7 +107,7 @@ export interface BuildPipelineOptions {
 
 interface QueuedEmbed {
   readonly chunks: readonly Chunk[];
-  readonly triedAlone: boolean;
+  readonly key: string | undefined;
   resolve(vectors: Float32Array[]): void;
   reject(err: unknown): void;
 }
@@ -120,6 +120,8 @@ export class EmbedBatcher {
   private queuedChunks = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flushing: Promise<void> | null = null;
+  private readonly lastAlone = new Map<string, number>();
+  private attempts = 0;
   private stopped = false;
 
   constructor(embedder: Embedder, windowMs: number, maxChunks: number) {
@@ -128,11 +130,11 @@ export class EmbedBatcher {
     this.maxChunks = maxChunks;
   }
 
-  submit(chunks: readonly Chunk[], triedAlone = false): Promise<Float32Array[]> {
+  submit(chunks: readonly Chunk[], key?: string): Promise<Float32Array[]> {
     if (chunks.length === 0) return Promise.resolve([]);
     if (this.stopped) return Promise.reject(new EmbedderError("embedding stopped"));
     return new Promise<Float32Array[]>((resolve, reject) => {
-      this.queue.push({ chunks, triedAlone, resolve, reject });
+      this.queue.push({ chunks, key, resolve, reject });
       this.queuedChunks += chunks.length;
       if (this.queuedChunks >= this.maxChunks) {
         if (this.timer !== null) {
@@ -191,6 +193,24 @@ export class EmbedBatcher {
     return run;
   }
 
+  forget(key: string): void {
+    this.lastAlone.delete(key);
+  }
+
+  private triedAt(item: QueuedEmbed): number {
+    return item.key === undefined ? 0 : (this.lastAlone.get(item.key) ?? 0);
+  }
+
+  private settleResolved(item: QueuedEmbed, vectors: Float32Array[]): void {
+    if (item.key !== undefined) this.lastAlone.delete(item.key);
+    item.resolve(vectors);
+  }
+
+  private settleAlone(item: QueuedEmbed, error: unknown): void {
+    if (item.key !== undefined) this.lastAlone.set(item.key, ++this.attempts);
+    item.reject(error);
+  }
+
   private async send(batch: QueuedEmbed[]): Promise<void> {
     try {
       const vectors = await this.embedChecked(batch.flatMap((item) => item.chunks));
@@ -198,19 +218,20 @@ export class EmbedBatcher {
       for (const item of batch) {
         const slice = vectors.slice(cursor, cursor + item.chunks.length);
         cursor += item.chunks.length;
-        item.resolve(slice);
+        this.settleResolved(item, slice);
       }
     } catch (e) {
       if (batch.length === 1) {
-        batch[0]?.reject(e);
+        const [only] = batch;
+        if (only !== undefined) this.settleAlone(only, e);
         return;
       }
       let failures = 0;
       let last: unknown = e;
-      const order = [
-        ...batch.filter((item) => !item.triedAlone),
-        ...batch.filter((item) => item.triedAlone),
-      ];
+      const order = batch
+        .map((item, index) => ({ item, index, at: this.triedAt(item) }))
+        .sort((a, b) => a.at - b.at || a.index - b.index)
+        .map(({ item }) => item);
       for (const item of order) {
         if (this.stopped) {
           item.reject(new EmbedderError("embedding stopped"));
@@ -221,10 +242,10 @@ export class EmbedBatcher {
           continue;
         }
         try {
-          item.resolve(await this.embedChecked(item.chunks));
+          this.settleResolved(item, await this.embedChecked(item.chunks));
           failures = 0;
         } catch (one) {
-          item.reject(one);
+          this.settleAlone(item, one);
           failures++;
           last = one;
         }
@@ -368,7 +389,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       if (!known.has(c.embedText)) missing.set(c.embedText, c);
     }
     const toEmbed = Array.from(missing.values());
-    const fresh = await batcher.submit(toEmbed, triedAlone.has(relPath));
+    const fresh = await batcher.submit(toEmbed, relPath);
     toEmbed.forEach((c, i) => {
       known.set(c.embedText, fresh[i] as Float32Array);
     });
@@ -447,7 +468,6 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
   };
 
   const failed = new Map<string, string>();
-  const triedAlone = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retrying = false;
   let retryDelayMs = retryBaseMs;
@@ -487,14 +507,12 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       (result) => {
         if (!stopped && clears(result)) {
           failed.delete(relPath);
-          triedAlone.delete(relPath);
+          batcher.forget(relPath);
         }
         return result;
       },
       (e: unknown) => {
         if (!stopped) {
-          if (e instanceof EmbedSkippedError) triedAlone.delete(relPath);
-          else triedAlone.add(relPath);
           failed.set(relPath, absPath);
           scheduleRetry();
         }

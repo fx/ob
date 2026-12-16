@@ -141,6 +141,81 @@ describe("one note that fails does not fail its batch", () => {
     expect(emb.calls.length).toBe(1 + 6);
   });
 
+  interface Run {
+    readonly goodsDoneAfter: number;
+    readonly firstAlone: Map<string, number>;
+    readonly callsPerPass: number[];
+  }
+
+  async function runPasses(
+    n: number,
+    bad: (i: number) => boolean,
+    maxPasses: number,
+  ): Promise<Run> {
+    const names = Array.from({ length: n }, (_, i) => `n${i + 1}`);
+    const isBad = (t: string): boolean => bad(Number(t.slice(1)));
+    let pass = 0;
+    const firstAlone = new Map<string, number>();
+    const callsPerPass: number[] = [];
+    const emb: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        callsPerPass[pass - 1] = (callsPerPass[pass - 1] ?? 0) + 1;
+        if (texts.length === 1) {
+          const [only] = texts as [string];
+          if (!firstAlone.has(only)) firstAlone.set(only, pass);
+        }
+        if (texts.some(isBad)) throw new EmbedderError("rejected");
+        return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+      },
+    };
+    const batcher = new EmbedBatcher(emb, 5, 1000);
+    let pending = names;
+    let goodsDoneAfter = 0;
+    while (pending.length > 0 && pass < maxPasses) {
+      pass++;
+      const results = await Promise.allSettled(pending.map((t) => batcher.submit([chunk(t)], t)));
+      pending = pending.filter((_, i) => results[i]?.status === "rejected");
+      if (goodsDoneAfter === 0 && pending.every(isBad)) goodsDoneAfter = pass;
+    }
+    return { goodsDoneAfter, firstAlone, callsPerPass };
+  }
+
+  test("healthy notes behind four failing ones are indexed within ceil(n/2) passes", async () => {
+    const run = await runPasses(8, (i) => i <= 4, 10);
+    expect(run.goodsDoneAfter).toBeGreaterThan(0);
+    expect(run.goodsDoneAfter).toBeLessThanOrEqual(Math.ceil(8 / 2));
+  });
+
+  test("in an outage every note is tried alone within ceil(n/2) passes at three requests a pass", async () => {
+    const n = 8;
+    const run = await runPasses(n, () => true, Math.ceil(n / 2));
+    expect(run.callsPerPass).toEqual(Array.from({ length: Math.ceil(n / 2) }, () => 3));
+    expect(run.firstAlone.size).toBe(n);
+    expect(Math.max(...run.firstAlone.values())).toBeLessThanOrEqual(Math.ceil(n / 2));
+  });
+
+  test("for random failing subsets every note is tried alone within ceil(n/2) passes", async () => {
+    let state = 20261216;
+    const random = (): number => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state / 2147483648;
+    };
+    for (let trial = 0; trial < 60; trial++) {
+      const n = 2 + Math.floor(random() * 11);
+      const bad = new Set<number>();
+      for (let i = 1; i <= n; i++) if (random() < 0.5) bad.add(i);
+      const bound = Math.ceil(n / 2);
+      const run = await runPasses(n, (i) => bad.has(i), bound);
+      const context = { n, bad: [...bad] };
+      if (bad.size < n)
+        expect({ ...context, done: run.goodsDoneAfter > 0 }).toEqual({ ...context, done: true });
+      if (bad.size > 0 && bad.size < n) {
+        expect({ ...context, alone: run.firstAlone.size }).toEqual({ ...context, alone: n });
+      }
+    }
+  });
+
   test("a note whose own vector count is wrong still fails alone", async () => {
     const base = buildHashEmbedder(4);
     const emb: Embedder = {
