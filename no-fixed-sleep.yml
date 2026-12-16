@@ -17,6 +17,29 @@ utils:
       - pattern: $OBJ.setInterval($CB)
       - pattern: $OBJ.setInterval($CB, 0)
       - pattern: $OBJ.setInterval($CB, 0, $$$REST)
+  unreadable-key:
+    any:
+      - all:
+          - kind: computed_property_name
+          - not:
+              has:
+                any:
+                  - all:
+                      - kind: string
+                      - not:
+                          has:
+                            kind: escape_sequence
+                  - all:
+                      - kind: template_string
+                      - not:
+                          has:
+                            any:
+                              - kind: template_substitution
+                              - kind: escape_sequence
+      - all:
+          - kind: string
+          - has:
+              kind: escape_sequence
 rule:
   any:
     - all:
@@ -49,19 +72,50 @@ rule:
               pattern: $F(0)
     - all:
         - kind: object_pattern
-        - inside:
-            kind: variable_declarator
-            has:
-              field: value
-              regex: ^Bun$
+        - any:
+            - inside:
+                kind: variable_declarator
+                has:
+                  field: value
+                  regex: ^Bun$
+            - inside:
+                kind: assignment_expression
+                has:
+                  field: right
+                  regex: ^Bun$
         - has:
             any:
               - kind: shorthand_property_identifier_pattern
                 regex: ^(sleep|sleepSync)$
+              - kind: object_assignment_pattern
+                has:
+                  field: left
+                  regex: ^(sleep|sleepSync)$
               - kind: pair_pattern
                 has:
                   field: key
-                  regex: ^["']?(sleep|sleepSync)["']?$
+                  any:
+                    - regex: ^\[?\s*["'`]?(sleep|sleepSync)["'`]?\s*\]?$
+                    - matches: unreadable-key
+              - kind: rest_pattern
+    - all:
+        - kind: object_pattern
+        - any:
+            - inside:
+                kind: variable_declarator
+                has:
+                  field: value
+                  regex: ^(globalThis|global|window|self)$
+            - inside:
+                kind: assignment_expression
+                has:
+                  field: right
+                  regex: ^(globalThis|global|window|self)$
+        - has:
+            kind: pair_pattern
+            has:
+              field: key
+              matches: unreadable-key
     - all:
         - kind: import_statement
         - has:
@@ -78,7 +132,14 @@ rule:
                     kind: import_specifier
                     has:
                       field: name
-                      regex: ^(scheduler|promises)$
+                      any:
+                        - regex: ^["']?(scheduler|promises)["']?$
+                        - matches: unreadable-key
+    - all:
+        - kind: export_statement
+        - has:
+            field: source
+            regex: ^["'](node:)?timers(/promises)?["']$
     - pattern: import("node:timers")
     - pattern: import("timers")
     - pattern: import("node:timers/promises")
