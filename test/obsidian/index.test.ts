@@ -1331,6 +1331,49 @@ describe("startSupervisor — a stop while the auth bootstrap waits", () => {
   });
 });
 
+describe("startSupervisor — a stop signal that fired before start", () => {
+  test("touches no token, makes no vault directory and spawns nothing", async () => {
+    const touched: string[] = [];
+    const made: string[] = [];
+    const sp = createFakeSpawner();
+    const sup = await startSupervisor(buildConfig(), {
+      logger: silentLog,
+      spawner: sp,
+      sleep: noSleep,
+      xdgConfigHome: makeTmp("ob-xdg-"),
+      homeDir: makeTmp("ob-home-"),
+      authFs: {
+        mkdir: async (path) => {
+          touched.push(`mkdir ${path}`);
+          return undefined;
+        },
+        readFile: async (path) => {
+          touched.push(`readFile ${path}`);
+          return "abc";
+        },
+        writeFile: async (path) => {
+          touched.push(`writeFile ${path}`);
+        },
+        chmod: async (path) => {
+          touched.push(`chmod ${path}`);
+        },
+        stat: async (path) => {
+          touched.push(`stat ${path}`);
+          return { mode: 0o100600 };
+        },
+      },
+      mkdir: async (path) => {
+        made.push(path);
+      },
+      signal: AbortSignal.abort(),
+    });
+    await sup.stop();
+    expect(touched).toEqual([]);
+    expect(made).toEqual([]);
+    expect(sp.calls).toHaveLength(0);
+  });
+});
+
 describe("startSupervisor — a stop while a vault directory is being created", () => {
   test("stop does not wait on a mkdir that never finishes", async () => {
     let reach!: () => void;

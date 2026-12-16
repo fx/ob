@@ -122,25 +122,14 @@ describe("runOneShot", () => {
     expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
-  test("an already fired stop signal terminates the command it just started", async () => {
+  test("an already fired stop signal reads as stopped and starts no command", async () => {
     const sp = createFakeSpawner();
-    const signals: NodeJS.Signals[] = [];
-    let release!: (code: number) => void;
-    sp.enqueue({
-      exitWhen: new Promise<number>((r) => {
-        release = r;
-      }),
-      onKill: (signal) => {
-        signals.push(signal);
-        release(143);
-      },
-    });
     const code = await runOneShot(
       { vault: "v", args: ["sync-status"], secrets: [] },
       { spawner: sp, logger: captureLog().logger, signal: AbortSignal.abort() },
     );
-    expect(code).toBe(143);
-    expect(signals).toEqual(["SIGTERM"]);
+    expect(code).toBe(STOPPED_EXIT);
+    expect(sp.calls).toHaveLength(0);
   });
 
   test("a rejecting exit still clears its timers and settles the output", async () => {

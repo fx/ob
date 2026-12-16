@@ -102,7 +102,7 @@ export async function startSupervisor(cfg: Config, deps: SupervisorDeps): Promis
   if (deps.signal?.aborted === true) abort.abort();
   deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
 
-  if (deps.skipAuthBootstrap !== true) {
+  if (deps.skipAuthBootstrap !== true && !signal.aborted) {
     const authInput = { authToken: cfg.obsidianAuthToken, xdgConfigHome: configBase };
     const fsArg = deps.authFs;
     const bootstrap =

@@ -27,8 +27,9 @@ export interface OneShotRun {
 }
 
 export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<number> {
-  const command = run.args[0] ?? "";
   const signal = deps.signal ?? NEVER_ABORTED;
+  if (signal.aborted) return STOPPED_EXIT;
+  const command = run.args[0] ?? "";
   const timeoutMs = deps.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? ONE_SHOT_KILL_GRACE_MS;
   const logger = redactingLogger(deps.logger, run.secrets);
@@ -59,7 +60,6 @@ export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<nu
     terminate();
   }, timeoutMs);
   signal.addEventListener("abort", terminate, { once: true });
-  if (signal.aborted) terminate();
 
   let code: number;
   try {

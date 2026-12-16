@@ -29,6 +29,16 @@ describe("checkSetupStatus", () => {
     expect(status).toBe("not-configured");
   });
 
+  test("an already fired stop signal runs no sync-status", async () => {
+    const sp = createFakeSpawner();
+    const status = await checkSetupStatus(
+      { vault: "v", path: "/tmp/v", secrets: [] },
+      { spawner: sp, logger: silentLog, signal: AbortSignal.abort() },
+    );
+    expect(status).toBe("not-configured");
+    expect(sp.calls).toHaveLength(0);
+  });
+
   test("respects custom obBin", async () => {
     const sp = createFakeSpawner();
     sp.enqueue({ exitCode: 0 });

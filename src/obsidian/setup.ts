@@ -70,6 +70,7 @@ async function probeStatus(
 }
 
 export async function ensureVaultSetup(vault: SetupVault, setupDeps: SetupDeps): Promise<void> {
+  if (setupDeps.signal?.aborted === true) return;
   const secrets = secretsOf(vault);
   const deps: SetupDeps = { ...setupDeps, logger: redactingLogger(setupDeps.logger, secrets) };
   const backoff = deps.backoff ?? DEFAULT_BACKOFF;

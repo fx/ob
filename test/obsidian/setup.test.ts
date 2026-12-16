@@ -229,3 +229,18 @@ describe("ensureVaultSetup — a stop while sync-status drains its output", () =
     expect(msgs).toContain("sync-setup cancelled by stop signal");
   });
 });
+
+describe("ensureVaultSetup — a stop signal that fired before setup began", () => {
+  test("runs neither sync-status nor sync-setup and logs nothing", async () => {
+    const lines: string[] = [];
+    const sp = createFakeSpawner();
+    await ensureVaultSetup(FAKE_VAULT, {
+      spawner: sp,
+      logger: createLogger({ level: "trace", write: (l) => lines.push(l) }),
+      sleep: noSleep,
+      signal: AbortSignal.abort(),
+    });
+    expect(sp.calls).toHaveLength(0);
+    expect(lines).toEqual([]);
+  });
+});
