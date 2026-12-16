@@ -391,7 +391,7 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 ```
 
-The sketch leaves out failure handling. Startup runs in that order, and the supervisor writes the credential before it touches any vault. An invalid configuration, a missing credential, or an embedding-dimension mismatch exits 78; any other startup failure exits 1, after stopping whatever already started within the same 10-second budget as shutdown. Shutdown stops the listener, the supervisor and the indexer in parallel rather than one after another, so one failing stop never keeps the others from draining their `ob` children or watchers. It exits 0, or 1 when any stop fails or the 10 seconds run out. A failed shutdown is not remembered: a second signal tries again.
+The sketch leaves out failure handling. Startup runs in that order, and the supervisor writes the credential before it touches any vault. An invalid configuration, a missing credential, or an embedding-dimension mismatch exits 78; any other startup failure exits 1, after stopping whatever already started within the same 10-second budget as shutdown. Shutdown ends the MCP sessions and then drains the listener, letting requests in flight finish; the supervisor stops alongside, since no request depends on it. The indexer stops once the listener has drained, because stopping it marks its pipeline stopped and a REST write still reindexing its note would answer `indexed: false`. It also stops when the drain fails, or when half the budget has passed without it, so one failing or stuck stop never keeps the others from draining their `ob` children or watchers. It exits 0, or 1 when any stop fails or the 10 seconds run out. A failed shutdown is not remembered: a second signal tries again.
 
 ### Image build and CI
 
