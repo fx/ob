@@ -55,6 +55,15 @@ Scoping confines a cooperating client and is not an access control; see
 
 ## Run
 
+The `ghcr.io/fx/ob` image is private, so pulling it needs access to the
+package. Without that, build the image from a clone and run it as `ob` in
+place of `ghcr.io/<org>/ob:<tag>` below:
+
+```bash
+git clone https://github.com/fx/ob.git && cd ob
+docker build -t ob .
+```
+
 The canonical invocation:
 
 ```bash

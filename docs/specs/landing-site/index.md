@@ -113,7 +113,7 @@ The page MUST NOT restate the configuration reference, env-var table, or operato
 
 ### Content Shape
 
-Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence description, the copyable run command, and links to the README. A four-cell capability grid. A prominent path-scoped sessions section directly after the grid: the three MCP URL shapes, the per-agent-folder pitch, and a "Connect an agent" client config using a scoped URL, next to the not-an-access-control note and the no-auth statement. A brief MCP tool list, grouped. Footer links. [Change 0016](../../changes/0016-landing-site.md#decisions) records the exact copy.
+Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence description, the copyable run command, and links to the README. A four-cell capability grid. A prominent path-scoped sessions section directly after the grid: the three MCP URL shapes, the per-agent-folder pitch, and a "Connect an agent" client config using a scoped URL, next to the not-an-access-control note and the no-auth statement. A brief MCP tool list, grouped. Footer links. [Change 0016](../../changes/0016-landing-site.md#decisions) records the original copy; [Change 0034](../../changes/0034-site-gates.md) replaced its run command with a build from source and its tool list with `site/src/tools.ts`.
 
 ## Constraints
 
@@ -123,7 +123,7 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 
 ## Open Questions
 
-- **Image tag on the page.** **Default:** `:latest`, with the README's pinning table linked for anyone who wants an exact version.
+- **Image tag on the page.** **Default:** `:latest`, with the README's pinning table linked for anyone who wants an exact version. Moot while the image is private: the page builds a local `ob` image and names no tag ([Change 0034](../../changes/0034-site-gates.md#open-questions)).
 
 ## References
 
