@@ -16,6 +16,7 @@ import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts"
 import type { GuardSite } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { decodeUtf8 } from "./utf8.ts";
 
 export interface VaultDescriptor {
   readonly slug: string;
@@ -246,10 +247,10 @@ function applyEdits(buffer: string, edits: readonly PatchEditInput[]): string {
     const occurrences = countOccurrences(buf, edit.old);
     if (occurrences === 0) throw new PatchNoMatchError(i);
     if (edit.replaceAll === true) {
-      buf = buf.replaceAll(edit.old, edit.new);
+      buf = buf.replaceAll(edit.old, () => edit.new);
     } else {
       if (occurrences > 1) throw new PatchAmbiguousError(i, occurrences);
-      buf = buf.replace(edit.old, edit.new);
+      buf = buf.replace(edit.old, () => edit.new);
     }
   }
   return buf;
@@ -268,15 +269,19 @@ export async function patchFile(
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    let original: string;
+    let raw: Buffer;
     try {
-      original = await fs.readFile(abs, "utf8");
+      raw = await fs.readFile(abs);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new DocNotFoundError(path);
       throw e;
     }
-    if (original.length === 0) {
+    if (raw.byteLength === 0) {
       throw new DocNotFoundError(path);
+    }
+    const original = decodeUtf8(new Uint8Array(raw));
+    if (original === null) {
+      throw new UnsupportedMediaTypeError(`patch not supported on "${path}": not UTF-8 text`, path);
     }
     const next = applyEdits(original, body.edits);
     const bytes = new TextEncoder().encode(next);

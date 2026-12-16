@@ -311,6 +311,75 @@ describe("patchFile", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(DocNotFoundError);
   });
+
+  const DOLLAR_FORMS = ["$$", "$&", "$`", "$'", "$1", "$<name>", "$$5 [$&] $`"];
+
+  for (const replaceAll of [false, true]) {
+    for (const form of DOLLAR_FORMS) {
+      test(`replacement ${form} is literal (replaceAll: ${replaceAll})`, async () => {
+        const fx = makeVaultFixture();
+        writeFileSync(join(fx.root, "x.md"), "price OLD end");
+        await patchFile(fx.deps, fx.slug, "x.md", {
+          edits: [{ old: "OLD", new: form, replaceAll }],
+        });
+        expect(readFileSync(join(fx.root, "x.md"), "utf8")).toBe(`price ${form} end`);
+      });
+    }
+
+    test(`old containing $ forms is matched literally (replaceAll: ${replaceAll})`, async () => {
+      const fx = makeVaultFixture();
+      writeFileSync(join(fx.root, "x.md"), "a $& b $$ c $1 d");
+      await patchFile(fx.deps, fx.slug, "x.md", {
+        edits: [
+          { old: "$&", new: "AMP", replaceAll },
+          { old: "$$", new: "DD", replaceAll },
+          { old: "$1", new: "ONE", replaceAll },
+        ],
+      });
+      expect(readFileSync(join(fx.root, "x.md"), "utf8")).toBe("a AMP b DD c ONE d");
+    });
+  }
+
+  test("replaceAll replaces every occurrence with the literal text", async () => {
+    const fx = makeVaultFixture();
+    writeFileSync(join(fx.root, "x.md"), "x OLD y OLD z");
+    await patchFile(fx.deps, fx.slug, "x.md", {
+      edits: [{ old: "OLD", new: "$'$`", replaceAll: true }],
+    });
+    expect(readFileSync(join(fx.root, "x.md"), "utf8")).toBe("x $'$` y $'$` z");
+  });
+
+  test("a file holding any byte 0x80-0xFF outside UTF-8 is refused and unchanged", async () => {
+    const fx = makeVaultFixture();
+    for (let b = 0x80; b <= 0xff; b++) {
+      const name = `latin-${b.toString(16)}.csv`;
+      const bytes = new Uint8Array([0x61, 0x62, 0x2c, b, 0x2c, 0x63, 0x64, 0x0a]);
+      writeFileSync(join(fx.root, name), bytes);
+      let err: unknown;
+      try {
+        await patchFile(fx.deps, fx.slug, name, { edits: [{ old: "ab", new: "AB" }] });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(UnsupportedMediaTypeError);
+      expect(new Uint8Array(readFileSync(join(fx.root, name)))).toEqual(bytes);
+    }
+    expect(fx.calls.reindex).toEqual([]);
+  });
+
+  test("a UTF-8 file with a BOM, CRLF and a NUL keeps every byte outside the edit", async () => {
+    const fx = makeVaultFixture();
+    const text = (word: string) => `\uFEFFline one\r\nhéllo\u0000NUL\r\n${word}\r\nend ✓\r\n`;
+    const before = new TextEncoder().encode(text("OLD"));
+    expect(Array.from(before.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    writeFileSync(join(fx.root, "x.md"), before);
+    const result = await patchFile(fx.deps, fx.slug, "x.md", {
+      edits: [{ old: "OLD", new: "NEW" }],
+    });
+    const expected = new TextEncoder().encode(text("NEW"));
+    expect(Array.from(readFileSync(join(fx.root, "x.md")))).toEqual(Array.from(expected));
+    expect(result.size).toBe(expected.byteLength);
+  });
 });
 
 describe("appendFile", () => {
