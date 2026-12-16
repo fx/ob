@@ -549,8 +549,8 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
       } catch {
         return rejectInvalidScope(c);
       }
-      if (admission.done) return admission.answered;
     }
+    if (admission.done) return admission.answered;
     if (!hasRoom()) return rejectTooMany();
     const pair = buildPair(admission, resolved, key);
     await pair.server.connect(pair.transport);
