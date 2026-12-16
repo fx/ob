@@ -283,22 +283,38 @@ project got from greenfield to today.
 
 ## Development
 
-Toolchain pins live in `mise.toml` (Bun + Node) and `package.json`
-(`@biomejs/biome`, `@ast-grep/cli`, `typescript`, runtime deps).
-`obsidian-headless` and the Docker base images are pinned in the `Dockerfile`.
+Every tool version lives once, in `mise.toml`: Bun, Node, `obsidian-headless`,
+hadolint, actionlint, shellcheck, zizmor and lychee, and the minimum mise
+version. `package.json` pins the npm dependencies (`@biomejs/biome`,
+`@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` keeps its own
+`BUN_VERSION`, `NODE_VERSION` and `OBSIDIAN_HEADLESS_VERSION` arguments and its
+base image digests; `test/tool-versions.test.ts` fails when any copy of a
+version differs from `mise.toml`. CI installs its tools from `mise.toml` too.
 
 ```bash
-mise install         # install Bun + Node 22 at the pinned versions
+mise install         # install every pinned tool
 bun install          # resolve deps from bun.lock
-bun run test:cov     # full test suite + 100% coverage gate on src/
+bun run check        # everything CI checks, see below
 ```
 
 ### Quality gates
 
-`make build` (the default target) runs everything CI enforces:
+`bun run check` runs every check CI runs other than building the image and
+the landing site (the site's install needs a GitHub Packages token), uploading
+coverage and checking the PR title. CI calls the same scripts, so a tree that
+passes it locally passes those checks in CI:
 
 ```bash
-make build           # lint + typecheck + tests + coverage
+bun run check:static # lint, types, actionlint, zizmor, bun audit, test/docs/ + test/site/
+bun run check        # check:static, then the full suite with the coverage gate
+bun run test:cov     # full test suite + 100% coverage gate on src/
+```
+
+`make build` (the default target) runs `bun run check`:
+
+```bash
+make build           # bun run check
+make static          # bun run check:static
 make test            # tests + coverage only
 make image           # sudo docker build -t ob:dev .   (local sanity build)
 ```
@@ -344,13 +360,10 @@ comment check, `bun run lint:comments`, fails on any comment in a tracked code
 or config file (ast-grep for parsed languages, `git grep` for the rest and for
 ast-grep's own ignore directive); see
 [Code Comments](docs/specs/architecture/index.md#code-comments) for what it
-covers and the few directives it allows. Hadolint is preinstalled in the dev
-container; on a fresh machine, install it once:
-
-```bash
-sudo curl -fsSL https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64 \
-  -o /usr/local/bin/hadolint && sudo chmod +x /usr/local/bin/hadolint
-```
+covers and the few directives it allows. `bun run lint:workflows` runs
+actionlint and zizmor over `.github/` (zizmor reads `.github/zizmor.yml`), and
+`bun run audit` fails on any advisory of level high or above. `mise install`
+puts hadolint, actionlint, shellcheck and zizmor on the `PATH`.
 
 ### Docker E2E test
 

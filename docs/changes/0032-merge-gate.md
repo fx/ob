@@ -86,7 +86,7 @@ A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test
 
 ## Tasks
 
-- [ ] One entry point: `check:static` and `check` scripts, the tools in `mise.toml`, `make build` and CI calling them; the version-equality test (Bun, Node and `obsidian-headless` across `mise.toml`, `package.json`, the Dockerfile and the workflows); cross-spawn to 7.1.1 so the audit passes; README and CONTRIBUTING follow.
+- [x] One entry point: `check:static` and `check` scripts, the tools in `mise.toml`, `make build` and CI calling them; the version-equality test (Bun, Node and `obsidian-headless` across `mise.toml`, `package.json`, the Dockerfile and the workflows); cross-spawn to 7.1.1 so the audit passes; README and CONTRIBUTING follow.
 - [ ] One workflow: the jobs above, `timeout-minutes` on each, superseded pull-request runs cancelled, `persist-credentials: false`. Remove `docker.yml`, `release-please.yml`, the deploy half of `pages.yml`, and the path filters.
   - [ ] Test of the gate's decision table: succeeded, failed, cancelled, left out by rule, left out for any other reason; and that `publish`, `release` and `deploy-site` do not run on a push to `main` whose `gate` failed.
   - [ ] `test/docker.test.ts` starts the image, waits for `/healthz`, writes a note over REST, and finds it through search.
