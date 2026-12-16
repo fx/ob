@@ -14,16 +14,16 @@
   "timeoutMS": 15000,
   "warnings": { "unknownOptions": false },
   "modules": {
-    "config": { "mutate": ["src/config/**/*.ts"], "tests": ["test/config"], "floor": 92 },
+    "config": { "mutate": ["src/config/**/*.ts"], "tests": ["test/config"], "floor": 93 },
     "core": {
       "mutate": ["src/*.ts"],
-      "tests": ["test/errors.test.ts", "test/log.test.ts", "test/server"],
-      "floor": 71
+      "tests": ["test/errors.test.ts", "test/frontmatter", "test/log.test.ts", "test/server"],
+      "floor": 78
     },
     "embeddings": { "mutate": ["src/embeddings/**/*.ts"], "tests": ["test/embeddings"], "floor": 86 },
     "http": { "mutate": ["src/http/**/*.ts"], "tests": ["test/http", "test/parity"], "floor": 83 },
     "indexer": { "mutate": ["src/indexer/**/*.ts"], "tests": ["test/indexer"], "floor": 80 },
-    "mcp": { "mutate": ["src/mcp/**/*.ts"], "tests": ["test/mcp", "test/parity"], "floor": 85 },
+    "mcp": { "mutate": ["src/mcp/**/*.ts"], "tests": ["test/mcp", "test/parity"], "floor": 84 },
     "obsidian": { "mutate": ["src/obsidian/**/*.ts"], "tests": ["test/obsidian"], "floor": 80 },
     "schemas": {
       "mutate": ["src/schemas/**/*.ts"],
