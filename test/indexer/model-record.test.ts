@@ -25,6 +25,7 @@ import {
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
+import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
@@ -449,7 +450,7 @@ describe("startIndexer with the embedding-model record", () => {
       openaiApiKey: "sk-not-a-real-key",
     });
     const second = await startIndexer(cfg, { logger: silent(), embedder: buildHashEmbedder(8) });
-    cleanup.push(async () => second.stop());
+    cleanup.push(() => stopWhenSettled(second, ["v"]));
     await waitFor(() => second.status("v")?.state === "ready");
     expect(await tableNames(dataDir)).toEqual(["v"]);
     expect(second.status("v")?.chunks).toBe(1);
@@ -473,7 +474,7 @@ describe("startIndexer with the embedding-model record", () => {
       logger: silent(),
       embedder: emb,
     });
-    cleanup.push(async () => indexer.stop());
+    cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(await tableNames(dataDir)).toEqual(["v"]);
     expect(indexer.status("v")?.chunks).toBe(1);
@@ -496,7 +497,7 @@ describe("startIndexer with the embedding-model record", () => {
 
     const emb = countingEmbedder(buildHashEmbedder(4));
     const second = await startIndexer(makeConfig({ dataDir }), { logger: silent(), embedder: emb });
-    cleanup.push(async () => second.stop());
+    cleanup.push(() => stopWhenSettled(second, ["v"]));
     await waitFor(() => second.status("v")?.state === "ready");
     expect(emb.chunkTexts()).toBe(0);
     expect(second.status("v")?.chunks).toBe(1);
@@ -574,7 +575,7 @@ describe("startIndexer with the embedding-model record", () => {
     let err: unknown;
     try {
       const idx = await startIndexer(cfg, { logger: silent(), embedder });
-      cleanup.push(async () => idx.stop());
+      cleanup.push(() => stopWhenSettled(idx, ["fresh", "old"]));
     } catch (e) {
       err = e;
     }
@@ -619,7 +620,7 @@ describe("startIndexer with the embedding-model record", () => {
       openaiBaseUrl: "http://embeddings.invalid:8080",
     });
     const idx = await startIndexer(cfg, { logger: silent(), embedder: buildHashEmbedder(4) });
-    cleanup.push(async () => idx.stop());
+    cleanup.push(() => stopWhenSettled(idx, ["v"]));
     const raw = readFileSync(embeddingModelPath(dataDir), "utf8");
     expect(raw).not.toContain("sk-test-secret-value");
     expect(raw).not.toContain("embeddings.invalid");
