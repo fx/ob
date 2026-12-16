@@ -1,26 +1,7 @@
-import { z } from "zod";
+import { SearchInput } from "../../schemas/index.ts";
 import { search } from "../../vault/search.ts";
 import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
-
-const Input = z
-  .object({
-    vault: z.string().min(1),
-    query: z.string().min(1).max(4096),
-    limit: z.number().int().min(1).max(100).optional(),
-    filter: z
-      .object({
-        tag: z.string().optional(),
-        pathPrefix: z.string().optional(),
-      })
-      .strict()
-      .optional(),
-    mode: z.enum(["hybrid", "vector", "fts"]).optional(),
-    threshold: z.number().min(0).max(1).optional(),
-    mmrLambda: z.number().min(0).max(1).optional(),
-    maxPerPath: z.number().int().min(1).max(100).optional(),
-  })
-  .strict();
 
 const DESCRIPTION = [
   "Natural-language search over Markdown content in a vault. Binary files",
@@ -38,7 +19,7 @@ export function searchTool(deps: VaultServiceDeps): ToolDefinition {
   return tool(
     "search",
     DESCRIPTION,
-    Input,
+    SearchInput,
     async (args) => {
       const opts: {
         query: string;

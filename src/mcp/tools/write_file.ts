@@ -1,32 +1,10 @@
-import { z } from "zod";
+import { WriteFileInput } from "../../schemas/index.ts";
 import { isMarkdownPath } from "../../vault/contentType.ts";
 import { type WriteBody, writeFile } from "../../vault/files.ts";
 import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
-const Base64 = z.base64();
-
-const Input = z
-  .object({
-    vault: z.string().min(1),
-    path: z.string().min(1),
-    content: z.string(),
-    encoding: z.enum(["utf-8", "base64"]).optional(),
-    contentType: z.string().optional(),
-    frontmatter: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict()
-  .superRefine((args, ctx) => {
-    if (args.encoding === "base64" && !Base64.safeParse(args.content).success) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["content"],
-        message: "content is not valid base64",
-      });
-    }
-  });
-
-type WriteArgs = z.infer<typeof Input>;
+type WriteArgs = WriteFileInput;
 
 function bodyOf(args: WriteArgs): WriteBody {
   const decoded =
@@ -54,7 +32,7 @@ export function writeFileTool(deps: VaultServiceDeps): ToolDefinition {
   return tool(
     "write_file",
     "Create or replace a file. `encoding` defaults to `utf-8`; pass `base64` for binaries, and the decoded bytes are written unchanged. `frontmatter` is only valid when path is Markdown. Mirrors REST PUT /v1/vaults/:slug/files/*path.",
-    Input,
+    WriteFileInput,
     async (args) => writeFile(deps, args.vault, args.path, bodyOf(args)),
   );
 }

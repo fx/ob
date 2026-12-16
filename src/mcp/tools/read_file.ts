@@ -1,6 +1,6 @@
-import { z } from "zod";
 import { PdfExtractionError } from "../../errors.ts";
 import { parseNote } from "../../frontmatter.ts";
+import { ReadFileInput } from "../../schemas/index.ts";
 import {
   detectContentType,
   isMarkdownPath,
@@ -12,19 +12,11 @@ import { extractPdfMarkdown } from "../../vault/pdfText.ts";
 import type { VaultServiceDeps } from "../../vault/service.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
-const Input = z
-  .object({
-    vault: z.string().min(1),
-    path: z.string().min(1),
-    format: z.enum(["text", "binary"]).default("text"),
-  })
-  .strict();
-
 export function readFileTool(deps: VaultServiceDeps): ToolDefinition {
   return tool(
     "read_file",
     "Read any file from a vault. Returns `{ encoding: 'utf-8' | 'base64', content, contentType, mtimeMs, size, sha256 }`; Markdown additionally returns the parsed `frontmatter` object. PDFs return extracted text by default (`encoding: 'utf-8'`, plus a `pdf: { pages, hasTextLayer }` object); pass `format: 'binary'` for the verbatim base64 bytes of any file. Mirrors REST GET /v1/vaults/:slug/files/*path.",
-    Input,
+    ReadFileInput,
     async (args) => {
       const result = await readFile(deps, args.vault, args.path);
       const contentType = detectContentType(args.path);
