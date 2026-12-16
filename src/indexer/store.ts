@@ -376,16 +376,17 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
   let pendingUpkeep: Promise<void> | undefined;
   let closed = false;
 
-  async function runUpkeep(): Promise<void> {
+  async function runUpkeep(mark: boolean): Promise<void> {
     if (closed) return;
     await table.optimize({ cleanupOlderThan: new Date(0) });
+    if (mark) await table.delete("false");
     const cutoff = retentionCutoff(await table.listVersions(), Date.now() - retentionMs);
     await table.optimize({ cleanupOlderThan: new Date(cutoff - cutoffSlackMs) });
   }
 
-  function upkeep(): Promise<void> {
+  function upkeep(mark = false): Promise<void> {
     commitsSinceUpkeep = 0;
-    const run = buildIndexSerialised(runUpkeep).catch((e: unknown) => {
+    const run = buildIndexSerialised(() => runUpkeep(mark)).catch((e: unknown) => {
       opts.logger?.warn("indexer: store upkeep failed", {
         vault: opts.slug,
         error: e instanceof Error ? e.message : String(e),
@@ -398,15 +399,23 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
     return run;
   }
 
+  function scheduleQuietRun(delayMs: number, followUp: boolean): void {
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      const run = upkeep(followUp);
+      if (!followUp) return;
+      void run.then(() => {
+        if (!closed && idleTimer === undefined) scheduleQuietRun(retentionMs, false);
+      });
+    }, delayMs);
+    idleTimer.unref();
+  }
+
   function noteCommit(): void {
     if (closed) return;
     commitsSinceUpkeep++;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      idleTimer = undefined;
-      void upkeep();
-    }, retentionMs);
-    idleTimer.unref();
+    scheduleQuietRun(2 * cutoffSlackMs, true);
     if (commitsSinceUpkeep >= commitInterval) void upkeep();
   }
 
@@ -640,7 +649,7 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       }
       return out;
     },
-    upkeep,
+    upkeep: () => upkeep(),
     close(): void | Promise<void> {
       closed = true;
       if (idleTimer !== undefined) clearTimeout(idleTimer);

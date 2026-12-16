@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Dirent, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { type Dirent, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
@@ -64,6 +64,23 @@ function countFiles(dir: string): number {
   let n = 0;
   for (const e of entries(dir)) {
     n += e.isDirectory() ? countFiles(join(dir, e.name)) : 1;
+  }
+  return n;
+}
+
+function countBytes(dir: string): number {
+  let n = 0;
+  for (const e of entries(dir)) {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) {
+      n += countBytes(path);
+      continue;
+    }
+    try {
+      n += statSync(path).size;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
   }
   return n;
 }
@@ -143,7 +160,7 @@ describe("store upkeep", () => {
   test("200 rewrites of one note stay under a fixed number of files and versions", async () => {
     const dataDir = tmpDir("growth");
     const { connect, calls, running } = optimizeSpy((run) => run());
-    const store = await openStore(dataDir, { retentionMs: 300, cutoffSlackMs: 50 }, { connect });
+    const store = await openStore(dataDir, { retentionMs: 300, cutoffSlackMs: 100 }, { connect });
     let maxFiles = 0;
     let maxVersions = 0;
     for (let gen = 0; gen < 200; gen++) {
@@ -173,24 +190,33 @@ describe("store upkeep", () => {
     expect(countManifests(dataDir, "v")).toBeGreaterThan(200);
   }, 120_000);
 
-  test("a burst faster than the retention shrinks once the run after the last commit has gone", async () => {
+  test("a burst shorter than the cutoff margin is pruned once the quiet runs have gone", async () => {
     const dataDir = tmpDir("burst");
-    const { connect, calls } = optimizeSpy((run) => run());
+    const { connect, calls, running } = optimizeSpy((run) => run());
+    const retentionMs = 6_000;
+    const cutoffSlackMs = (retentionMs * UPKEEP_CUTOFF_SLACK_MS) / UPKEEP_RETENTION_MS;
     const store = await openStore(
       dataDir,
-      { commitInterval: 1_000_000, retentionMs: 1_500, cutoffSlackMs: 10 },
+      { commitInterval: 1_000_000, retentionMs, cutoffSlackMs },
       { connect },
     );
-    for (let gen = 0; gen < 30; gen++) {
+    await store.upsert("note.md", noteRows("note.md", 10, 0));
+    const firstWrite = countBytes(tableDir(dataDir, "v"));
+    const start = Date.now();
+    for (let gen = 1; gen < 20; gen++) {
       await store.upsert("note.md", noteRows("note.md", 10, gen));
     }
-    const afterBurst = countFiles(tableDir(dataDir, "v"));
-    const versionsAfterBurst = countManifests(dataDir, "v");
+    expect(Date.now() - start).toBeLessThan(cutoffSlackMs);
+    expect(countManifests(dataDir, "v")).toBeGreaterThanOrEqual(20);
+    expect(countBytes(tableDir(dataDir, "v"))).toBeGreaterThan(firstWrite * 10);
     expect(calls()).toBe(0);
-    await waitFor(() => calls() >= 2);
+    await waitFor(
+      () => countManifests(dataDir, "v") <= 5 && running() === 0,
+      retentionMs * 3,
+    ).catch(() => undefined);
     await store.close();
-    expect(countFiles(tableDir(dataDir, "v"))).toBeLessThan(afterBurst / 3);
-    expect(countManifests(dataDir, "v")).toBeLessThan(versionsAfterBurst / 3);
+    expect(countManifests(dataDir, "v")).toBeLessThanOrEqual(5);
+    expect(countBytes(tableDir(dataDir, "v"))).toBeLessThan(firstWrite * 10);
   }, 60_000);
 
   test("searches and writes running during upkeep all succeed and return full results", async () => {
