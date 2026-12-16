@@ -966,6 +966,35 @@ describe("grep — concurrency and cancellation", () => {
     expect(slots.available).toBe(2);
   });
 
+  test.each([
+    ["the runtime", false],
+    ["the service deps", true],
+  ])(
+    "a call cancelled as its slot is granted spawns no worker from %s and gives the slot back",
+    async (_from, viaDeps) => {
+      const { deps } = vault({ "a.md": "N\n" });
+      const slots = new Semaphore(1);
+      const held = await slots.acquire(new AbortController().signal);
+      const ctl = new AbortController();
+      const fake = inProcess();
+      const pending = viaDeps
+        ? grep(
+            { ...deps, spawnGrepWorker: fake.spawn },
+            "v",
+            { pattern: "N", signal: ctl.signal },
+            { slots },
+          )
+        : grep(deps, "v", { pattern: "N", signal: ctl.signal }, { slots, spawn: fake.spawn });
+      expect(slots.waiting).toBe(1);
+      held();
+      ctl.abort();
+      const r = await pending;
+      expect(r).toMatchObject({ matches: [], reason: "time" });
+      expect(fake.workers).toHaveLength(0);
+      expect(slots.available).toBe(1);
+    },
+  );
+
   test("a call cancelled as its worker spawns never starts the scan", async () => {
     const { deps } = vault({ "a.md": "N\n" });
     const ctl = new AbortController();

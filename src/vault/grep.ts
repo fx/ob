@@ -188,6 +188,10 @@ export async function grep(
     } catch {
       return timeResult([], 0, 0);
     }
+    if (stop.signal.aborted) {
+      release();
+      return timeResult([], 0, 0);
+    }
     let handle: GrepWorkerHandle;
     try {
       handle = (rt.spawn ?? deps.spawnGrepWorker ?? spawnGrepWorker)();
