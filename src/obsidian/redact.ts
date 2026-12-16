@@ -21,9 +21,13 @@ function patternOf(secrets: readonly string[]): RegExp | null {
   return new RegExp(source, "g");
 }
 
+function scrub(text: string, pattern: RegExp): string {
+  return text.replace(pattern, () => REDACTED);
+}
+
 export function redact(text: string, secrets: readonly string[]): string {
   const pattern = patternOf(secrets);
-  return pattern === null ? text : text.replace(pattern, REDACTED);
+  return pattern === null ? text : scrub(text, pattern);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -39,8 +43,8 @@ function redactFields(fields: LogFields, pattern: RegExp): LogFields {
 }
 
 function redactValue(value: unknown, pattern: RegExp): unknown {
-  if (typeof value === "string") return value.replace(pattern, REDACTED);
-  if (value instanceof Error) return value.message.replace(pattern, REDACTED);
+  if (typeof value === "string") return scrub(value, pattern);
+  if (value instanceof Error) return scrub(value.message, pattern);
   if (Array.isArray(value)) return value.map((item) => redactValue(item, pattern));
   if (isPlainObject(value)) return redactFields(value, pattern);
   return value;
@@ -52,7 +56,7 @@ export function redactingLogger(logger: Logger, secrets: readonly string[]): Log
   const wrap =
     (level: keyof Logger) =>
     (msg: string, fields?: LogFields): void => {
-      const text = msg.replace(pattern, REDACTED);
+      const text = scrub(msg, pattern);
       if (fields === undefined) {
         logger[level](text);
         return;
