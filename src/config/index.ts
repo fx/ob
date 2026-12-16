@@ -390,8 +390,10 @@ export function withoutEmptyValues(
 }
 
 export function unknownSyncVariables(env: Record<string, string | undefined>): string[] {
-  return Object.keys(env)
-    .filter((name) => name.startsWith("OB_SYNC_") && !KNOWN_SYNC_VARIABLES.includes(name))
+  return Object.entries(withoutEmptyValues(env))
+    .filter(([name, value]) => value !== undefined && name.startsWith("OB_SYNC_"))
+    .map(([name]) => name)
+    .filter((name) => !KNOWN_SYNC_VARIABLES.includes(name))
     .sort();
 }
 

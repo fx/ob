@@ -192,6 +192,12 @@ describe("unknownSyncVariables", () => {
     ).toEqual([]);
   });
 
+  test("an unknown variable that is empty or undefined is not reported", () => {
+    expect(
+      unknownSyncVariables({ OB_SYNC_TYPO: "", OB_SYNC_OTHER: undefined, OB_SYNC_SET: "1" }),
+    ).toEqual(["OB_SYNC_SET"]);
+  });
+
   test("an unknown variable does not fail loadConfig", () => {
     expect(() => loadConfig({ ...BASE, OB_SYNC_MODDE: "pull-only" })).not.toThrow();
   });

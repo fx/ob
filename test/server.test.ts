@@ -974,6 +974,40 @@ describe("main — configuration strictness", () => {
     });
   });
 
+  test("an empty unknown OB_SYNC_ variable logs nothing", async () => {
+    const lines: string[] = [];
+    await main(
+      { OBSIDIAN_AUTH_TOKEN: TOKEN, VAULTS_JSON: VAULTS, OB_SYNC_TYPO: "", ...tmpEnv() },
+      () => undefined,
+      capturingLogger(lines),
+      undefined,
+      async () => {
+        throw new Error("stop here");
+      },
+    );
+    const warnings = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.level === "warn");
+    expect(warnings).toEqual([]);
+  });
+
+  test("empty XDG_CONFIG_HOME and HOME reach the supervisor as unset", async () => {
+    let seen: Record<string, unknown> | undefined;
+    await main(
+      { OBSIDIAN_AUTH_TOKEN: TOKEN, VAULTS_JSON: VAULTS, XDG_CONFIG_HOME: "", HOME: "" },
+      () => undefined,
+      silentLogger(),
+      undefined,
+      async (_cfg, deps) => {
+        seen = { ...deps };
+        throw new Error("stop here");
+      },
+    );
+    expect(seen).toBeDefined();
+    expect(seen).not.toHaveProperty("xdgConfigHome");
+    expect(seen).not.toHaveProperty("homeDir");
+  });
+
   test("no output of a failed start contains a password from a broken VAULTS_JSON", async () => {
     const marker = "hunter2secret";
     const broken = [

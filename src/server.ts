@@ -1,4 +1,10 @@
-import { type Config, ConfigError, loadConfig, unknownSyncVariables } from "./config/index.ts";
+import {
+  type Config,
+  ConfigError,
+  loadConfig,
+  unknownSyncVariables,
+  withoutEmptyValues,
+} from "./config/index.ts";
 import { buildHttpApp } from "./http/index.ts";
 import { type Indexer, StoreDimensionMismatchError, startIndexer } from "./indexer/index.ts";
 import { type Logger, createLogger } from "./log.ts";
@@ -135,7 +141,7 @@ export interface MainOptions {
 }
 
 export async function main(
-  env: Record<string, string | undefined>,
+  rawEnv: Record<string, string | undefined>,
   exit: (code: number) => void,
   loggerOverride?: Logger,
   serveImpl?: ServeImpl,
@@ -144,8 +150,10 @@ export async function main(
   opts: MainOptions = {},
 ): Promise<RunningServer | undefined> {
   const cleanupTimeoutMs = opts.cleanupTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
+  let env: Record<string, string | undefined>;
   let cfg: Config;
   try {
+    env = withoutEmptyValues(rawEnv);
     cfg = loadConfig(env);
   } catch (e) {
     const log = loggerOverride ?? createLogger({ level: "error" });
