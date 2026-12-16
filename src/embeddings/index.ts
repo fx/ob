@@ -1,12 +1,8 @@
 import type { Config } from "../config/index.ts";
 import { EmbedderError } from "../errors.ts";
+import type { Embedder } from "./embedder.ts";
 import { buildOpenAIEmbedder, type OpenAIDeps } from "./openai.ts";
 import { buildTransformersEmbedder, type TransformersDeps } from "./transformers.ts";
-
-export interface Embedder {
-  readonly dim: number;
-  embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
-}
 
 export interface BuildEmbedderDeps {
   readonly transformers?: TransformersDeps;
@@ -32,5 +28,6 @@ export function buildEmbedder(cfg: Config, deps: BuildEmbedderDeps = {}): Embedd
   );
 }
 
+export type { Embedder } from "./embedder.ts";
 export type { OpenAIDeps } from "./openai.ts";
 export type { TransformersDeps } from "./transformers.ts";
