@@ -1,13 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import {
-  promises as fs,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { promises as fs, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { InvalidPathError, MAX_PATH_BYTES, OBError } from "../../src/errors.ts";

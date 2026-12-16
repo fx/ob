@@ -3,7 +3,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   renameSync,
@@ -12,7 +11,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AlreadyExistsError, InvalidPathError } from "../../src/errors.ts";
 import { copyPath } from "../../src/vault/copy.ts";
@@ -31,6 +29,7 @@ import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
 import { makeFifo } from "../helpers/fifo.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -46,7 +45,7 @@ function tree(root: string): string[] {
 }
 
 function outsideDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "ob-outside-"));
+  const dir = tempDir("outside");
   writeFileSync(join(dir, "keep.md"), "OUTSIDE");
   return dir;
 }

@@ -12,8 +12,8 @@
     "test": "bun test --parallel --randomize --timeout 8000",
     "test:cov": "tmp=$(mktemp -d) && trap 'rm -rf \"$tmp\"' EXIT && bun=$(command -v bun) && TMPDIR=\"$tmp\" PATH=/nonexistent \"$bun\" test --coverage --parallel --randomize --timeout 8000 && bun test/check-coverage.ts && bun test/check-tmpdir.ts \"$tmp\"",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && bun run lint:sleeps && hadolint Dockerfile",
-    "lint:fix": "biome check --write && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && bun run lint:sleeps && hadolint Dockerfile",
+    "lint": "biome check && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && bun run lint:sleeps && bun run lint:tempdirs && hadolint Dockerfile",
+    "lint:fix": "biome check --write && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:clock && bun run lint:vault && bun run lint:fetch && bun run lint:sleeps && bun run lint:tempdirs && hadolint Dockerfile",
     "lint:comments": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- ':!docs' > \"$list\" && xargs -0 ast-grep scan --rule no-comments.yml < \"$list\" && { git grep -nP '(^|\\s)#(?!(?<=^#)( syntax=\\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)' -- '*Dockerfile' '*Makefile' '*.toml' '*.yml' '*.yaml' '*.gitignore' '*.dockerignore' '*.npmrc' ':!docs'; test $? -eq 1; } && { git grep -nF ast-grep-ignore -- . ':!docs' ':!*.md' ':!package.json'; test $? -eq 1; }",
     "lint:replace": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- ':!docs' > \"$list\" && xargs -0 ast-grep scan --rule literal-replacement.yml < \"$list\"",
     "lint:casts": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- ':!docs' > \"$list\" && xargs -0 ast-grep scan --rule no-undefined-cast.yml < \"$list\"",
@@ -21,6 +21,7 @@
     "lint:vault": "ast-grep scan --rule vault-fs.yml src/vault",
     "lint:fetch": "ast-grep scan --rule fetch-signal.yml src",
     "lint:sleeps": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- 'test/*.ts' ':!test/helpers/wait.ts' > \"$list\" && xargs -0 ast-grep scan --rule no-fixed-sleep.yml < \"$list\"",
+    "lint:tempdirs": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- 'test/*.ts' ':!test/helpers/tmp.ts' > \"$list\" && xargs -0 ast-grep scan --rule no-raw-tempdir.yml < \"$list\"",
     "format": "biome format --write"
   },
   "dependencies": {

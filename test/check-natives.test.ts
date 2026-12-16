@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { type NativeVerdict, main, nativeVerdict, scanNatives } from "./check-natives.ts";
+import { tempDir } from "./helpers/tmp.ts";
 
 interface ElfOptions {
   readonly machine?: number;
@@ -121,7 +121,7 @@ async function runCli(
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "check-natives-"));
+  root = tempDir("check-natives");
 });
 
 afterEach(async () => {
@@ -177,7 +177,7 @@ describe("check-natives", () => {
   });
 
   it("does not follow symlinks", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "check-natives-outside-"));
+    const outside = tempDir("check-natives-outside");
     try {
       await writeFile(join(outside, "lib.dylib"), machO());
       await plant("pkg/lib.so", elf());

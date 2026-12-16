@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
 import { buildHashEmbedder } from "../src/embeddings/fake.ts";
@@ -16,6 +15,7 @@ import {
   installSignalHandlers,
   startServer,
 } from "../src/server.ts";
+import { tempDir } from "./helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "./helpers/vaultStatus.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -47,7 +47,7 @@ function indexer(
 }
 
 function config(): Config {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-lifecycle-"));
+  const dataDir = tempDir("lifecycle");
   mkdirSync(join(dataDir, "vaults", "v"), { recursive: true });
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   return {
