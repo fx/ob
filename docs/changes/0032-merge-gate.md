@@ -87,9 +87,9 @@ A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test
 ## Tasks
 
 - [x] One entry point: `check:static` and `check` scripts, the tools in `mise.toml`, `make build` and CI calling them; the version-equality test (Bun, Node and `obsidian-headless` across `mise.toml`, `package.json`, the Dockerfile and the workflows); cross-spawn to 7.1.1 so the audit passes; README and CONTRIBUTING follow.
-- [ ] One workflow: the jobs above, `timeout-minutes` on each, superseded pull-request runs cancelled, `persist-credentials: false`. Remove `docker.yml`, `release-please.yml`, the deploy half of `pages.yml`, and the path filters.
-  - [ ] Test of the gate's decision table: succeeded, failed, cancelled, left out by rule, left out for any other reason; and that `publish`, `release` and `deploy-site` do not run on a push to `main` whose `gate` failed.
-  - [ ] `test/docker.test.ts` starts the image, waits for `/healthz`, writes a note over REST, and finds it through search.
+- [x] One workflow: the jobs above, `timeout-minutes` on each, superseded pull-request runs cancelled, `persist-credentials: false`. Remove `docker.yml`, `release-please.yml`, the deploy half of `pages.yml`, and the path filters.
+  - [x] Test of the gate's decision table: succeeded, failed, cancelled, left out by rule, left out for any other reason; and that `publish`, `release` and `deploy-site` do not run on a push to `main` whose `gate` failed.
+  - [x] `test/docker.test.ts` starts the image, waits for `/healthz`, writes a note over REST, and finds it through search.
 - [ ] `.github/dependabot.yml` for `bun` (`/` and `/site`), `github-actions` and `docker`; `minimumReleaseAge` of 7 days in `bunfig.toml`.
 - [ ] Repository owner, by hand: a `RELEASE_PLEASE_TOKEN` secret (a fine-grained PAT limited to this repository's contents and pull requests; not a GitHub App installation token, which expires an hour after it is made), confirmed by a release pull request whose `gate` runs; then the ruleset on `main` (pull request required, `gate` required and up to date, no force push), squash title set to the pull request title, default workflow token read-only. Then prove it with a throwaway pull request that fails a test and cannot be merged.
 - [ ] Tracking: tick this list, set Status to complete, remove the **Planned** markers for this change in the Architecture and Landing Site specs, rewrite Architecture › Image build and CI for the new job and workflow names, sync `docs/index.yml` / `docs/index.md`.

@@ -4,8 +4,9 @@ This repo squash-merges every PR. The PR title becomes the single commit message
 on `main`, so PR titles MUST follow [Conventional Commits](https://www.conventionalcommits.org/).
 [release-please](https://github.com/googleapis/release-please) reads those
 commit messages to maintain a permanently-open release PR; merging that PR
-cuts a `vX.Y.Z` git tag, publishes a GitHub release, and triggers the Docker
-workflow to publish a versioned image. Per-commit titles inside a feature
+cuts a `vX.Y.Z` git tag and publishes a GitHub release, and the tag's CI run
+publishes a versioned image. CI's `title` job fails a PR whose title is not a
+Conventional Commit, and the `gate` check fails with it. Per-commit titles inside a feature
 branch can be free-form — only the squashed result feeds release-please.
 
 ## Before you open a PR

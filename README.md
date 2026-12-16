@@ -327,18 +327,19 @@ make image           # sudo docker build -t ob:dev .   (local sanity build)
 ### Releases and image publishing
 
 Releases and image publishing are fully automated — there is no
-`make image-push` ceremony any more. Every PR title that lands on `main`
-is a [Conventional Commit](CONTRIBUTING.md), which feeds two GitHub Actions
-workflows:
+`make image-push` ceremony any more. One GitHub Actions workflow,
+`.github/workflows/ci.yml`, checks every pull request, every push to `main`
+and every `vX.Y.Z` tag, and its `gate` job passes only when every check that
+applies passed. Nothing is published from a commit whose `gate` failed:
 
-- **Merge to `main` (non-docs paths)** → Docker workflow publishes
-  `ghcr.io/fx/ob:main` (rolling) and `ghcr.io/fx/ob:sha-<short>` (immutable).
-  Docs- and Markdown-only merges are skipped by the workflow's `paths-ignore`,
-  so they do not republish `:main` / `:sha-<short>`.
+- **Merge to `main`** → `publish` pushes the image that `image` built and
+  smoke-tested in the same run as `ghcr.io/fx/ob:main` (rolling) and
+  `ghcr.io/fx/ob:sha-<short>` (immutable). A merge that changes only docs or
+  the site builds no image and republishes nothing. `release` runs
+  release-please, and `deploy-site` deploys the landing site when it changed.
 - **Merge the release-please PR** → release-please cuts a `vX.Y.Z` git tag;
-  tag pushes are NOT path-filtered, so the Docker workflow always publishes
-  `ghcr.io/fx/ob:X.Y.Z`, `ghcr.io/fx/ob:X.Y`, `ghcr.io/fx/ob:X`, and updates
-  `ghcr.io/fx/ob:latest`.
+  the tag's own run leaves no job out and publishes `ghcr.io/fx/ob:X.Y.Z`,
+  `ghcr.io/fx/ob:X.Y`, `ghcr.io/fx/ob:X`, and updates `ghcr.io/fx/ob:latest`.
 
 Pinning guidance for consumers:
 
@@ -358,7 +359,7 @@ are not part of the release path.
 
 | Secret | Required | Purpose |
 |--------|----------|---------|
-| `RELEASE_PLEASE_TOKEN` | recommended | A user PAT or GitHub App token used by `release-please.yml`. The default `GITHUB_TOKEN` cannot trigger downstream `pull_request` / `push` workflows, so without this secret the release PR will not get CI and the `vX.Y.Z` tag release-please cuts will not trigger `docker.yml` (and therefore the semver image tags `:X.Y.Z` / `:X.Y` / `:X` / `:latest` will not be published). With it provisioned, the full chain is automated. The workflow falls back to `GITHUB_TOKEN` if the secret is unset, so `release-please.yml` will still maintain the release PR — just not chain into CI / Docker. |
+| `RELEASE_PLEASE_TOKEN` | yes | A fine-grained PAT limited to this repository's contents and pull requests, used by the `release` job of `ci.yml`. The default `GITHUB_TOKEN` cannot start other workflow runs, so a release PR or `vX.Y.Z` tag it created would never run CI, and the semver image tags `:X.Y.Z` / `:X.Y` / `:X` / `:latest` would never be published. There is no fallback: `release` fails when the secret is missing. A GitHub App installation token does not fit, because it expires an hour after it is made. |
 
 `bun run lint` runs Biome, oxlint, the ast-grep rules under `rules/`, the comment
 check and `hadolint Dockerfile`. The comment check, `bun run lint:comments`,
@@ -373,9 +374,15 @@ with mise activated or under `mise exec --`.
 
 ### Docker E2E test
 
-`test/docker.test.ts` builds the production image and runs `ob --help` +
-`id -u` against it. It is gated behind `DOCKER_E2E=1` so the default `bun
-test` suite skips it (no daemon required). To exercise it locally:
+`test/docker.test.ts` builds the production image, starts it with a stub `ob`
+first on its `PATH`, waits for `/healthz` and `/readyz`, writes a note over
+REST and finds it through search with the real embedding model, and checks
+`ob --help` and that the image runs as uid 1000. CI's `image` job runs it
+against the image it then publishes. It is gated behind `DOCKER_E2E=1` so the
+default `bun test` suite skips it (no daemon required). `OB_IMAGE_PREBUILT=1`
+uses an existing `ob:test` image instead of building one, `OB_E2E_MODELS`
+names a directory to keep the downloaded model in between runs, and
+`OB_DOCKER_SUDO=""` runs `docker` without `sudo`. To exercise it locally:
 
 ```bash
 sudo service docker start
