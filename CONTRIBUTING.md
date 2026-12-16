@@ -10,12 +10,14 @@ branch can be free-form — only the squashed result feeds release-please.
 
 ## Before you open a PR
 
-Install the pinned tools and run the same checks CI runs:
+Install the pinned tools and run the same checks CI runs. `mise install` does
+not put the tools on the `PATH`: run the commands through `mise exec --` as
+below, or activate mise in your shell (`mise activate`) and drop the prefix.
 
 ```bash
-mise install         # every tool at the version in mise.toml
-bun install
-bun run check        # or: make build
+mise install                    # every tool at the version in mise.toml
+mise exec -- bun install
+mise exec -- bun run check      # or: mise exec -- make build
 ```
 
 `bun run check` runs `bun run check:static` (lint, types, actionlint, zizmor,

@@ -291,10 +291,15 @@ version. `package.json` pins the npm dependencies (`@biomejs/biome`,
 base image digests; `test/tool-versions.test.ts` fails when any copy of a
 version differs from `mise.toml`. CI installs its tools from `mise.toml` too.
 
+`mise install` installs the tools but does not put them on the `PATH`. Either
+activate mise in your shell (`mise activate`, see the mise documentation), or
+run each command through `mise exec --` as below; the commands further down
+assume one of the two.
+
 ```bash
-mise install         # install every pinned tool
-bun install          # resolve deps from bun.lock
-bun run check        # everything CI checks, see below
+mise install                    # install every pinned tool
+mise exec -- bun install        # resolve deps from bun.lock
+mise exec -- bun run check      # everything CI checks, see below
 ```
 
 ### Quality gates
@@ -362,8 +367,9 @@ ast-grep's own ignore directive); see
 [Code Comments](docs/specs/architecture/index.md#code-comments) for what it
 covers and the few directives it allows. `bun run lint:workflows` runs
 actionlint and zizmor over `.github/` (zizmor reads `.github/zizmor.yml`), and
-`bun run audit` fails on any advisory of level high or above. `mise install`
-puts hadolint, actionlint, shellcheck and zizmor on the `PATH`.
+`bun run audit` fails on any advisory of level high or above. hadolint,
+actionlint, shellcheck and zizmor come from `mise install` and are found only
+with mise activated or under `mise exec --`.
 
 ### Docker E2E test
 
