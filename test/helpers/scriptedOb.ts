@@ -23,6 +23,7 @@ export interface ScriptedOb {
   readonly dir: string;
   plan(command: string, slug: string | null, steps: readonly string[]): void;
   invocations(): ScriptedInvocation[];
+  ready(): ScriptedInvocation[];
   pids(): number[];
   cleanup(): void;
 }
@@ -72,6 +73,9 @@ export function createScriptedOb(parent: string = tmpdir()): ScriptedOb {
         out.push({ pid, command, slug });
       }
       return out;
+    },
+    ready(): ScriptedInvocation[] {
+      return this.invocations().filter((i) => existsSync(join(dir, "ready", String(i.pid))));
     },
     pids,
     cleanup(): void {

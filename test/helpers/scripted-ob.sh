@@ -9,7 +9,7 @@ for arg in "$@"; do
 done
 slug="$(basename "${vault_path:-none}")"
 plan_dir="$OB_SCRIPT_PLAN"
-mkdir -p "$plan_dir/pids"
+mkdir -p "$plan_dir/pids" "$plan_dir/ready"
 printf '%s %s\n' "$command_name" "$slug" > "$plan_dir/pids/$$"
 plan_file="$plan_dir/plan.$command_name.$slug"
 if [ ! -f "$plan_file" ]; then plan_file="$plan_dir/plan.$command_name"; fi
@@ -24,6 +24,7 @@ if [ -f "$plan_file" ]; then
       ignore-term) trap '' TERM ;;
       term-exit=*) trap "exit ${step#term-exit=}" TERM ;;
       idle) while :; do sleep 0.05; done ;;
+      ready) : > "$plan_dir/ready/$$" ;;
       hang) exec sleep 3600 ;;
       grandchild)
         sleep 3600 &
@@ -39,6 +40,8 @@ if [ -f "$plan_file" ]; then
             exit 1
           fi
         fi
+        touch "$lock_file"
+        : > "$plan_dir/ready/$$"
         while :; do
           touch "$lock_file"
           sleep 0.1

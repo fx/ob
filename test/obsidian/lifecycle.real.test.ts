@@ -100,14 +100,17 @@ describe("one-shot commands against a scripted ob", () => {
 
   test("stop during a hung sync-status ends every child inside its budget", async () => {
     const ob = scripted();
-    ob.plan("sync-status", "b", ["ignore-term", "hang"]);
-    ob.plan("sync", null, ["ignore-term", "hang"]);
+    ob.plan("sync-status", "b", ["ignore-term", "ready", "hang"]);
+    ob.plan("sync", null, ["ignore-term", "ready", "hang"]);
     const sup = await start(config(["a", "b", "c"]), ob, { stopGraceMs: 500 });
     await waitUntil(
-      () => ob.invocations().some((i) => i.command === "sync-status" && i.slug === "b"),
-      "sync-status b",
+      () => ob.ready().some((i) => i.command === "sync-status" && i.slug === "b"),
+      "sync-status b ignoring SIGTERM",
     );
-    await waitUntil(() => sup.get("a")?.state === "running", "vault a running");
+    await waitUntil(
+      () => ob.ready().some((i) => i.command === "sync" && i.slug === "a"),
+      "sync a ignoring SIGTERM",
+    );
     const began = performance.now();
     await sup.stop();
     expect(performance.now() - began).toBeLessThan(2_500);
@@ -147,14 +150,13 @@ describe("a one-shot that exits 0 on the stop signal", () => {
     test(`${command} ended by stop is cancelled, not a success`, async () => {
       const ob = scripted();
       if (command === "sync-setup") ob.plan("sync-status", null, ["exit=1"]);
-      ob.plan(command, null, ["term-exit=0", "idle"]);
+      ob.plan(command, null, ["term-exit=0", "ready", "idle"]);
       const log = capture();
       const sup = await start(config(["v"]), ob, {}, log);
       await waitUntil(
-        () => ob.invocations().some((i) => i.command === command),
-        `${command} running`,
+        () => ob.ready().some((i) => i.command === command),
+        `${command} exiting 0 on SIGTERM`,
       );
-      await Bun.sleep(100);
       await sup.stop();
       const msgs = log.records().map((r) => r.msg);
       expect(msgs).not.toContain("vault already configured");
@@ -174,8 +176,7 @@ describe("the continuous child against a scripted ob", () => {
       childBackoff: { initialMs: 100, factor: 2, capMs: 60_000 },
       killLockDelayMs: 2_000,
     });
-    await waitUntil(() => sup.get("v")?.state === "running", "vault running");
-    await Bun.sleep(300);
+    await waitUntil(() => ob.ready().some((i) => i.command === "sync"), "lock held");
     const first = sup.get("v")?.pid ?? 0;
     process.kill(first, "SIGKILL");
     await waitUntil(
