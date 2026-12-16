@@ -82,6 +82,21 @@ function hostOwner(): string {
   return `${uid}:${gid}`;
 }
 
+async function returnOwner(): Promise<string> {
+  const raw = await mustDocker(["info", "--format", "{{json .SecurityOptions}}"]);
+  const options = JSON.parse(raw) as unknown;
+  const names = Array.isArray(options)
+    ? options.map((option) => /(?:^|,)name=([^,]+)/.exec(String(option))?.[1])
+    : [];
+  if (names.includes("rootless")) return "0:0";
+  if (names.includes("userns")) {
+    throw new Error(
+      "the docker daemon remaps user namespaces (userns-remap); the smoke test cannot hand the model directory back to you there, so run it against a rootful or rootless daemon",
+    );
+  }
+  return hostOwner();
+}
+
 async function chownModels(dir: string, owner: string): Promise<void> {
   await mustDocker([
     "run",
@@ -127,12 +142,14 @@ describe("docker image (DOCKER_E2E=1)", () => {
   let container = "";
   let base = "";
   let models = "";
+  let owner = "";
 
   beforeAll(async () => {
     if (!E2E_ENABLED) return;
     if (!PREBUILT) await mustDocker(["build", "-t", IMAGE_TAG, "."], BUILD_TIMEOUT_MS);
     const stub = stubOb();
     const path = await imagePath();
+    owner = await returnOwner();
     models = modelCache();
     await chownModels(models, IMAGE_OWNER);
     const id = await mustDocker([
@@ -163,7 +180,7 @@ describe("docker image (DOCKER_E2E=1)", () => {
       process.stderr.write(logs.stdout + logs.stderr);
       await docker(["rm", "--force", "--volumes", container]);
     }
-    if (models !== "") await chownModels(models, hostOwner());
+    if (models !== "") await chownModels(models, owner);
   }, 2 * RUN_TIMEOUT_MS);
 
   it.skipIf(!E2E_ENABLED)(
