@@ -115,3 +115,66 @@ describe("createLogger — defaults", () => {
     expect(Number.isNaN(Date.parse(parsed.ts as string))).toBe(false);
   });
 });
+
+describe("createLogger — values JSON cannot represent", () => {
+  test("a BigInt is written as text", () => {
+    const { log, lines } = captureLogger("trace");
+    log.info("big", { n: 12345678901234567890n, nested: { m: 1n } });
+    expect(lines[0]).toMatchObject({ n: "12345678901234567890", nested: { m: "1" } });
+  });
+
+  test("a cycle is written as text and the line is still emitted", () => {
+    const { log, lines } = captureLogger("trace");
+    const a: Record<string, unknown> = { name: "a" };
+    a.self = a;
+    const list: unknown[] = [1];
+    list.push(list);
+    log.warn("cycle", { a, list });
+    expect(lines[0]).toMatchObject({
+      msg: "cycle",
+      a: { name: "a", self: "[Circular]" },
+      list: [1, "[Circular]"],
+    });
+  });
+
+  test("an object referenced twice without a cycle is written twice", () => {
+    const { log, lines } = captureLogger("trace");
+    const shared = { k: 1 };
+    log.info("shared", { first: shared, second: { inner: shared } });
+    expect(lines[0]).toMatchObject({ first: { k: 1 }, second: { inner: { k: 1 } } });
+  });
+
+  test("an Error is written as its message", () => {
+    const { log, lines } = captureLogger("trace");
+    log.error("failed", { error: new TypeError("boom"), nested: { cause: new Error("inner") } });
+    expect(lines[0]).toMatchObject({ error: "boom", nested: { cause: "inner" } });
+  });
+
+  test("a field that throws while serialising still leaves one line", () => {
+    const { log, lines } = captureLogger("trace");
+    const hostile = {
+      toJSON(): never {
+        throw new Error("no json");
+      },
+    };
+    log.warn("hostile", { hostile });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toEqual({
+      ts: "2026-01-02T03:04:05.000Z",
+      level: "warn",
+      msg: "hostile",
+      logError: "fields could not be serialised: no json",
+    });
+  });
+
+  test("a non-Error thrown while serialising is stringified", () => {
+    const { log, lines } = captureLogger("trace");
+    const hostile = {
+      toJSON(): never {
+        throw "raw";
+      },
+    };
+    log.info("hostile", { hostile });
+    expect(lines[0]?.logError).toBe("fields could not be serialised: raw");
+  });
+});
