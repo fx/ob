@@ -143,6 +143,8 @@ export class AlreadyExistsError extends OBError {
 
 export const MAX_PATH_BYTES = 1024;
 
+export const MAX_SEGMENT_BYTES = 255;
+
 export function assertSafeRelativePath(path: string): string {
   if (typeof path !== "string" || path.length === 0) {
     throw new InvalidPathError(String(path), "must be a non-empty string");
@@ -167,6 +169,9 @@ export function assertSafeRelativePath(path: string): string {
     }
     if (seg.startsWith(".") && seg !== ".") {
       throw new InvalidPathError(path, `hidden segment "${seg}" not allowed`);
+    }
+    if (Buffer.byteLength(seg, "utf8") > MAX_SEGMENT_BYTES) {
+      throw new InvalidPathError(path, `a segment exceeds ${MAX_SEGMENT_BYTES} bytes`);
     }
   }
   return path;
