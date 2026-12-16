@@ -109,6 +109,23 @@ describe("changes", () => {
     expect(classify([""])).toEqual({ code: false, site: false });
   });
 
+  test("a rename listed as both its paths, as git diff --no-renames prints it, counts both", () => {
+    expect(classify(["docs/retired.ts", "src/retired.ts"])).toEqual({ code: true, site: false });
+    expect(classify(["docs/old.html", "site/old.html"])).toEqual({ code: false, site: true });
+    expect(classify(["docs/new.ts", "src/new.ts"])).toEqual({ code: true, site: false });
+  });
+
+  test("the changes job lists a rename as a deletion and an addition", () => {
+    const list = job("changes").steps?.find((s) => s.id === "list");
+    expect(list?.run).toContain('files=$(git diff --no-renames --name-only "$range")');
+    const diffs = Object.values(ci.jobs).flatMap((j) =>
+      (j.steps ?? []).flatMap((s) =>
+        typeof s.run === "string" ? [...s.run.matchAll(/git (?:diff|log|show)[^\n|;)]*/g)] : [],
+      ),
+    );
+    expect(diffs.map((m) => m[0]).filter((cmd) => !cmd.includes("--no-renames"))).toEqual([]);
+  });
+
   test("anything else is code, Markdown below the top level included", () => {
     expect(classify(["test/fixtures/vault/note.md"])).toEqual({ code: true, site: false });
     expect(classify([".gitignore"])).toEqual({ code: true, site: false });
@@ -261,6 +278,31 @@ describe("freshness from the compare API", () => {
     });
     expect(freshFromCompare(ahead("site/index.html"))).toEqual({ image: true, site: false });
     expect(freshFromCompare(ahead("src/server.ts"))).toEqual({ image: false, site: true });
+  });
+
+  test("a rename counts both its paths, so moving code or site files away still counts", () => {
+    const renamed = (previous: string, filename: string) => ({
+      status: "ahead",
+      files: [{ filename, previous_filename: previous, status: "renamed" }],
+    });
+    expect(freshFromCompare(renamed("src/retired.ts", "docs/retired.ts"))).toEqual({
+      image: false,
+      site: true,
+    });
+    expect(freshFromCompare(renamed("site/old.html", "docs/old.html"))).toEqual({
+      image: true,
+      site: false,
+    });
+    expect(freshFromCompare(renamed("docs/new.ts", "src/new.ts"))).toEqual({
+      image: false,
+      site: true,
+    });
+    expect(
+      freshFromCompare({
+        status: "ahead",
+        files: [{ filename: "docs/x.md", previous_filename: 7 }],
+      }),
+    ).toEqual(STALE);
   });
 
   test("main no longer contains the commit, or the answer is incomplete or malformed: stale", () => {

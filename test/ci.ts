@@ -34,7 +34,10 @@ export const COMPARE_FILE_CAP = 300;
 
 export interface Compare {
   readonly status?: unknown;
-  readonly files?: readonly { readonly filename?: unknown }[];
+  readonly files?: readonly {
+    readonly filename?: unknown;
+    readonly previous_filename?: unknown;
+  }[];
 }
 
 export function freshFromCompare(compare: Compare): Fresh {
@@ -42,7 +45,9 @@ export function freshFromCompare(compare: Compare): Fresh {
   if (compare.status !== "ahead") return STALE;
   const files = compare.files;
   if (files === undefined || files.length >= COMPARE_FILE_CAP) return STALE;
-  const names = files.map((f) => f.filename);
+  const names = files.flatMap((f) =>
+    f.previous_filename === undefined ? [f.filename] : [f.filename, f.previous_filename],
+  );
   if (!names.every((n): n is string => typeof n === "string")) return STALE;
   return fresh(names);
 }

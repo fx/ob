@@ -49,7 +49,7 @@ jobs:
           else
             range=""
           fi
-          if [ -n "$range" ] && files=$(git diff --name-only "$range"); then
+          if [ -n "$range" ] && files=$(git diff --no-renames --name-only "$range"); then
             printf '%s\n' "$files" | bun --no-env-file test/ci.ts changes >> "$GITHUB_OUTPUT"
           else
             bun --no-env-file test/ci.ts changes --all >> "$GITHUB_OUTPUT"
