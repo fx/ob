@@ -124,7 +124,7 @@ interface HeldInitialize {
   finish(): void;
 }
 
-function heldInitialize(app: Hono): HeldInitialize {
+function heldInitialize(app: Hono, signal?: AbortSignal): HeldInitialize {
   let push: ReadableStreamDefaultController<Uint8Array> | undefined;
   let pulled = (): void => undefined;
   const reading = new Promise<void>((resolve) => {
@@ -147,6 +147,7 @@ function heldInitialize(app: Hono): HeldInitialize {
       headers: { accept: ACCEPT, "content-type": "application/json" },
       body,
       duplex: "half",
+      ...(signal !== undefined && { signal }),
     } as RequestInit),
   );
   return {
@@ -254,20 +255,55 @@ describe("MCP session expiry", () => {
     expect(await status(h.app, sid)).toBe(404);
   });
 
-  test("a call whose client went away stops holding the session, and is answered when it ends", async () => {
+  test("a call whose client went away stops holding the session", async () => {
     const h = await harness("life-abort");
     const sid = await open(h.app);
     const abort = new AbortController();
     const running = search(h.app, sid, abort.signal);
     await waitFor(() => h.searchEntered() === 1);
     abort.abort();
+    expect((await running).status).toBe(499);
     h.advance(DAY);
     h.sweep();
-    const res = await running;
-    expect(res.status).toBe(404);
-    expect((await errorOf(res)).code).toBe(-32001);
+    expect(await status(h.app, sid)).toBe(404);
     h.releaseSearch();
   });
+
+  test("an aborted call is answered at once and lets go of its session while a stream keeps it open", async () => {
+    const h = await harness("life-abort-stream");
+    const sid = await open(h.app);
+    const get = await stream(h.app, sid);
+    for (let i = 1; i <= 3; i++) {
+      const abort = new AbortController();
+      const running = search(h.app, sid, abort.signal);
+      await waitFor(() => h.searchEntered() === i);
+      abort.abort();
+      const res = await running;
+      expect(res.status).toBe(499);
+      expect((await errorOf(res)).code).toBe(-32000);
+    }
+    h.advance(2 * DAY);
+    h.sweep();
+    expect(await status(h.app, sid)).toBe(200);
+    await get.body?.cancel();
+    h.advance(DAY);
+    h.sweep();
+    expect(await status(h.app, sid)).toBe(404);
+    h.releaseSearch();
+  }, 5_000);
+
+  test("a call whose client is gone before it is handled is answered at once", async () => {
+    const h = await harness("life-abort-early");
+    const sid = await open(h.app);
+    const abort = new AbortController();
+    abort.abort();
+    const res = await search(h.app, sid, abort.signal);
+    expect(res.status).toBe(499);
+    h.advance(DAY);
+    h.sweep();
+    expect(await status(h.app, sid)).toBe(404);
+    h.releaseSearch();
+  }, 5_000);
 });
 
 describe("MCP session cap", () => {
@@ -495,6 +531,18 @@ describe("MCP shutdown", () => {
     expect(get.status).toBe(404);
     expect(h.sweeping()).toBe(false);
   });
+
+  test("an initialize whose client goes away while its body arrives is answered at once and registers nothing", async () => {
+    const h = await harness("life-init-abort");
+    const abort = new AbortController();
+    const held = heldInitialize(h.app, abort.signal);
+    await held.reading;
+    abort.abort();
+    const res = await held.response;
+    expect(res.status).toBe(499);
+    expect(h.uuids()).toBe(0);
+    expect(h.sweeping()).toBe(false);
+  }, 5_000);
 
   test("an initialize still checking its scope root at shutdown is refused", async () => {
     const h = await harness("life-close-scope");
