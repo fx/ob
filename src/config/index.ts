@@ -1,3 +1,5 @@
+import { describeJsonPosition, jsonSyntaxErrorAt } from "./jsonSyntax.ts";
+
 export type EmbeddingProvider = "transformers" | "openai";
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 export type SyncMode = "bidirectional" | "pull-only" | "mirror-remote";
@@ -82,13 +84,17 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+const VAULT_KEYS: readonly string[] = ["name", "slug", "e2eePassword"];
+
 function parseVaults(raw: string): VaultConfig[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new ConfigError(`VAULTS_JSON is not valid JSON: ${msg}`);
+  } catch {
+    const at = jsonSyntaxErrorAt(raw) ?? raw.length;
+    throw new ConfigError(
+      `VAULTS_JSON is not valid JSON: syntax error at ${describeJsonPosition(raw, at)}`,
+    );
   }
 
   if (!Array.isArray(parsed) || parsed.length === 0) {
@@ -102,6 +108,13 @@ function parseVaults(raw: string): VaultConfig[] {
     const entry = parsed[i];
     if (!isPlainObject(entry)) {
       throw new ConfigError(`VAULTS_JSON[${i}] must be an object`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (!VAULT_KEYS.includes(key)) {
+        throw new ConfigError(
+          `VAULTS_JSON[${i}] has unknown key ${JSON.stringify(key)}; allowed keys are ${VAULT_KEYS.join(", ")}`,
+        );
+      }
     }
     const name = entry.name;
     if (typeof name !== "string" || name.trim() === "") {
@@ -347,7 +360,43 @@ export function loadSyncHealthConfig(env: Record<string, string | undefined>): S
   };
 }
 
-export function loadConfig(env: Record<string, string | undefined>): Config {
+const SYNC_CONFIG_VARIABLES: readonly string[] = [
+  "OB_SYNC_FILE_TYPES",
+  "OB_SYNC_EXCLUDED_FOLDERS",
+  "OB_SYNC_MODE",
+  "OB_SYNC_CONFLICT_STRATEGY",
+  "OB_SYNC_DEVICE_NAME",
+  "OB_SYNC_CONFIGS",
+];
+
+const KNOWN_SYNC_VARIABLES: readonly string[] = [
+  ...SYNC_CONFIG_VARIABLES,
+  "OB_SYNC_STALL_TIMEOUT_SECONDS",
+  "OB_SYNC_STALL_POLL_SECONDS",
+  "OB_SYNC_LOG_TAIL",
+  "OB_SYNC_MAX_CRASHES",
+  "OB_SYNC_MAX_STALL_KILLS",
+];
+
+export function withoutEmptyValues(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === "" && !SYNC_CONFIG_VARIABLES.includes(name)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
+export function unknownSyncVariables(env: Record<string, string | undefined>): string[] {
+  return Object.keys(env)
+    .filter((name) => name.startsWith("OB_SYNC_") && !KNOWN_SYNC_VARIABLES.includes(name))
+    .sort();
+}
+
+export function loadConfig(rawEnv: Record<string, string | undefined>): Config {
+  const env = withoutEmptyValues(rawEnv);
   const tokenRaw = env.OBSIDIAN_AUTH_TOKEN;
   const token =
     typeof tokenRaw === "string" && tokenRaw.trim() !== "" ? tokenRaw.trim() : undefined;

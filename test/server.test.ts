@@ -562,7 +562,7 @@ describe("main", () => {
     const env = new Proxy(
       {},
       {
-        get(): string {
+        ownKeys(): never {
           throw new TypeError("synthetic non-config error");
         },
       },
@@ -585,7 +585,7 @@ describe("main", () => {
     const env = new Proxy(
       {},
       {
-        get(): string {
+        ownKeys(): never {
           throw new TypeError("synthetic — not a string");
         },
       },
@@ -605,7 +605,7 @@ describe("main", () => {
     const env = new Proxy(
       {},
       {
-        get(): string {
+        ownKeys(): never {
           throw "raw string error";
         },
       },
@@ -933,6 +933,81 @@ describe("main", () => {
     expect(elapsed).toBeLessThan(2_000);
     expect(exitCode).toBe(1);
   }, 5_000);
+});
+
+describe("main — configuration strictness", () => {
+  function capturingLogger(lines: string[]): Logger {
+    return createLogger({ level: "trace", write: (l) => lines.push(l) });
+  }
+
+  test("an unknown OB_SYNC_ variable is logged as a warning and startup goes on", async () => {
+    const lines: string[] = [];
+    let supervisorStarted = false;
+    let exitCode: number | undefined;
+    await main(
+      {
+        OBSIDIAN_AUTH_TOKEN: TOKEN,
+        VAULTS_JSON: VAULTS,
+        OB_SYNC_MODDE: "pull-only",
+        OB_SYNC_MODE: "pull-only",
+        ...tmpEnv(),
+      },
+      (c) => {
+        exitCode = c;
+      },
+      capturingLogger(lines),
+      undefined,
+      async () => {
+        supervisorStarted = true;
+        throw new Error("stop here");
+      },
+    );
+    expect(supervisorStarted).toBe(true);
+    expect(exitCode).toBe(1);
+    const warnings = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.level === "warn");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({
+      msg: "unknown environment variable ignored",
+      variable: "OB_SYNC_MODDE",
+    });
+  });
+
+  test("no output of a failed start contains a password from a broken VAULTS_JSON", async () => {
+    const marker = "hunter2secret";
+    const broken = [
+      `[{"name":"v","e2eePassword":${marker}}]`,
+      `[{"name":"v","e2eePassword":"${marker}}]`,
+      `[{"name":"v","e2eePassword":"${marker}\\q"}]`,
+      `[{"name":"v","e2eePassword":["${marker}"]}]`,
+      `[{"name":"v","e2eePasword":"${marker}"}]`,
+    ];
+    for (const raw of broken) {
+      const lines: string[] = [];
+      let exitCode: number | undefined;
+      await main(
+        { OBSIDIAN_AUTH_TOKEN: TOKEN, VAULTS_JSON: raw, ...tmpEnv() },
+        (c) => {
+          exitCode = c;
+        },
+        capturingLogger(lines),
+      );
+      expect(exitCode).toBe(78);
+      expect(lines.length).toBeGreaterThan(0);
+      expect(lines.join("\n")).not.toContain(marker);
+    }
+  });
+
+  test("the unknown key's name reaches the startup error", async () => {
+    const lines: string[] = [];
+    await main(
+      { OBSIDIAN_AUTH_TOKEN: TOKEN, VAULTS_JSON: '[{"name":"v","e2eePasword":"x"}]', ...tmpEnv() },
+      () => undefined,
+      capturingLogger(lines),
+    );
+    expect(lines.join("\n")).toContain("e2eePasword");
+  });
 });
 
 describe("startServer — shutdown failure path", () => {

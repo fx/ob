@@ -1,4 +1,4 @@
-import { type Config, ConfigError, loadConfig } from "./config/index.ts";
+import { type Config, ConfigError, loadConfig, unknownSyncVariables } from "./config/index.ts";
 import { buildHttpApp } from "./http/index.ts";
 import { type Indexer, StoreDimensionMismatchError, startIndexer } from "./indexer/index.ts";
 import { type Logger, createLogger } from "./log.ts";
@@ -162,6 +162,9 @@ export async function main(
   }
 
   const logger = loggerOverride ?? createLogger({ level: cfg.logLevel });
+  for (const variable of unknownSyncVariables(env)) {
+    logger.warn("unknown environment variable ignored", { variable });
+  }
 
   let supervisor: Supervisor;
   try {
