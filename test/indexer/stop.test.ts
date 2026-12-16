@@ -6,7 +6,11 @@ import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import { scanVault } from "../../src/indexer/scanner.ts";
-import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
+import {
+  StoreDimensionMismatchError,
+  type VaultStore,
+  openVaultStore,
+} from "../../src/indexer/store.ts";
 import { startWatcher } from "../../src/indexer/watcher.ts";
 import { createLogger } from "../../src/log.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
@@ -112,3 +116,107 @@ test("stop during the initial scan ends it after the file in progress and closes
   expect(closed).toEqual(["v"]);
   expect(indexer.status("v")?.state).toBe("scanning");
 }, 20_000);
+
+test("a start that fails on a later vault rolls back the others without starting their scan", async () => {
+  const cfg = config();
+  mkdirSync(join(cfg.dataDir, "vaults", "w"), { recursive: true });
+  const twoVaults: Config = {
+    ...cfg,
+    vaults: [
+      { name: "v", slug: "v" },
+      { name: "w", slug: "w" },
+    ],
+  };
+  const events: string[] = [];
+  let scans = 0;
+  const open = trackedStore([]);
+  const failure = indexerFailure(
+    startIndexer(twoVaults, {
+      logger,
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, vault, dim) => {
+        if (vault.slug === "w") throw new StoreDimensionMismatchError(8, 4);
+        const store = await open(c, vault, dim);
+        return {
+          ...store,
+          fingerprints: async () => {
+            events.push("sweep");
+            await Bun.sleep(20);
+            return store.fingerprints();
+          },
+          close: async (): Promise<void> => {
+            events.push("close");
+            await store.close();
+          },
+        };
+      },
+      startWatcher: (root, onEvent, opts) =>
+        startWatcher(root, onEvent, { ...opts, watchImpl: neverReady }),
+      scanVault: async () => {
+        scans++;
+        return { scanned: 0, skipped: 0, errors: 0 };
+      },
+    }),
+  );
+  expect(await failure).toBe(new StoreDimensionMismatchError(8, 4).message);
+  await Bun.sleep(50);
+  expect(scans).toBe(0);
+  expect(events).toEqual(["sweep", "close"]);
+}, 20_000);
+
+test("rollback waits for a vault's startup work before closing its store", async () => {
+  const cfg = config();
+  mkdirSync(join(cfg.dataDir, "vaults", "w"), { recursive: true });
+  const twoVaults: Config = {
+    ...cfg,
+    vaults: [
+      { name: "v", slug: "v" },
+      { name: "w", slug: "w" },
+    ],
+  };
+  const events: string[] = [];
+  let sweeping!: () => void;
+  const inSweep = new Promise<void>((r) => {
+    sweeping = r;
+  });
+  const open = trackedStore([]);
+  const failure = indexerFailure(
+    startIndexer(twoVaults, {
+      logger,
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, vault, dim) => {
+        if (vault.slug === "w") {
+          await inSweep;
+          throw new StoreDimensionMismatchError(8, 4);
+        }
+        const store = await open(c, vault, dim);
+        return {
+          ...store,
+          fingerprints: async () => {
+            events.push("sweep");
+            sweeping();
+            await Bun.sleep(50);
+            events.push("sweep done");
+            return store.fingerprints();
+          },
+          close: async (): Promise<void> => {
+            events.push("close");
+            await store.close();
+          },
+        };
+      },
+      scanVault: async () => ({ scanned: 0, skipped: 0, errors: 0 }),
+    }),
+  );
+  expect(await failure).toBe(new StoreDimensionMismatchError(8, 4).message);
+  expect(events).toEqual(["sweep", "sweep done", "sweep", "sweep done", "close"]);
+}, 20_000);
+
+async function indexerFailure(start: Promise<unknown>): Promise<string> {
+  try {
+    await start;
+    return "started";
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
