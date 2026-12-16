@@ -239,6 +239,16 @@ describe("move link scan: same results as the previous algorithm", () => {
       ["![i](img/p.png)", "a/n.md", "b/n.md", { "a/n.md": "b/n.md" }, ["a/n.md", "a/img/p.png"]],
       ["`[` [t](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
       ["[`x`](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
+      ["```\n[\n```\n[x](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
+      ["    [\n\n[x](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
+      ["```\n]\n```\n[x](old.md)", "n.md", "n.md", { "old.md": "new.md" }, ["old.md", "n.md"]],
+      [
+        "```\n[x\n```\n](old.md) [y](old.md)",
+        "n.md",
+        "n.md",
+        { "old.md": "new.md" },
+        ["old.md", "n.md"],
+      ],
     ];
     for (const [note, s0, s1, moveObj, files] of cases) {
       const moves = new Map(Object.entries(moveObj));
@@ -249,6 +259,98 @@ describe("move link scan: same results as the previous algorithm", () => {
         previousPlanRewrite(note, s0, s1, input),
       ]);
     }
+  });
+});
+
+describe("move link scan: code never hides a link from the first pass", () => {
+  const noise = fc
+    .array(
+      fc.constantFrom(
+        "[",
+        "]",
+        "](",
+        "[[",
+        "]]",
+        "`",
+        "<",
+        ">",
+        "\\",
+        "(",
+        ")",
+        '"',
+        "'",
+        "!",
+        "#",
+        "|",
+        " ",
+        "x",
+        "old",
+        ".md",
+        "<!--",
+        "-->",
+      ),
+      { maxLength: 8 },
+    )
+    .map((parts) => parts.join(""));
+
+  const code = fc.oneof(
+    noise.map((n) => `\n\`\`\`\n${n}\n\`\`\`\n`),
+    noise.map((n) => `\n~~~\n${n}\n~~~\n`),
+    noise.map((n) => `\`${n.replace(/`/g, () => "")}\``),
+    noise.map((n) => `\`\`${n}\`\``),
+    noise.map((n) => `\n\n    ${n}\n\n`),
+    noise.map((n) => `\n- item\n\n      ${n}\n`),
+  );
+
+  const link = fc.constantFrom(
+    "[x](old.md)",
+    "[[old]]",
+    "![[old|al]]",
+    "![i](<old.md>)",
+    '[t](old.md "ti")',
+    "[a [b] c](old.md)",
+    "[t](./old.md#h)",
+  );
+
+  const labelled = fc
+    .tuple(
+      code,
+      fc.constantFrom("[t", "[", "![a ", "[[x]] ["),
+      fc.constantFrom("](old.md)", "](<old.md>)"),
+    )
+    .map(([c, open, close]) => `${open}${c}${close}`);
+
+  const note = fc
+    .array(fc.oneof(link, labelled, code, noise, fc.constantFrom(" ", "\n", "\n\n")), {
+      maxLength: 12,
+    })
+    .map((parts) => parts.join(""));
+
+  const key = (l: { kind: string; start: number; end: number; linkpath: string }): string =>
+    `${l.kind}:${l.start}:${l.end}:${l.linkpath}`;
+
+  test("every link the full scan reports is a first-pass candidate, and its note is parsed and rewritten", () => {
+    const files = ["old.md", "n.md"];
+    const moves = new Map([["old.md", "archive/new.md"]]);
+    fc.assert(
+      fc.property(note, (text) => {
+        const candidates = linkCandidates(text).map(key);
+        for (const l of findLinks(text))
+          expect([text, candidates.includes(key(l))]).toEqual([text, true]);
+        let parsed = 0;
+        const input = {
+          moves,
+          before: buildFileIndex(files),
+          after: buildFileIndex(["archive/new.md", "n.md"]),
+          onParse: () => void parsed++,
+        };
+        const plan = planRewrite(text, "n.md", "n.md", input);
+        const previous = previousPlanRewrite(text, "n.md", "n.md", input);
+        expect([text, plan]).toEqual([text, previous]);
+        if (previous !== null) expect([text, parsed]).toEqual([text, 1]);
+      }),
+      { numRuns: 3000 },
+    );
   });
 });
 
