@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
 import {
@@ -7,6 +7,7 @@ import {
   checkModule,
   moduleScore,
   readModules,
+  runWithScratch,
   unassignedFiles,
   unmatchedTests,
 } from "./mutation.ts";
@@ -126,5 +127,52 @@ describe("mutation score", () => {
       ok: false,
       message: "x: the report has no mutant in it",
     });
+  });
+});
+
+describe("runWithScratch", () => {
+  const LEAVE_AND_DIE = [
+    'const { chmodSync, mkdirSync, writeFileSync } = require("node:fs");',
+    "const scratch = process.env.OB_MUTATION_SCRATCH;",
+    'mkdirSync(scratch + "/run-1/fixture/locked", { recursive: true });',
+    'writeFileSync(scratch + "/run-1/fixture/planted.test.ts", "x");',
+    'chmodSync(scratch + "/run-1/fixture/locked", 0);',
+    "writeFileSync(process.env.OUT, scratch);",
+    'process.kill(process.pid, "SIGKILL");',
+  ].join("\n");
+
+  test("removes the scratch and what a SIGKILLed child left in it", () => {
+    const out = join(tempDir("mutation-out"), "scratch");
+    const code = runWithScratch([process.execPath, "--no-env-file", "-e", LEAVE_AND_DIE], ROOT, {
+      OUT: out,
+    });
+    const scratch = readFileSync(out, "utf8");
+    expect(scratch).not.toBe("");
+    expect(code).toBe(1);
+    expect(existsSync(scratch)).toBe(false);
+  });
+
+  test("hands the child an existing scratch and returns its exit code", () => {
+    const out = join(tempDir("mutation-out"), "seen");
+    const script = [
+      'const { existsSync, writeFileSync } = require("node:fs");',
+      "writeFileSync(process.env.OUT, String(existsSync(process.env.OB_MUTATION_SCRATCH)));",
+      "process.exit(3);",
+    ].join("\n");
+    const code = runWithScratch([process.execPath, "--no-env-file", "-e", script], ROOT, {
+      OUT: out,
+    });
+    expect(code).toBe(3);
+    expect(readFileSync(out, "utf8")).toBe("true");
+  });
+
+  test("the Stryker command makes each run's directory inside the scratch", () => {
+    const config = JSON.parse(readFileSync(join(ROOT, "stryker.config.json"), "utf8")) as {
+      commandRunner: { command: string };
+    };
+    expect(config.commandRunner.command).toStartWith(
+      'tmp=$(TMPDIR="${OB_MUTATION_SCRATCH:-${TMPDIR:-/tmp}}" mktemp -d) && ',
+    );
+    expect(config.commandRunner.command).toEndWith('rm -rf "$tmp"; exit $rc');
   });
 });

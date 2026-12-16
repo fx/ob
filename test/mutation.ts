@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { removeTempDir, tempDir } from "./helpers/tmp.ts";
 
 export interface MutationModule {
   readonly mutate: readonly string[];
@@ -106,6 +107,25 @@ export function checkModule(
   return { ok: true, message: summary };
 }
 
+export function runWithScratch(
+  cmd: readonly string[],
+  cwd: string,
+  env: Record<string, string | undefined>,
+): number {
+  const scratch = tempDir("mutation");
+  try {
+    const proc = Bun.spawnSync([...cmd], {
+      cwd,
+      env: { ...env, OB_MUTATION_SCRATCH: scratch },
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    return proc.exitCode ?? 1;
+  } finally {
+    removeTempDir(scratch);
+  }
+}
+
 function moduleNamed(modules: Record<string, MutationModule>, name: string | undefined) {
   const mod = name === undefined ? undefined : modules[name];
   if (name === undefined || mod === undefined) {
@@ -134,16 +154,12 @@ function main(argv: readonly string[]): void {
   if (command === "run" || command === "check") {
     const { name, mod } = moduleNamed(modules, arg);
     if (command === "run") {
-      const proc = Bun.spawnSync(
+      const code = runWithScratch(
         [join(root, "node_modules/.bin/stryker"), "run", "--mutate", mod.mutate.join(","), ...rest],
-        {
-          cwd: root,
-          env: { ...process.env, OB_MUTATION_TESTS: mod.tests.join(" ") },
-          stdout: "inherit",
-          stderr: "inherit",
-        },
+        root,
+        { ...process.env, OB_MUTATION_TESTS: mod.tests.join(" ") },
       );
-      if (proc.exitCode !== 0) process.exit(proc.exitCode ?? 1);
+      if (code !== 0) process.exit(code);
     }
     const reportPath =
       command === "check" && rest[0] !== undefined

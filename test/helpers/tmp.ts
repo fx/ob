@@ -20,15 +20,17 @@ function unlock(dir: string): void {
   } catch {}
 }
 
-export function removeTempDirs(): void {
-  for (const dir of made.splice(0).reverse()) {
-    try {
-      rmSync(dir, { recursive: true, force: true });
-    } catch {
-      unlock(dir);
-      rmSync(dir, { recursive: true, force: true });
-    }
+export function removeTempDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    unlock(dir);
+    rmSync(dir, { recursive: true, force: true });
   }
+}
+
+export function removeTempDirs(): void {
+  for (const dir of made.splice(0).reverse()) removeTempDir(dir);
 }
 
 const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
