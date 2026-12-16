@@ -97,7 +97,7 @@ export interface AppendFileResult {
 export interface PatchEditInput {
   readonly old: string;
   readonly new: string;
-  readonly replaceAll?: boolean;
+  readonly replaceAll?: boolean | undefined;
 }
 
 export interface PatchFileBody {

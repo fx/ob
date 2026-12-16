@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHttpService } from "../../src/http/index.ts";
 import { createLogger } from "../../src/log.ts";

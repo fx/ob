@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "bun": ">=1.1.0"
+    "bun": "1.4.4"
   },
   "scripts": {
     "dev": "bun --watch src/server.ts",
@@ -42,10 +42,10 @@
     "@ast-grep/cli": "0.51.4",
     "@biomejs/biome": "1.9.4",
     "@stryker-mutator/core": "10.1.1",
-    "@types/bun": "1.1.14",
+    "@types/bun": "1.4.4",
     "@types/js-yaml": "3.12.10",
     "fast-check": "4.11.0",
-    "typescript": "5.7.2"
+    "typescript": "7.0.2"
   },
   "overrides": {
     "adm-zip": "0.6.1",

@@ -14,7 +14,10 @@ export const OPENAI_BACKOFF = {
 } as const;
 
 export interface OpenAIDeps {
-  readonly fetch?: typeof fetch;
+  readonly fetch?: (
+    url: string,
+    init: RequestInit,
+  ) => Promise<Pick<Response, "ok" | "status" | "text">>;
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly timeoutMs?: number;
 }
