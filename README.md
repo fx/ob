@@ -338,7 +338,8 @@ applies passed. Nothing is published from a commit whose `gate` failed:
   the site builds no image and republishes nothing. `release` runs
   release-please, and `deploy-site` deploys the landing site when it changed.
 - **Merge the release-please PR** → release-please cuts a `vX.Y.Z` git tag;
-  the tag's own run leaves no job out and publishes `ghcr.io/fx/ob:X.Y.Z`,
+  the tag's own run runs every job that applies to a tag (all but the
+  pull-request `title` check) and publishes `ghcr.io/fx/ob:X.Y.Z`,
   `ghcr.io/fx/ob:X.Y`, `ghcr.io/fx/ob:X`, and updates `ghcr.io/fx/ob:latest`.
 
 Pinning guidance for consumers:
