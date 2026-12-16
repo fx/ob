@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { nextMacrotask } from "../helpers/wait.ts";
 
 describe("withPathLock", () => {
   test("nextWaiter resolves when a caller queues behind a held lock, not when one takes it free", async () => {
@@ -36,7 +37,7 @@ describe("withPathLock", () => {
     const tasks = Array.from({ length: 5 }, (_v, i) =>
       withPathLock("k", async () => {
         order.push(i);
-        await new Promise<void>((r) => setTimeout(r, 5));
+        await nextMacrotask();
         order.push(i + 100);
       }),
     );
@@ -54,7 +55,7 @@ describe("withPathLock", () => {
       withPathLock(k, async () => {
         inFlight.add(k);
         if (inFlight.size > 1) observedConcurrent = true;
-        await new Promise<void>((r) => setTimeout(r, 5));
+        await nextMacrotask();
         inFlight.delete(k);
       }),
     );
@@ -108,13 +109,15 @@ describe("withPathLocks", () => {
           release = r;
         }),
     );
+    const bothQueued = nextWaiter("b");
     const both = withPathLocks(["c", "b", "a", "a"], async () => {
       order.push("in");
     });
+    const aQueued = nextWaiter("a");
     const onA = withPathLock("a", async () => {
       order.push("a");
     });
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.all([bothQueued, aQueued]);
     expect(order).toEqual([]);
     release();
     await Promise.all([holdB, both, onA]);
@@ -125,7 +128,7 @@ describe("withPathLocks", () => {
     const { withPathLocks } = await import("../../src/vault/lock.ts");
     const runs = Array.from({ length: 10 }, (_v, i) =>
       withPathLocks(i % 2 === 0 ? ["x", "y"] : ["y", "x"], async () => {
-        await new Promise((r) => setTimeout(r, 1));
+        await nextMacrotask();
         return i;
       }),
     );

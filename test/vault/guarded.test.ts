@@ -10,7 +10,7 @@ import {
   dropUnlessIndexable,
   guardedRead,
 } from "../../src/vault/guarded.ts";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { type VaultPath, vaultPath } from "../../src/vault/path.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { guardAt, makeVaultFixture } from "./helpers.ts";
@@ -250,16 +250,17 @@ describe("drop guard", () => {
   test("runs the check and the drop under the path's write lock", async () => {
     const fx = makeVaultFixture();
     let release!: () => void;
+    const key = pathLockKey(fx.root, vaultPath("x.md"));
     const held = withPathLock(
-      pathLockKey(fx.root, vaultPath("x.md")),
+      key,
       () =>
         new Promise<void>((r) => {
           release = r;
         }),
     );
+    const queued = nextWaiter(key);
     const guarded = dropGuarded(fx.deps, fx.slug, vaultPath("x.md"));
-    await Promise.resolve();
-    await new Promise((r) => setTimeout(r, 5));
+    await queued;
     expect(fx.calls.isIndexable).toEqual([]);
     release();
     await Promise.all([held, guarded]);

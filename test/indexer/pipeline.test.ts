@@ -10,6 +10,7 @@ import { type StoreRow, type VaultStore, openVaultStore } from "../../src/indexe
 import { type Logger, createLogger } from "../../src/log.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
+import { simulatedLatency } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -897,7 +898,7 @@ describe("per-path serialisation (LDKd)", () => {
       embedder: {
         dim: 4,
         async embed(texts) {
-          await new Promise((r) => setTimeout(r, 20));
+          await simulatedLatency(20);
           return texts.map((t) => Float32Array.from([t.length, 0, 0, 0]));
         },
       },
@@ -1372,11 +1373,8 @@ describe("markStopped (LDKr)", () => {
         embedder: fakeEmbedder(4),
         logger: silent(),
       });
-      const raced = await Promise.race([
-        Promise.all([bare.upsert(fifo, "f.md"), rooted.upsert(fifo, "f.md")]),
-        new Promise<"blocked">((r) => setTimeout(() => r("blocked"), 2000)),
-      ]);
-      expect(raced).toEqual([{ indexed: false }, { indexed: false }]);
+      const results = await Promise.all([bare.upsert(fifo, "f.md"), rooted.upsert(fifo, "f.md")]);
+      expect(results).toEqual([{ indexed: false }, { indexed: false }]);
       await expect(readRegularNoFollow(fifo)).rejects.toBeDefined();
       store.close();
     });

@@ -26,6 +26,7 @@ import { vaultPath } from "../../src/vault/path.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -535,16 +536,10 @@ describe("startIndexer round-trip", () => {
     cleanup.push(() => stopWhenSettled(indexer, ["v"]));
     await waitFor(() => indexer.status("v")?.state === "ready");
     let observedPending = false;
-    const sampler = (async (): Promise<void> => {
-      for (let i = 0; i < 200; i++) {
-        const s = indexer.status("v");
-        if (s !== null && s.pending > 0) {
-          observedPending = true;
-          return;
-        }
-        await new Promise<void>((r) => setTimeout(r, 10));
-      }
-    })();
+    const sampler = waitFor(() => {
+      observedPending = (indexer.status("v")?.pending ?? 0) > 0;
+      return observedPending;
+    }, 2_000);
     writeFileSync(join(root, "live.md"), "# Live\n\nbody");
     await sampler;
     await waitFor(async () => {
@@ -907,10 +902,7 @@ describe("startIndexer round-trip", () => {
           return fakeStore(vault.slug);
         },
         startWatcher: () => ({
-          ready: () =>
-            new Promise<void>((r) => {
-              setTimeout(r, 5);
-            }),
+          ready: () => simulatedLatency(5),
           lastError: () => null,
           stop: async () => {
             firstWatcherStopped = true;
@@ -1046,18 +1038,4 @@ describe("startIndexer round-trip", () => {
 
 async function waitForRoot(indexer: import("../../src/indexer/index.ts").Indexer): Promise<void> {
   await waitFor(() => indexer.list().every((s) => s.state === "ready" || s.state === "failed"));
-}
-
-async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 10_000,
-  pollMs = 25,
-): Promise<void> {
-  const start = Date.now();
-  while (true) {
-    const ok = await predicate();
-    if (ok) return;
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, pollMs));
-  }
 }

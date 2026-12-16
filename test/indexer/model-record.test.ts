@@ -28,6 +28,7 @@ import { type Logger, createLogger } from "../../src/log.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { quietPeriod, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -61,14 +62,6 @@ afterEach(async () => {
     if (f !== undefined) await f();
   }
 });
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
-}
 
 function row(path: string, dim: number): StoreRow {
   return {
@@ -579,7 +572,7 @@ describe("startIndexer with the embedding-model record", () => {
     } catch (e) {
       err = e;
     }
-    await new Promise<void>((r) => setTimeout(r, 300));
+    await quietPeriod(300);
     expect(err).toBeInstanceOf(StoreDimensionMismatchError);
     expect((err as Error).message).toContain("table=4 provider=8");
     expect(await tableNames(dataDir)).toEqual(["old"]);

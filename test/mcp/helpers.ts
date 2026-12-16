@@ -16,6 +16,9 @@ import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
+
+export { waitFor };
 
 function silent(): Logger {
   return {
@@ -157,19 +160,6 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
         : { parsed: JSON.parse(text) };
     },
   };
-}
-
-export async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 5000,
-  pollMs = 25,
-): Promise<void> {
-  const start = Date.now();
-  while (true) {
-    if (await predicate()) return;
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, pollMs));
-  }
 }
 
 export function serverFor(fx: McpFixture): ReturnType<typeof buildMcpServer> {

@@ -23,7 +23,7 @@ import {
 } from "../../src/errors.ts";
 import { type VaultServiceDeps, patchFile, writeFile } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
-import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { PostPublicationError } from "../../src/vault/publish.ts";
@@ -1169,11 +1169,12 @@ describe("movePath: concurrency", () => {
     let patch: Promise<unknown> | undefined;
     const deps = stepping(fx, async (site) => {
       if (site !== "move.link") return;
+      const queued = nextWaiter(pathLockKey(fx.root, vaultPath("a.md")));
       patch = patchFile(fx.deps, fx.slug, "a.md", { edits: [{ old: "alpha", new: "beta" }] }).then(
         () => order.push("patch"),
         (e: unknown) => order.push(`patch:${(e as Error).name}`),
       );
-      await new Promise((r) => setTimeout(r, 20));
+      await queued;
       order.push("move-publishing");
       release();
     });
@@ -1210,18 +1211,20 @@ describe("movePath: concurrency", () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md", "A");
     let release!: () => void;
+    const key = pathLockKey(fx.root, vaultPath("a.md"));
     const held = withPathLock(
-      pathLockKey(fx.root, vaultPath("a.md")),
+      key,
       () =>
         new Promise<void>((r) => {
           release = r;
         }),
     );
+    const queued = nextWaiter(key);
     let done = false;
     const mv = movePath(fx.deps, fx.slug, "./a.md", { destination: "b.md" }).then(() => {
       done = true;
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await queued;
     expect(done).toBe(false);
     release();
     await Promise.all([held, mv]);

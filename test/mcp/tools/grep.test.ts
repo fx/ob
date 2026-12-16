@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolDefinition } from "../../../src/mcp/tool.ts";
 import { isTextPath } from "../../../src/vault/contentType.ts";
-import { GREP_TIME_BUDGET_MS, grepSlots } from "../../../src/vault/grep.ts";
+import { GREP_MAX_CONCURRENT, GREP_TIME_BUDGET_MS, grepSlots } from "../../../src/vault/grep.ts";
+import { waitFor } from "../../helpers/wait.ts";
 import { type McpFixture, makeMcpFixture } from "../helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -170,7 +171,7 @@ describe("grep", () => {
     const ctl = new AbortController();
     const started = performance.now();
     const pending = t.call({ vault: "v", pattern: "(a+)+$", regex: true }, { signal: ctl.signal });
-    await Bun.sleep(100);
+    await waitFor(() => grepSlots.available < GREP_MAX_CONCURRENT);
     ctl.abort();
     const r = (await pending) as { content: readonly { text: string }[] };
     expect(performance.now() - started).toBeLessThan(2_500);

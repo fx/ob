@@ -21,6 +21,7 @@ import {
 } from "../../src/indexer/scanner.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
+import { simulatedLatency } from "../helpers/wait.ts";
 
 function tmpRoot(): string {
   return tempDir("scanner-test");
@@ -293,7 +294,7 @@ describe("scanVault", () => {
       async (file) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((r) => setTimeout(r, 5));
+        await simulatedLatency(5);
         seen.push(file.relPath);
         inFlight--;
       },
@@ -312,7 +313,7 @@ describe("scanVault", () => {
     await scanVault(root, async () => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((r) => setTimeout(r, 5));
+      await simulatedLatency(5);
       inFlight--;
     });
     expect(maxInFlight).toBeLessThanOrEqual(4);

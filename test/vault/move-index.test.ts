@@ -9,24 +9,18 @@ import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";
 import { copyPath } from "../../src/vault/copy.ts";
 import { type VaultServiceDeps, appendFile, patchFile, writeFile } from "../../src/vault/files.ts";
+import { nextWaiter, pathLockKey } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
 
 const DIM = 4;
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   while (cleanup.length > 0) await cleanup.pop()?.();
 });
-
-async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
-}
 
 interface ControlledEmbedder extends Embedder {
   texts: string[];
@@ -186,11 +180,12 @@ describe("reindexes run under the path's lock", () => {
           ? movePath(fx.deps, "v", "a.md", { destination: "b.md", updateLinks: false })
           : copyPath(fx.deps, "v", "a.md", { destination: "b.md" });
       await fx.embedder.held;
+      const putQueued = nextWaiter(pathLockKey(fx.root, vaultPath("b.md")));
       const putDone = writeFile(fx.deps, "v", "b.md", {
         kind: "markdown",
         content: "# B\n\nFRESH-CONTENT",
       });
-      await new Promise((r) => setTimeout(r, 30));
+      await putQueued;
       fx.embedder.release();
       await done;
       expect((await putDone).indexed).toBe(true);

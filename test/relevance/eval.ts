@@ -7,6 +7,7 @@ import { startIndexer } from "../../src/indexer/index.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
 
 export interface EvalQuery {
   readonly query: string;
@@ -126,14 +127,6 @@ function makeConfig(dataDir: string): Config {
     syncWatchdog: TEST_WATCHDOG_OFF,
     syncHealth: TEST_SYNC_HEALTH,
   };
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, 25));
-  }
 }
 
 export async function runEval(

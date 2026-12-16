@@ -17,6 +17,7 @@ import {
 import { type Logger, createLogger } from "../../src/log.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { quietPeriod, simulatedLatency, waitFor } from "../helpers/wait.ts";
 
 const DIM = 16;
 
@@ -95,18 +96,6 @@ function tableDir(dataDir: string, slug: string): string {
   return join(dataDir, "lancedb", `${slug}.lance`);
 }
 
-async function waitFor(
-  predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 15_000,
-  pollMs = 25,
-): Promise<void> {
-  const start = Date.now();
-  while (!(await predicate())) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
-    await new Promise<void>((r) => setTimeout(r, pollMs));
-  }
-}
-
 type Optimize = lancedb.Table["optimize"];
 
 function optimizeSpy(
@@ -164,7 +153,7 @@ describe("store upkeep", () => {
     let maxFiles = 0;
     let maxVersions = 0;
     for (let gen = 0; gen < 200; gen++) {
-      const paced = new Promise<void>((r) => setTimeout(r, 20));
+      const paced = simulatedLatency(20);
       await store.upsert("note.md", noteRows("note.md", 10, gen));
       if ((gen + 1) % UPKEEP_COMMIT_INTERVAL === 0) {
         const expected = ((gen + 1) / UPKEEP_COMMIT_INTERVAL) * 2;
@@ -339,7 +328,7 @@ describe("store upkeep", () => {
     for (let gen = 0; gen < UPKEEP_COMMIT_INTERVAL - 1; gen++) {
       await store.drop(`gone-${gen}.md`);
     }
-    await new Promise<void>((r) => setTimeout(r, 100));
+    await quietPeriod(100);
     expect(calls()).toBe(1);
     await store.upsert("note.md", noteRows("note.md", 2, 999));
     await waitFor(() => calls() >= 3);
@@ -365,7 +354,7 @@ describe("store upkeep", () => {
     const closing = Promise.resolve(store.close()).then(() => {
       closed = true;
     });
-    await new Promise<void>((r) => setTimeout(r, 50));
+    await quietPeriod(50);
     expect(closed).toBe(false);
     release();
     await running;

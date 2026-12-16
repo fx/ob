@@ -11,6 +11,7 @@ import {
   buildMcpRoutes,
   unrefSweepScheduler,
 } from "../../src/mcp/index.ts";
+import { quietPeriod } from "../helpers/wait.ts";
 import { makeMcpFixture, waitFor } from "./helpers.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -757,7 +758,7 @@ describe("MCP shutdown", () => {
     await waitFor(() => runs >= 2);
     stop();
     const settled = runs;
-    await Bun.sleep(5);
+    await quietPeriod(5);
     expect(runs).toBe(settled);
   });
 });

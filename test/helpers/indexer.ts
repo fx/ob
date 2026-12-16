@@ -1,4 +1,5 @@
 import type { Indexer } from "../../src/indexer/index.ts";
+import { waitFor } from "./wait.ts";
 
 export async function stopWhenSettled(
   indexer: Indexer,
@@ -11,8 +12,6 @@ export async function stopWhenSettled(
       return state === undefined || state === "ready" || state === "failed";
     });
   const deadline = Date.now() + timeoutMs;
-  while (!settled() && Date.now() < deadline) {
-    await new Promise<void>((r) => setTimeout(r, 10));
-  }
+  await waitFor(() => settled() || Date.now() > deadline, timeoutMs + 1_000);
   await indexer.stop();
 }

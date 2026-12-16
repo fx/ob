@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GrepResponse } from "../../src/schemas/index.ts";
-import { GREP_TIME_BUDGET_MS, grepSlots } from "../../src/vault/grep.ts";
+import { GREP_MAX_CONCURRENT, GREP_TIME_BUDGET_MS, grepSlots } from "../../src/vault/grep.ts";
+import { waitFor } from "../helpers/wait.ts";
 import { type HttpFixture, makeHttpFixture } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -170,7 +171,7 @@ describe("POST /v1/vaults/:slug/grep", () => {
         ...r,
         at: performance.now() - started,
       }));
-      await Bun.sleep(200);
+      await waitFor(() => grepSlots.available < GREP_MAX_CONCURRENT);
       const healthStart = performance.now();
       const health = await fx.app.request("/healthz");
       const healthMs = performance.now() - healthStart;
@@ -228,7 +229,7 @@ describe("POST /v1/vaults/:slug/grep", () => {
     const ctl = new AbortController();
     const started = performance.now();
     const grepping = post(fx, { pattern: "(a+)+$", regex: true }, { signal: ctl.signal });
-    await Bun.sleep(100);
+    await waitFor(() => grepSlots.available < GREP_MAX_CONCURRENT);
     ctl.abort();
     const r = await grepping;
     expect(performance.now() - started).toBeLessThan(GREP_TIME_BUDGET_MS / 2);

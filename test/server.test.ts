@@ -209,7 +209,7 @@ describe("withTimeout", () => {
   });
 
   test("rejects with provided message when slow", async () => {
-    const slow = new Promise<number>((resolve) => setTimeout(() => resolve(1), 50));
+    const slow = new Promise<number>(() => undefined);
     let err: unknown;
     try {
       await withTimeout(slow, 5, "timed out");
