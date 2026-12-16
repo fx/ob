@@ -25,6 +25,10 @@ export function classify(files: readonly string[]): Changes {
   return { code, site };
 }
 
+export function changedFiles(nulSeparated: string): string[] {
+  return nulSeparated.split("\0").filter((file) => file !== "");
+}
+
 export interface Fresh {
   readonly image: boolean;
   readonly site: boolean;
@@ -39,8 +43,10 @@ export const STALE: Fresh = { image: false, site: false };
 
 export const COMPARE_FILE_CAP = 300;
 
-function changedPaths(files: unknown): string[] | null {
-  if (!Array.isArray(files) || files.length >= COMPARE_FILE_CAP) return null;
+export const COMMIT_FILE_CAP = 3000;
+
+function changedPaths(files: unknown, cap: number): string[] | null {
+  if (!Array.isArray(files) || files.length >= cap) return null;
   const paths: string[] = [];
   for (const entry of files as unknown[]) {
     if (typeof entry !== "object" || entry === null) return null;
@@ -58,10 +64,44 @@ function changedPaths(files: unknown): string[] | null {
 export function freshFromCompare(compare: unknown): Fresh {
   if (typeof compare !== "object" || compare === null) return STALE;
   const answer = compare as { readonly status?: unknown; readonly files?: unknown };
-  const paths = changedPaths(answer.files);
+  const paths = changedPaths(answer.files, COMPARE_FILE_CAP);
   if (paths === null) return STALE;
   if (answer.status === "identical") return paths.length === 0 ? fresh([]) : STALE;
   if (answer.status !== "ahead") return STALE;
+  return fresh(paths);
+}
+
+export function capped(compare: unknown): boolean {
+  if (typeof compare !== "object" || compare === null) return false;
+  const files = (compare as { readonly files?: unknown }).files;
+  return Array.isArray(files) && files.length >= COMPARE_FILE_CAP;
+}
+
+function commitPaths(line: string): string[] | null {
+  let commit: unknown;
+  try {
+    commit = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof commit !== "object" || commit === null) return null;
+  const { parents, files } = commit as { readonly parents?: unknown; readonly files?: unknown };
+  if (parents !== 1) return null;
+  return changedPaths(files, COMMIT_FILE_CAP);
+}
+
+export function freshFromCommits(compare: unknown, commitLines: string): Fresh {
+  if (typeof compare !== "object" || compare === null) return STALE;
+  const answer = compare as { readonly status?: unknown; readonly total_commits?: unknown };
+  if (answer.status !== "ahead") return STALE;
+  const lines = commitLines.split("\n").filter((line) => line !== "");
+  if (lines.length !== answer.total_commits) return STALE;
+  const paths: string[] = [];
+  for (const line of lines) {
+    const changed = commitPaths(line);
+    if (changed === null) return STALE;
+    paths.push(...changed);
+  }
   return fresh(paths);
 }
 
@@ -120,12 +160,17 @@ async function main(args: readonly string[]): Promise<number> {
   const command = args[0];
   if (command === "changes") {
     const all = args[1] === "--all";
-    const files = all ? [] : (await Bun.stdin.text()).split("\n");
+    const files = all ? [] : changedFiles(await Bun.stdin.text());
     process.stdout.write(outputLines(all ? EVERYTHING : classify(files)));
     return 0;
   }
   if (command === "fresh") {
-    const current = freshFromCompare(JSON.parse(await Bun.stdin.text()));
+    const compare: unknown = JSON.parse(await Bun.stdin.text());
+    const commits = args[1];
+    const current =
+      commits !== undefined && capped(compare)
+        ? freshFromCommits(compare, await Bun.file(commits).text())
+        : freshFromCompare(compare);
     process.stdout.write(`image_current=${current.image}\nsite_current=${current.site}\n`);
     return 0;
   }
@@ -145,7 +190,7 @@ async function main(args: readonly string[]): Promise<number> {
     return problems.length === 0 ? 0 : 1;
   }
   process.stderr.write(
-    "usage: bun --no-env-file test/ci.ts changes [--all] | fresh | title | gate\n",
+    "usage: bun --no-env-file test/ci.ts changes [--all] | fresh [commits.jsonl] | title | gate\n",
   );
   return 2;
 }

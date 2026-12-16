@@ -2,10 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  COMMIT_FILE_CAP,
   COMPARE_FILE_CAP,
+  capped,
+  changedFiles,
   classify,
   decide,
   fresh,
+  freshFromCommits,
   freshFromCompare,
   LEFT_OUT,
   type Need,
@@ -16,6 +20,8 @@ import {
 } from "./ci.ts";
 
 const PROJECT_CODE = /\bbunx?\b|\bnode\b|\bnpm\b|\bmake\b/;
+
+const CI_SCRIPT = join(import.meta.dir, "ci.ts");
 
 const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
@@ -130,15 +136,51 @@ describe("changes", () => {
     expect(classify(["docs/new.ts", "src/new.ts"])).toEqual({ code: true, site: false });
   });
 
-  test("the changes job lists a rename as a deletion and an addition", () => {
-    const list = job("changes").steps?.find((s) => s.id === "list");
-    expect(list?.run).toContain('files=$(git diff --no-renames --name-only "$range")');
+  test("the changes job lists a rename as a deletion and an addition, NUL-separated", () => {
+    const run = job("changes").steps?.find((s) => s.id === "list")?.run ?? "";
+    const diff = run.indexOf('git diff --no-renames --name-only -z "$range" > "$changed"; then');
+    const classified = run.indexOf('bun --no-env-file test/ci.ts changes < "$changed"', diff);
+    const otherwise = run.indexOf("else", classified);
+    const all = run.indexOf("bun --no-env-file test/ci.ts changes --all", otherwise);
+    expect(run).toContain('if [ -n "$range" ] && git diff');
+    expect(diff).toBeGreaterThan(-1);
+    expect(classified).toBeGreaterThan(diff);
+    expect(otherwise).toBeGreaterThan(classified);
+    expect(all).toBeGreaterThan(otherwise);
     const diffs = Object.values(ci.jobs).flatMap((j) =>
       (j.steps ?? []).flatMap((s) =>
-        typeof s.run === "string" ? [...s.run.matchAll(/git (?:diff|log|show)[^\n|;)]*/g)] : [],
+        typeof s.run === "string" ? [...s.run.matchAll(/git (?:diff|log|show)[^\n|;)>]*/g)] : [],
       ),
     );
-    expect(diffs.map((m) => m[0]).filter((cmd) => !cmd.includes("--no-renames"))).toEqual([]);
+    expect(diffs.length).toBeGreaterThan(0);
+    expect(
+      diffs.map((m) => m[0]).filter((cmd) => !cmd.includes("--no-renames") || !cmd.includes(" -z")),
+    ).toEqual([]);
+  });
+
+  test("paths arrive NUL-separated and unquoted, whatever bytes they hold", () => {
+    expect(changedFiles("site/caf\u00e9.md\0")).toEqual(["site/caf\u00e9.md"]);
+    expect(classify(changedFiles("site/caf\u00e9.md\0"))).toEqual({ code: false, site: true });
+    expect(changedFiles("src/a\nb.ts\0docs/x.md\0")).toEqual(["src/a\nb.ts", "docs/x.md"]);
+    expect(changedFiles("")).toEqual([]);
+    expect(classify(changedFiles(""))).toEqual({ code: false, site: false });
+  });
+
+  test("the changes command reads the NUL-separated list: an empty diff selects nothing", async () => {
+    const run = async (stdin: string, ...args: string[]): Promise<string> => {
+      const proc = Bun.spawn([process.execPath, "--no-env-file", CI_SCRIPT, "changes", ...args], {
+        stdin: new TextEncoder().encode(stdin),
+        stdout: "pipe",
+        env: {},
+      });
+      const out = await new Response(proc.stdout).text();
+      expect(await proc.exited).toBe(0);
+      return out;
+    };
+    expect(await run("site/caf\u00e9.md\0")).toBe("code=false\nsite=true\n");
+    expect(await run("docs/r\u00e9sum\u00e9.md\0src/x.ts\0")).toBe("code=true\nsite=false\n");
+    expect(await run("")).toBe("code=false\nsite=false\n");
+    expect(await run("", "--all")).toBe("code=true\nsite=true\n");
   });
 
   test("the workflow and mise.toml feed the site job as well as the code jobs", () => {
@@ -390,6 +432,70 @@ describe("freshness from the compare API", () => {
   });
 });
 
+describe("freshness from each commit, when the compare answer hits its cap", () => {
+  const atCap = {
+    status: "ahead",
+    total_commits: 2,
+    files: Array.from({ length: COMPARE_FILE_CAP }, (_, i) => ({ filename: `docs/${i}.md` })),
+  };
+  const commit = (...files: unknown[]) => JSON.stringify({ parents: 1, files });
+  const lines = (...commits: string[]) => `${commits.join("\n")}\n`;
+
+  test("only an answer with a full file list counts as capped", () => {
+    expect(capped(atCap)).toBe(true);
+    expect(capped({ ...atCap, files: atCap.files.slice(1) })).toBe(false);
+    expect(capped({ status: "ahead" })).toBe(false);
+    expect(capped(null)).toBe(false);
+  });
+
+  test("the union of every commit's files decides", () => {
+    const docs = commit({ filename: "docs/a.md" });
+    expect(freshFromCommits(atCap, lines(docs, commit({ filename: "README.md" })))).toEqual({
+      image: true,
+      site: true,
+    });
+    expect(freshFromCommits(atCap, lines(docs, commit({ filename: "site/a.html" })))).toEqual({
+      image: true,
+      site: false,
+    });
+    expect(
+      freshFromCommits(
+        atCap,
+        lines(docs, commit({ filename: "docs/b.ts", previous_filename: "src/b.ts" })),
+      ),
+    ).toEqual({ image: false, site: true });
+  });
+
+  test("a missing, extra, merge, truncated or malformed commit is stale", () => {
+    const docs = commit({ filename: "docs/a.md" });
+    expect(freshFromCommits(atCap, lines(docs))).toEqual(STALE);
+    expect(freshFromCommits(atCap, lines(docs, docs, docs))).toEqual(STALE);
+    expect(
+      freshFromCommits(
+        atCap,
+        lines(docs, JSON.stringify({ parents: 2, files: [{ filename: "docs/b.md" }] })),
+      ),
+    ).toEqual(STALE);
+    const full = Array.from({ length: COMMIT_FILE_CAP }, (_, i) => ({ filename: `docs/${i}.md` }));
+    expect(freshFromCommits(atCap, lines(docs, commit(...full)))).toEqual(STALE);
+    expect(freshFromCommits(atCap, lines(docs, commit(...full.slice(1))))).toEqual({
+      image: true,
+      site: true,
+    });
+    expect(freshFromCommits(atCap, lines(docs, "{"))).toEqual(STALE);
+    expect(freshFromCommits(atCap, lines(docs, "null"))).toEqual(STALE);
+    expect(freshFromCommits(atCap, lines(docs, commit({ filename: 3 })))).toEqual(STALE);
+    expect(freshFromCommits(atCap, lines(docs, JSON.stringify({ parents: 1 })))).toEqual(STALE);
+  });
+
+  test("main no longer containing the commit, or an unknown count, is stale", () => {
+    const docs = commit({ filename: "docs/a.md" });
+    expect(freshFromCommits({ ...atCap, status: "diverged" }, lines(docs, docs))).toEqual(STALE);
+    expect(freshFromCommits({ ...atCap, total_commits: "2" }, lines(docs, docs))).toEqual(STALE);
+    expect(freshFromCommits(null, lines(docs, docs))).toEqual(STALE);
+  });
+});
+
 describe("ci.yml", () => {
   test("is the only workflow besides the scheduled mutation and convergence runs", () => {
     expect(readdirSync(WORKFLOWS).sort()).toEqual(["ci.yml", "convergence.yml", "mutation.yml"]);
@@ -539,11 +645,22 @@ describe("ci.yml", () => {
     }
   });
 
-  test("no job joins a concurrency group, so no pending release or deployment is ever replaced", () => {
+  test("publish and deploy-site each run one at a time in a queue that keeps every pending run", () => {
+    expect(job("publish").concurrency).toEqual({
+      group: "publish-main",
+      "cancel-in-progress": false,
+      queue: "max",
+    });
+    expect(job("deploy-site").concurrency).toEqual({
+      group: "pages",
+      "cancel-in-progress": false,
+      queue: "max",
+    });
     const grouped = Object.entries(ci.jobs)
       .filter(([, j]) => j.concurrency !== undefined)
-      .map(([name]) => name);
-    expect(grouped).toEqual([]);
+      .map(([name]) => name)
+      .sort();
+    expect(grouped).toEqual(["deploy-site", "publish"]);
   });
 
   test("release creates a release only in the run of the commit that merged the release pull request", () => {
@@ -577,33 +694,10 @@ describe("ci.yml", () => {
     }
   });
 
-  test("gate sets both freshness outputs or fails", () => {
-    const run = job("gate").steps?.find((s) => s.id === "fresh")?.run ?? "";
-    const capture = run.indexOf('current=$(bun --no-env-file test/ci.ts fresh < "$compare")');
-    const check = run.indexOf("for name in image_current site_current; do");
-    const fail = run.indexOf("exit 1", check);
-    const write = run.indexOf('>> "$GITHUB_OUTPUT"');
-    expect(capture).toBeGreaterThan(-1);
-    expect(check).toBeGreaterThan(capture);
-    expect(run).toContain('grep -Eqx "$name=(true|false)" <<< "$current"');
-    expect(fail).toBeGreaterThan(check);
-    expect(write).toBeGreaterThan(fail);
-    expect(run).not.toContain("| tee");
-  });
-
-  test("gate asks the API, not the checkout, how main moved on since its commit", () => {
+  test("gate only decides from its table, and leaves freshness to the jobs that act", () => {
     const j = job("gate");
-    const steps = j.steps ?? [];
-    const step = steps.find((s) => s.id === "fresh");
-    expect(step?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(step?.env).toEqual({
-      GH_TOKEN: "${{ github.token }}",
-      REPO: "${{ github.repository }}",
-      SHA: "${{ github.sha }}",
-    });
-    expect(step?.run).toContain('gh api "repos/$REPO/compare/$SHA...main" > "$compare"');
-    expect(step?.run).toContain('bun --no-env-file test/ci.ts fresh < "$compare"');
-    expect(j.outputs).toEqual({ site_current: "${{ steps.fresh.outputs.site_current }}" });
+    expect(j.outputs).toBeUndefined();
+    expect((j.steps ?? []).filter((s) => s.run?.includes("gh api") === true)).toEqual([]);
   });
 
   test("no step reads main from the checkout, whose origin/main is the run's own commit on a push", () => {
@@ -631,12 +725,30 @@ describe("ci.yml", () => {
     for (const i of [checkout, compare, fresh, main]) {
       expect(steps[i]?.if).toBe("github.ref == 'refs/heads/main'");
     }
-    expect(steps[compare]?.run).toBe(
+    const fetch = steps[compare]?.run ?? "";
+    const answer = fetch.indexOf(
       'gh api "repos/$REPO/compare/$SHA...main" > "$RUNNER_TEMP/compare.json"',
     );
+    const empty = fetch.indexOf(': > "$RUNNER_TEMP/commits.jsonl"');
+    const atCap = fetch.indexOf(
+      `jq -e '(.files | type) == "array" and (.files | length) >= ${COMPARE_FILE_CAP}'`,
+    );
+    const shas = fetch.indexOf(
+      "gh api --paginate \"repos/$REPO/compare/$SHA...main?per_page=100\" --jq '.commits[].sha'",
+    );
+    const each = fetch.indexOf('gh api --paginate "repos/$REPO/commits/$commit?per_page=100"');
+    const shape = fetch.indexOf(
+      "jq -cs '{parents: (.[0].parents | length), files: [.[].files[]]}' >> \"$RUNNER_TEMP/commits.jsonl\"",
+    );
+    expect(answer).toBeGreaterThan(-1);
+    expect(empty).toBeGreaterThan(answer);
+    expect(atCap).toBeGreaterThan(empty);
+    expect(shas).toBeGreaterThan(atCap);
+    expect(each).toBeGreaterThan(shas);
+    expect(shape).toBeGreaterThan(each);
     expect(steps[compare]?.env?.SHA).toBe("${{ github.sha }}");
     expect(steps[fresh]?.run).toContain(
-      'current=$(bun --no-env-file test/ci.ts fresh < "$RUNNER_TEMP/compare.json")',
+      'current=$(bun --no-env-file test/ci.ts fresh "$RUNNER_TEMP/commits.jsonl" < "$RUNNER_TEMP/compare.json")',
     );
     expect(steps[main]?.env?.MAIN_CURRENT).toBe("${{ steps.fresh.outputs.image_current }}");
     const run = steps[main]?.run ?? "";
@@ -661,9 +773,6 @@ describe("ci.yml", () => {
 
   test("deploy-site asks the API again just before deploying, and skips when the site is stale", () => {
     const j = job("deploy-site");
-    expect(topLevelTerms(unwrap(j.if ?? ""), "&&")).toContain(
-      "needs.gate.outputs.site_current == 'true'",
-    );
     const steps = j.steps ?? [];
     expect(steps.map((s) => s.id)).toEqual(["recheck", "deployment"]);
     expect(steps.map((s) => s.uses?.split("@")[0])).toEqual([undefined, "actions/deploy-pages"]);
@@ -684,24 +793,30 @@ describe("ci.yml", () => {
     expect(current).toBeGreaterThan(decide);
     expect(stale).toBeGreaterThan(current);
     expect(run.indexOf("exit 1", other)).toBeGreaterThan(other);
+    const cap = run.indexOf("capped)", stale);
+    expect(cap).toBeGreaterThan(stale);
+    expect(run.indexOf("exit 1", cap)).toBeLessThan(other);
+    expect(run.indexOf("exit 1", cap)).toBeGreaterThan(cap);
     expect(steps[1]?.if).toBe("steps.recheck.outputs.current == 'true'");
   });
 
   test("deploy-site's jq program names exactly the site inputs classify uses", () => {
     const program = deploySiteProgram();
-    expect([...program.matchAll(/startswith\("([^"]*)"\)/g)].map((m) => m[1])).toEqual([
-      SITE_PREFIX,
-    ]);
-    expect([...program.matchAll(/\. == "([^"]*)"/g)].map((m) => m[1])).toEqual([...SITE_INPUTS]);
+    const site = /any\(\$paths\[\]; ([^\n]*)\) then "stale"/.exec(program)?.[1] ?? "";
+    expect(site).not.toBe("");
+    expect([...program.matchAll(/startswith\(/g)]).toHaveLength(1);
+    expect([...site.matchAll(/startswith\("([^"]*)"\)/g)].map((m) => m[1])).toEqual([SITE_PREFIX]);
+    expect([...site.matchAll(/\. == "([^"]*)"/g)].map((m) => m[1])).toEqual([...SITE_INPUTS]);
+    expect(site.replace(/startswith\("[^"]*"\)|\. == "[^"]*"| or /g, "")).toBe("");
     expect(program).toContain(`length < ${COMPARE_FILE_CAP}`);
   });
 
-  test("deploy-site's jq program decides as freshFromCompare does for the site", () => {
+  test("deploy-site's jq program decides as freshFromCompare does for the site, and reports the cap", () => {
     const jq = Bun.which("jq", { PATH: "/usr/bin:/usr/local/bin:/bin:/opt/homebrew/bin" });
     if (jq === null) throw new Error("this test runs deploy-site's program with jq; install jq");
     const program = deploySiteProgram();
     const ahead = (...files: unknown[]) => ({ status: "ahead", files });
-    const capped = Array.from({ length: COMPARE_FILE_CAP }, (_, i) => ({
+    const full = Array.from({ length: COMPARE_FILE_CAP }, (_, i) => ({
       filename: `docs/${i}.md`,
     }));
     const answers: unknown[] = [
@@ -730,8 +845,9 @@ describe("ci.yml", () => {
       null,
       [],
       "identical",
-      ahead(...capped),
-      ahead(...capped.slice(1)),
+      ahead(...full),
+      { status: "behind", files: full },
+      ahead(...full.slice(1)),
     ];
     for (const answer of answers) {
       const result = Bun.spawnSync([jq, "-r", program], {
@@ -739,7 +855,8 @@ describe("ci.yml", () => {
         env: {},
       });
       expect(result.exitCode, JSON.stringify(answer)).toBe(0);
-      const expected = freshFromCompare(answer).site ? "current" : "stale";
+      const site = freshFromCompare(answer).site ? "current" : "stale";
+      const expected = capped(answer) ? "capped" : site;
       expect(result.stdout.toString().trim(), JSON.stringify(answer)).toBe(expected);
     }
   });
