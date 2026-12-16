@@ -243,7 +243,7 @@ changes:
     path: changes/0031-test-gates.md
     description: Closes the coverage gate's hole, removes network, .env and timing from the suite, requires assertions, adds a route and tool contract test, and measures the suite with a scheduled mutation run.
     spec: architecture
-    status: draft
+    status: complete
     depends_on: []
   - id: "0032"
     name: merge-gate

@@ -5,7 +5,7 @@
 Make a green test run mean something: close the hole in the coverage gate, cut the suite off from the network and `.env`, remove the flaky tests, require assertions, and measure with mutation testing whether tests notice broken code.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -68,15 +68,15 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Gate and determinism.
-  - [ ] Coverage keys and the missing-file check; a test plants an unloaded file and expects a failure.
-  - [ ] Entrypoint test without network, `.env` or `ob`.
-  - [ ] Flaky tests: enter the move queue first (`src/vault/paths.ts`); seed files before startup in `test/http/move-copy.test.ts`; replace the fixed sleep in `test/indexer/pipeline.test.ts` and the single wait in `test/vault/move-index.test.ts` with a condition. Proof: 300 reruns of each under load without a failure.
-  - [ ] One temporary-directory helper that cleans up after itself; a check that a run leaves an empty `TMPDIR` (1093 directories today).
-  - [ ] `--parallel --randomize`, the 8 s timeout, and the assertion preload with the 18 empty tests fixed.
-- [ ] Missing tests, each checked by breaking the code it covers: search filter, limit and order; three waiters on the path lock; locks taken by copy; SIGKILL after the grace period; stop during startup; upsert order per path; change of only the provider or only the model; MCP session removal; scoped status filter; partial failure reported as not indexed. Add the capability table and the `create_folder` parity test.
-- [ ] Mutation run: Stryker with the command runner on a weekly schedule, one floor per module in its config, a report as build artifact.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Gate and determinism.
+  - [x] Coverage keys and the missing-file check; a test plants an unloaded file and expects a failure.
+  - [x] Entrypoint test without network, `.env` or `ob`.
+  - [x] Flaky tests: enter the move queue first (`src/vault/paths.ts`); seed files before startup in `test/http/move-copy.test.ts`; replace the fixed sleep in `test/indexer/pipeline.test.ts` and the single wait in `test/vault/move-index.test.ts` with a condition. Proof: 300 reruns of each under load without a failure.
+  - [x] One temporary-directory helper that cleans up after itself; a check that a run leaves an empty `TMPDIR` (1093 directories today).
+  - [x] `--parallel --randomize`, the 8 s timeout, and the assertion preload with the 18 empty tests fixed.
+- [x] Missing tests, each checked by breaking the code it covers: search filter, limit and order; three waiters on the path lock; locks taken by copy; SIGKILL after the grace period; stop during startup; upsert order per path; change of only the provider or only the model; MCP session removal; scoped status filter; partial failure reported as not indexed. Add the capability table and the `create_folder` parity test.
+- [x] Mutation run: Stryker with the command runner on a weekly schedule, one floor per module in its config, a report as build artifact.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

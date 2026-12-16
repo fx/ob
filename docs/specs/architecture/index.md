@@ -179,7 +179,7 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 ### Testing & Lint
 
 - Unit and integration tests MUST be written with `bun test` (no Jest, no Vitest).
-- Coverage MUST be measured by `bun test --coverage` and MUST report 100% line and branch coverage for every file under `src/`, not only in total, for CI to pass. Bun emits no branch records today, so 100% function coverage stands in for branch coverage, and branch records are enforced as soon as Bun emits them. New code without tests is a defect. Only `src/` is measured: `bunfig.toml` leaves every file under `test/` out of the coverage report, so test support code (helpers, fakes, the reference copy of a replaced algorithm) is neither gated nor uploaded to Codecov.
+- Coverage MUST be measured by `bun test --coverage` and MUST report 100% line and branch coverage for every file under `src/`, not only in total, for CI to pass. Bun emits no branch records, so 100% function coverage stands in for branch coverage, and the coverage check does not look for them. New code without tests is a defect. Only `src/` is measured: `bunfig.toml` leaves every file under `test/` out of the coverage report, so test support code (helpers, fakes, the reference copy of a replaced algorithm) is neither gated nor uploaded to Codecov, and the coverage check's list of files that must be loaded is drawn from `src/` alone.
 - Bun's `mock.restore()` does not undo a module mock, so a test that mocks a module lives in its own file and restores the real exports when it finishes.
 - Three tests are opt-in and skipped by default: the Docker image test with `DOCKER_E2E=1` (see the [README](../../../README.md#docker-e2e-test)), the end-to-end Transformers.js test with `INDEXER_E2E=1`, and the `ob` smoke test when `OB_BIN` is set or `ob` is on `PATH`.
 - Network calls to Obsidian's servers and to OpenAI MUST be mocked in unit tests. LanceDB MUST be exercised with a real store in its own temporary directory — it is embedded, so isolation is cheap.
@@ -205,8 +205,6 @@ The wall clock rule (`no-wall-clock.yml`, run by `bun run lint:clock` over every
 
 ### Test trustworthiness
 
-> **Planned:** [Change 0031](../../changes/0031-test-gates.md). Not implemented yet.
-
 - A source file that no test loads MUST fail the coverage check. Files that hold only types have nothing to load and are the one exception.
 - Every test MUST make at least one assertion, and no test is committed skipped, focused, or as a to-do. The opt-in tests listed above are the only conditional ones.
 - Tests MUST pass in any order and in parallel, and MUST NOT depend on the network, on a developer's `.env`, or on tools on the `PATH`. The opt-in tests listed above are the one exception, and only when opted in.
@@ -216,6 +214,10 @@ The wall clock rule (`no-wall-clock.yml`, run by `bun run lint:clock` over every
 - A mutation run MUST execute on a schedule, and fail when a module's score drops below its recorded floor. A floor is only ever raised.
 
 100% line coverage says that code ran, not that a test would notice it breaking, and Bun reports no branch data. The mutation floor is the measure of that second property.
+
+The mutation run is `.github/workflows/mutation.yml`, weekly and on demand. Stryker uses its command runner with `bun test`, because no Stryker runner speaks Bun. `stryker.config.json` lists the modules under `modules`: each has the files it mutates, the test paths that run against them, and its floor. Every file under `src/` belongs to exactly one module, which a test checks. Each module runs as its own job, against its own tests rather than the whole suite, and with `--bail`, so the run fits a job's time limit; a mutant killed only by another module's tests counts as survived. Each test run gets its own `TMPDIR`. `bun test/mutation.ts run <module>` runs one module and fails below its floor, and suggests a higher floor when the score exceeds it by a point or more. Killed and timed-out mutants count as detected, survived and uncovered ones as not, and the score is rounded down. The first floors are the scores of a local run of every module on 2026-12-16, rounded down to a whole percent.
+
+LanceDB leaves the scratch directory of an index build in `TMPDIR`, in tests and in production alike. The store tests remove the ones created while they run, so a run still leaves `TMPDIR` empty.
 
 ### Documentation checks
 
@@ -449,6 +451,7 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 | 2026-12-15 | Directory Layout states that an empty or whitespace-only `XDG_CONFIG_HOME` or `HOME` counts as unset, and Design › Entry point shape records startup failure exit codes, cleanup after a failed start, and the parallel, time-bounded shutdown, as the entrypoint's code comments held them. No behaviour change. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-15 | Stale text corrected against the code: implementation status, PID 1 and image stages, token trimming, `OPENAI_BASE_URL` form, `ts` as wall-clock time, the Biome ignore list, and the finished 0004/0005 ordering rule. `GET /metrics` moves to Open Questions because it was never built. "Blocks merge" becomes "fails CI": `main` has no required checks today. | — |
 | 2026-12-16 | Planned: documentation checks, strict configuration input with no secret in messages, and a clean stop during startup. Recorded: a failed shutdown can be tried again. | [0037](../../changes/0037-process-lifecycle.md), [0042](../../changes/0042-config-strictness.md), [0043](../../changes/0043-docs-parity.md) |
+| 2026-12-16 | Landed: [Test trustworthiness](#test-trustworthiness). The coverage check requires every `src/` file in the report and no longer looks for branch records; the suite runs with `--parallel --randomize`, an 8 s timeout and an assertion preload; the entrypoint test has no network, `.env` or `ob`; a capability table checks REST routes against MCP tools; a weekly Stryker run checks each module against its mutation floor. | [0031 — Test gates](../../changes/0031-test-gates.md) |
 | 2026-12-16 | New planned section [Test trustworthiness](#test-trustworthiness). | [0031 — Test gates](../../changes/0031-test-gates.md) |
 | 2026-12-15 | New planned sections [Static checks](#static-checks) and [Merge gate](#merge-gate), and an explicit dependency direction in Shared Service Core. Retires Biome as the only TypeScript linter once 0030 lands. | [0030 — Strict static checks](../../changes/0030-strict-static-checks.md), [0032 — Merge gate](../../changes/0032-merge-gate.md), [0033 — Image contents](../../changes/0033-image-contents.md) |
 | 2026-12-16 | Image build and CI: the lockfile selects the native packages through their `libc` field, the dependency stage deletes the `onnxruntime` files of other platforms by rule instead of a hand-kept list of packages, and `test/check-natives.ts` fails the build on a native file for another platform or libc. `.dockerignore` limits the build context to the files the `Dockerfile` copies. | [0033 — Image contents](../../changes/0033-image-contents.md) |
