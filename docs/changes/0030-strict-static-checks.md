@@ -45,7 +45,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 | Tool | Owns | Hits to fix |
 |---|---|---|
 | TypeScript 7.0.2, `@types/bun` 1.4.4 | `exactOptionalPropertyTypes`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, `noUncheckedSideEffectImports`, `erasableSyntaxOnly`, `allowUnreachableCode: false`, `allowUnusedLabels: false` | 17 from the Bun types (one cause: the injected `fetch` type), 9, 5, then 0 each |
-| Biome 2.6.11, `--error-on-warnings` | format, style, `noUndeclaredDependencies`, `noImportCycles` with types, `noRestrictedImports` per layer, `noCommonJs`, `noUnassignedVariables`, the three size limits | 72 files reformatted; 1, 10, 9, 7, 1 |
+| Biome 2.6.11, `--error-on-warnings` | format, style, `noUndeclaredDependencies`, `noImportCycles` with types, `noCommonJs`, `noUnassignedVariables`, the three size limits | 72 files reformatted; 1, 10, 9, 7, 1 |
 | oxlint 1.98.0 with oxlint-tsgolint 7.0.2009 | type-aware rules only: floating and misused promises, `await-thenable`, exhaustive switch, unsafe `any` in `src/` | 5 |
 | ast-grep with `sgconfig.yml` | comment ban, vault filesystem, literal replacement | 0 after 0026 and 0027 |
 | knip 6.56.0, `ignoreExportsUsedInFile` | unused files, exports, dependencies | 13 |
@@ -67,6 +67,9 @@ All of it together takes about 2 seconds. `sgconfig.yml` replaces the file-list 
 - **Decision:** Break each cycle by moving the shared types into a module that imports none of the cycle: `embeddings/embedder.ts`, `mcp/deps.ts`, and in `vault` `service.ts` for the service's dependencies and helpers, `hooks.ts` for the hook and guard types, `grepProtocol.ts` for the grep worker's messages.
   - **Why:** No behaviour changes, and each importer names the module that defines what it uses.
   - **Alternatives considered:** Merging the modules of a cycle into one file grows files past the size limit.
+- **Decision:** Check the dependency direction and the package restrictions with `test/check-imports.ts`, over `oxc-parser` 0.162.0, on what each module reference resolves to.
+  - **Why:** Biome's `noRestrictedImports` matches how a specifier is spelled. Review found one bypass after another: a folder root, an escaped or absolute specifier, a backslash in a module URL, an `import("…")` type, a template literal. Resolving after decoding closes the class instead of each spelling.
+  - **Alternatives considered:** Biome's patterns plus ast-grep rules (each fix left another spelling open); oxlint has no `import/no-restricted-paths`; `Bun.Transpiler.scanImports` drops `import type`, `import("…")` types and module URLs.
 - **Decision:** knip ignores `@ast-grep/cli` and `@stryker-mutator/core`, and the binaries mise installs.
   - **Why:** They are used through `xargs ast-grep` and `node_modules/.bin/stryker`, which knip does not read, and mise, not `package.json`, owns the binaries.
 
