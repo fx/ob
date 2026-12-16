@@ -446,10 +446,15 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     scheduleRetry();
   }
 
-  function settled<T>(relPath: string, absPath: string, work: Promise<T>): Promise<T> {
+  function settled<T>(
+    relPath: string,
+    absPath: string,
+    work: Promise<T>,
+    clears: (result: T) => boolean = () => true,
+  ): Promise<T> {
     return work.then(
       (result) => {
-        failed.delete(relPath);
+        if (!stopped && clears(result)) failed.delete(relPath);
         return result;
       },
       (e: unknown) => {
@@ -468,8 +473,8 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       absPath,
       runLocked(relPath, lockTails, () => upsertImpl(absPath, relPath)),
     );
-  const remove = (relPath: string, opts: DropOptions = {}): Promise<void> =>
-    settled(
+  const remove = async (relPath: string, opts: DropOptions = {}): Promise<void> => {
+    await settled(
       relPath,
       deps.root === undefined ? relPath : join(deps.root, relPath),
       runLocked(relPath, lockTails, async () => {
@@ -477,9 +482,13 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
           opts.unlessIndexable === true &&
           deps.root !== undefined &&
           (await isIndexablePath(deps.root, relPath));
-        if (!keep) await removeImpl(relPath);
+        if (keep) return false;
+        await removeImpl(relPath);
+        return true;
       }),
+      (dropped) => dropped,
     );
+  };
 
   return {
     upsert,

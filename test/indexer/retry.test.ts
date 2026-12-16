@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
@@ -248,6 +248,37 @@ describe("failed paths are retried", () => {
     expect(pipe.unindexed()).toBe(1);
     await waitFor(() => pipe.unindexed() === 0);
     expect(await store.hasRows("gone.md")).toBe(false);
+  });
+
+  test("a drop that keeps an indexable note leaves its failed reindex waiting", async () => {
+    const emb = switchable();
+    const { root, pipe } = await pipelineFixture("keep", emb, {
+      retryBaseMs: 60_000,
+      retryMaxMs: 60_000,
+    });
+    writeFileSync(join(root, "a.md"), "# A\n\nbody");
+    emb.up = false;
+    await expect(pipe.upsert(join(root, "a.md"), "a.md")).rejects.toThrow("embedder down");
+    expect(pipe.unindexed()).toBe(1);
+    await pipe.remove("a.md", { unlessIndexable: true });
+    expect(pipe.unindexed()).toBe(1);
+    emb.up = true;
+    await pipe.upsert(join(root, "a.md"), "a.md");
+    expect(pipe.unindexed()).toBe(0);
+  });
+
+  test("a drop that removes a note clears its failed reindex", async () => {
+    const emb = switchable();
+    const { root, pipe } = await pipelineFixture("keep-gone", emb, {
+      retryBaseMs: 60_000,
+      retryMaxMs: 60_000,
+    });
+    writeFileSync(join(root, "a.md"), "# A\n\nbody");
+    emb.up = false;
+    await expect(pipe.upsert(join(root, "a.md"), "a.md")).rejects.toThrow("embedder down");
+    rmSync(join(root, "a.md"));
+    await pipe.remove("a.md", { unlessIndexable: true });
+    expect(pipe.unindexed()).toBe(0);
   });
 
   test("a failed drop without a root is retried by its relative path", async () => {
