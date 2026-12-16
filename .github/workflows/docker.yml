@@ -83,7 +83,7 @@ jobs:
           DOCKER_E2E: "1"
           OB_DOCKER_SUDO: ""
           OB_IMAGE_PREBUILT: "1"
-        run: bun test test/docker.test.ts
+        run: bun test --no-env-file test/docker.test.ts
 
       - name: Push image tags to GHCR
         if: github.event_name != 'pull_request'

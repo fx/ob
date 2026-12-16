@@ -30,11 +30,14 @@ function project(files: Record<string, string>, records: string[]): string {
 }
 
 function check(root: string): { code: number; stderr: string } {
-  const proc = Bun.spawnSync([process.execPath, SCRIPT, join(root, "lcov.info"), root], {
-    env: {},
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const proc = Bun.spawnSync(
+    [process.execPath, "--no-env-file", SCRIPT, join(root, "lcov.info"), root],
+    {
+      env: {},
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   return { code: proc.exitCode ?? -1, stderr: proc.stderr.toString() };
 }
 

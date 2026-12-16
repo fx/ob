@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "command",
   "commandRunner": {
-    "command": "tmp=$(mktemp -d) && TMPDIR=\"$tmp\" bun test --bail --timeout 8000 $OB_MUTATION_TESTS; rc=$?; rm -rf \"$tmp\"; exit $rc"
+    "command": "tmp=$(mktemp -d) && TMPDIR=\"$tmp\" bun test --no-env-file --bail --timeout 8000 $OB_MUTATION_TESTS; rc=$?; rm -rf \"$tmp\"; exit $rc"
   },
   "coverageAnalysis": "off",
   "mutate": ["src/**/*.ts"],

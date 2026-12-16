@@ -105,7 +105,7 @@ async function runCli(
   cwd: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(
-    [process.execPath, resolve(import.meta.dir, "check-natives.ts"), ...args],
+    [process.execPath, "--no-env-file", resolve(import.meta.dir, "check-natives.ts"), ...args],
     {
       cwd,
       stdout: "pipe",

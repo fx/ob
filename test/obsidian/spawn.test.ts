@@ -151,7 +151,7 @@ describe("realSpawner", () => {
     const ob = join(dir, "ob");
     writeFileSync(
       ob,
-      `#!${BUN}\nfor (const [k, v] of Object.entries(process.env)) console.log(k + "=" + v);\n`,
+      `#!${BUN} --no-env-file\nfor (const [k, v] of Object.entries(process.env)) console.log(k + "=" + v);\n`,
       { mode: 0o755 },
     );
     const previous = {

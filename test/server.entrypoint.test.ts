@@ -46,7 +46,7 @@ function stubOb(dir: string): string {
   writeFileSync(
     ob,
     [
-      `#!${process.execPath}`,
+      `#!${process.execPath} --no-env-file`,
       'if (process.argv[2] === "sync") {',
       "  setInterval(() => undefined, 60_000);",
       '  process.on("SIGTERM", () => process.exit(0));',
