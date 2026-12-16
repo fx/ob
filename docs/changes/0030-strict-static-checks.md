@@ -74,7 +74,7 @@ Considered, measured, and left off:
 
 ## Tasks
 
-- [ ] Compiler: TypeScript 7.0.2, `@types/bun` 1.4.4, the flags above; type the injected `fetch` by what is used of it; `engines.bun` becomes `1.4.4`.
+- [x] Compiler: TypeScript 7.0.2, `@types/bun` 1.4.4, the flags above; type the injected `fetch` by what is used of it; `engines.bun` becomes `1.4.4`.
 - [ ] Linters: Biome 2.6.11 with the rules above (the reformat is its own commit), oxlint, `sgconfig.yml`, one `lint` script. Declare `apache-arrow` 18.1.0.
   - [ ] Test that lint fails on one planted violation per rule family: dropped `await fs.rename`, undeclared import, cycle, adapter importing against the direction, unused export, schema in a tool file.
 - [ ] Boundaries and dead code: move the seven tool schemas to `src/schemas/`; break the three cycles (`embeddings/index`, `mcp/index` with `scope`, `vault/files` with `guarded`); remove the 13 unused exports and `SetupTransientError`; turn on the layer rules and knip.
