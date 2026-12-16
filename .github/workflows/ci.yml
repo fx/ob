@@ -1,27 +1,71 @@
 name: CI
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '.gitignore'
-      - 'site/**'
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '.gitignore'
-      - 'site/**'
+    tags: ['v*']
 
-permissions:
-  contents: read
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.list.outputs.code }}
+      site: ${{ steps.list.outputs.site }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+
+      - id: list
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            range="$BASE...$HEAD"
+          elif [ "$REF_TYPE" = branch ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            range="$BEFORE..$SHA"
+          else
+            range=""
+          fi
+          changed="$RUNNER_TEMP/changed"
+          if [ -n "$range" ] && git diff --no-renames --name-only -z "$range" > "$changed"; then
+            bun --no-env-file test/ci.ts changes < "$changed" >> "$GITHUB_OUTPUT"
+          else
+            bun --no-env-file test/ci.ts changes --all >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,11 +84,54 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Static checks
-        run: bun run check:static
+      - run: bun run check:static
 
-      - name: Test (with coverage)
-        run: bun run test:cov
+  title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: bun --no-env-file test/ci.ts title
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun node
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run test:cov
 
       - name: Save coverage report
         if: always()
@@ -56,9 +143,10 @@ jobs:
           retention-days: 1
 
   coverage:
-    needs: ci
-    if: ${{ !cancelled() && needs.ci.result != 'skipped' }}
+    needs: test
+    if: ${{ !cancelled() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -72,9 +160,368 @@ jobs:
           name: coverage
           path: coverage
 
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v5
+      - uses: codecov/codecov-action@v5
         with:
           files: coverage/lcov.info
           use_oidc: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
           fail_ci_if_error: true
+
+  image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      id: ${{ steps.save.outputs.id }}
+      tags: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - id: sha
+        run: echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ob:test
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GIT_SHA=${{ steps.sha.outputs.short }}
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+          cache: false
+
+      - id: model
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ob-models
+          key: ob-model-Xenova-all-MiniLM-L6-v2
+
+      - name: Start the image and smoke-test it
+        env:
+          DOCKER_E2E: "1"
+          OB_DOCKER_SUDO: ""
+          OB_IMAGE_PREBUILT: "1"
+        run: |
+          export OB_E2E_MODELS="$HOME/.cache/ob-models"
+          mkdir -p "$OB_E2E_MODELS"
+          bun test --no-env-file --timeout 600000 test/docker.test.ts
+
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.model.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ob-models
+          key: ob-model-Xenova-all-MiniLM-L6-v2
+
+      - id: save
+        if: github.event_name == 'push'
+        run: |
+          echo "id=$(docker image inspect --format '{{.Id}}' ob:test)" >> "$GITHUB_OUTPUT"
+          docker save ob:test | gzip > "$RUNNER_TEMP/image.tar.gz"
+
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun node
+          cache: false
+
+      - working-directory: site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun install --frozen-lockfile
+
+      - working-directory: site
+        run: bun run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  gate:
+    needs: [changes, static, title, test, coverage, image, site]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: bun --no-env-file test/ci.ts gate
+
+  publish:
+    needs: [gate, image]
+    if: needs.gate.result == 'success' && needs.image.result == 'success' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: publish-main
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+
+      - env:
+          ID: ${{ needs.image.outputs.id }}
+        run: |
+          docker load --input "$RUNNER_TEMP/image/image.tar.gz"
+          loaded=$(docker image inspect --format '{{.Id}}' ob:test)
+          if [ "$loaded" != "$ID" ]; then
+            echo "loaded image $loaded is not the tested image $ID" >&2
+            exit 1
+          fi
+
+      - env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TAGS: ${{ needs.image.outputs.tags }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          while IFS= read -r tag; do
+            case "$tag" in
+              "" | *:main) continue ;;
+            esac
+            docker tag ob:test "$tag"
+            docker push "$tag"
+          done <<< "$TAGS"
+
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - if: github.ref == 'refs/heads/main'
+        uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+          cache: false
+
+      - id: compare
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tip=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          if ! [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "could not read the tip of main" >&2
+            exit 1
+          fi
+          gh api "repos/$REPO/compare/$SHA...$tip" > "$RUNNER_TEMP/compare.json"
+          : > "$RUNNER_TEMP/commits.jsonl"
+          if jq -e '(.files | type) == "array" and (.files | length) >= 300' "$RUNNER_TEMP/compare.json" > /dev/null; then
+            gh api --paginate "repos/$REPO/compare/$SHA...$tip?per_page=100" --jq '.commits[].sha' > "$RUNNER_TEMP/shas"
+            while IFS= read -r commit; do
+              gh api --paginate "repos/$REPO/commits/$commit?per_page=100" \
+                | jq -cs --arg requested "$commit" '{requested: $requested, sha: .[0].sha, parents: (.[0].parents | length), files: [.[].files[]]}' >> "$RUNNER_TEMP/commits.jsonl"
+            done < "$RUNNER_TEMP/shas"
+          fi
+
+      - id: fresh
+        if: github.ref == 'refs/heads/main'
+        run: |
+          current=$(bun --no-env-file test/ci.ts fresh "$RUNNER_TEMP/commits.jsonl" < "$RUNNER_TEMP/compare.json")
+          printf '%s\n' "$current"
+          image=$(sed -n 's/^image_current=\(true\|false\)$/\1/p' <<< "$current")
+          if [ -z "$image" ]; then
+            echo "fresh did not report image_current" >&2
+            exit 1
+          fi
+          echo "image_current=$image" >> "$GITHUB_OUTPUT"
+
+      - if: github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TAGS: ${{ needs.image.outputs.tags }}
+          MAIN_CURRENT: ${{ steps.fresh.outputs.image_current }}
+        run: |
+          case "$MAIN_CURRENT" in
+            true) ;;
+            false)
+              echo "a newer commit on main changes the image, and its run moves :main"
+              exit 0
+              ;;
+            *)
+              echo "the recheck did not report image_current" >&2
+              exit 1
+              ;;
+          esac
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          while IFS= read -r tag; do
+            case "$tag" in
+              *:main)
+                docker tag ob:test "$tag"
+                docker push "$tag"
+                ;;
+            esac
+          done <<< "$TAGS"
+
+  release:
+    needs: gate
+    if: needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - env:
+          TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "the RELEASE_PLEASE_TOKEN secret is not set" >&2
+            exit 1
+          fi
+
+      - id: kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          heads=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at != null) | .head.repo.full_name + " " + .head.ref')
+          if printf '%s\n' "$heads" | awk -v repo="$REPO" '$1 == repo && index($2, "release-please--") == 1 { found = 1 } END { exit !found }'; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "$SHA merges no release pull request; nothing to release"
+          fi
+
+      - if: steps.kind.outputs.release == 'true'
+        uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          skip-github-pull-request: true
+
+      - uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          skip-github-release: true
+
+  deploy-site:
+    needs: [gate, site]
+    if: needs.gate.result == 'success' && needs.site.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          compare=$(mktemp)
+          gh api "repos/$REPO/compare/$SHA...main" > "$compare"
+          decision=$(jq -r '
+            try (
+              (if type == "object" then . else error("stale") end)
+              | [
+                  .files
+                  | if type == "array" then .[] else error("stale") end
+                  | if type == "object" and (.filename | type) == "string" then . else error("stale") end
+                  | .filename, (if has("previous_filename") then .previous_filename else empty end)
+                  | if type == "string" then . else error("stale") end
+                ] as $paths
+              | (.files | length) as $count
+              | if .status == "identical" and $count == 0 then "current"
+                elif .status != "ahead" then "stale"
+                elif $count >= 300 then "capped"
+                elif any($paths[]; startswith("site/") or . == ".github/workflows/ci.yml" or . == "mise.toml") then "stale"
+                else "current"
+                end
+            ) catch "stale"
+          ' "$compare")
+          case "$decision" in
+            current) echo "current=true" >> "$GITHUB_OUTPUT" ;;
+            stale)
+              echo "a newer commit on main changes the site, or the answer cannot be trusted; this run does not deploy"
+              echo "current=false" >> "$GITHUB_OUTPUT"
+              ;;
+            capped)
+              echo "the answer lists $(jq '.files | length' "$compare") files, the API's cap; whether the site is current cannot be told here, so this run does not deploy" >&2
+              exit 1
+              ;;
+            *)
+              echo "unexpected decision: $decision" >&2
+              exit 1
+              ;;
+          esac
+
+      - id: deployment
+        if: steps.recheck.outputs.current == 'true'
+        uses: actions/deploy-pages@v4

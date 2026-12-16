@@ -13,3 +13,7 @@ Each spec's `## Changelog` table is append-only history: a row records what was 
 ## Vault Races Against Outside Processes
 
 The vault containment and entry-type guarantees hold against every operation this server performs: they are checked under the path lock and re-checked at the last filesystem call (`guarded`). A process outside the server can still change the filesystem between that last check and the system call itself; POSIX offers no atomic primitive to close that window (for example, rename cannot be restricted to replacing only a regular file). Do not report that residual window as a defect unless the change drops a check that the guarded path performs, or the race can be won by a request to this server.
+
+## Gate Logic Comes From the Pull Request
+
+The logic a `pull_request` run executes, `.github/workflows/ci.yml` and `test/ci.ts` included, comes from the pull request itself by GitHub's design. Do not report that a pull request could alter it to bypass `gate`: that boundary is the ruleset's required workflow from the default branch and `gate` required from GitHub Actions (docs/specs/architecture/index.md › Image build and CI). Do report defects that let a non-malicious change pass `gate` wrongly, such as a misclassified path or a job left out that its rule requires.

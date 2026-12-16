@@ -6,7 +6,7 @@
 
 ## Background
 
-- Status: **implemented** by [Change 0016](../../changes/0016-landing-site.md), which builds `site/` and publishes it through the `Pages` workflow. DNS for `ob.fx.gd` resolves as a CNAME to `fx.github.io`.
+- Status: **implemented** by [Change 0016](../../changes/0016-landing-site.md), which builds `site/` and publishes it to GitHub Pages; since [Change 0032](../../changes/0032-merge-gate.md) the CI workflow's `site` and `deploy-site` jobs do both. DNS for `ob.fx.gd` resolves as a CNAME to `fx.github.io`.
 - The [README](../../../README.md) owns the run instructions, configuration reference, and operator guidance. The [Architecture spec](../architecture/index.md) owns the repository layout and the container image. This spec owns only what a visitor to `ob.fx.gd` can observe, plus how the site gets published.
 
 ## Requirements
@@ -97,8 +97,8 @@ The page MUST NOT restate the configuration reference, env-var table, or operato
 
 - `site/` is a standalone package with its own lockfile. It is not a workspace of the root package.
 - It is a single-page React app built with Vite and styled with `@fx/ui` (the fx design system, from GitHub Packages) plus Tailwind. `vite build` writes static output to `site/dist`.
-- A `Pages` GitHub Actions workflow builds `site/` and deploys `site/dist` to GitHub Pages. The custom domain is recorded in `site/public/CNAME`. A pull request only builds, so a broken site shows before merge; every other run also deploys. (**Planned:** the build and deploy become jobs of the one CI workflow, and a push to `main` deploys only after its `gate` passed: [Change 0032](../../changes/0032-merge-gate.md).)
-- The build job has no `configure-pages` step. That action only hands a base path to a static site generator, and Vite builds against the site root because Pages serves the site from its custom domain; keeping it would grant the build job `pages: write` for nothing.
+- The `site` job of the CI workflow (`.github/workflows/ci.yml`) builds `site/` whenever a pull request or push changes a file under it, and on every `v*` tag, and uploads `site/dist`; the `deploy-site` job deploys that build to GitHub Pages on a push to `main`, only after the run's `gate` passed and only when no newer commit on `main` changed `site/` (see [Architecture › Image build and CI](../architecture/index.md#image-build-and-ci)). The custom domain is recorded in `site/public/CNAME`. A pull request only builds, so a broken site shows before merge.
+- The `site` job has no `configure-pages` step. That action only hands a base path to a static site generator, and Vite builds against the site root because Pages serves the site from its custom domain; keeping it would grant the `site` job `pages: write` for nothing.
 - Tailwind scans `@fx/ui`'s compiled `dist` as a source, because its components ship pre-compiled and Tailwind only generates the utilities it sees.
 - The Vite dev server listens on all interfaces and accepts only hosts under `.ts.net`, so it is reachable over a Tailscale tailnet with Vite's DNS-rebinding protection still on.
 - An inline script in `index.html` applies the stored or system theme before the first paint.
@@ -134,3 +134,4 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 | 2026-12-15 | Design › Architecture gains what the `pages.yml` and `site/` comments recorded: PRs build without deploying, why there is no `configure-pages` step, why Tailwind scans `@fx/ui`'s `dist`, and the dev server's host allow-list. No behaviour change. | [0023-zero-code-comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-16 | Planned: a push to `main` deploys the site only after its `gate` passed. | [0032-merge-gate](../../changes/0032-merge-gate.md) |
 | 2026-12-16 | Planned: while the image stays private, the page shows how to build it from source in place of the `docker run` against the published image. | [0034-site-gates](../../changes/0034-site-gates.md) |
+| 2026-12-16 | Landed: the site is built by the `site` job of the CI workflow and deployed by its `deploy-site` job, on a push to `main` and only after `gate` passed; the `Pages` workflow is gone. | [0032-merge-gate](../../changes/0032-merge-gate.md) |

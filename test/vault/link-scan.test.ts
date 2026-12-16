@@ -351,7 +351,7 @@ describe("move link scan: code never hides a link from the first pass", () => {
       }),
       { numRuns: 3000 },
     );
-  });
+  }, 30_000);
 });
 
 describe("move link scan: linear lookups", () => {

@@ -4,8 +4,9 @@ This repo squash-merges every PR. The PR title becomes the single commit message
 on `main`, so PR titles MUST follow [Conventional Commits](https://www.conventionalcommits.org/).
 [release-please](https://github.com/googleapis/release-please) reads those
 commit messages to maintain a permanently-open release PR; merging that PR
-cuts a `vX.Y.Z` git tag, publishes a GitHub release, and triggers the Docker
-workflow to publish a versioned image. Per-commit titles inside a feature
+cuts a `vX.Y.Z` git tag and publishes a GitHub release, and the tag's CI run
+publishes a versioned image. CI's `title` job fails a PR whose title is not a
+Conventional Commit, and the `gate` check fails with it. Per-commit titles inside a feature
 branch can be free-form — only the squashed result feeds release-please.
 
 ## Before you open a PR
@@ -24,7 +25,10 @@ mise exec -- bun run check      # or: mise exec -- make build
 `bun audit` at level high, and the tests under `test/docs/` and `test/site/`)
 and then `bun run test:cov`. A tool version changes in `mise.toml`, and in the
 `Dockerfile` argument that copies it where there is one;
-`test/tool-versions.test.ts` fails while the copies differ.
+`test/tool-versions.test.ts` fails while the copies differ. One test runs the
+`jq` program of the workflow's `deploy-site` job, so `bun run test:cov` needs
+`jq` installed in `/usr/bin`, `/usr/local/bin`, `/bin` or `/opt/homebrew/bin`,
+as it is on GitHub's runners; mise does not provide it.
 
 ## Conventional Commit prefixes
 
