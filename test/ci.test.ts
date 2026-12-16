@@ -1,0 +1,342 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { LEFT_OUT, type Need, TITLE, classify, decide } from "./ci.ts";
+
+const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
+
+interface Step {
+  readonly uses?: string;
+  readonly with?: Readonly<Record<string, unknown>>;
+  readonly run?: string;
+}
+
+interface Job {
+  readonly needs?: string | string[];
+  readonly if?: string;
+  readonly permissions?: Readonly<Record<string, string>>;
+  readonly "timeout-minutes"?: number;
+  readonly steps?: Step[];
+}
+
+interface Workflow {
+  readonly on: Readonly<Record<string, Readonly<Record<string, unknown>> | null>>;
+  readonly permissions?: Readonly<Record<string, string>>;
+  readonly concurrency?: Readonly<Record<string, unknown>>;
+  readonly jobs: Readonly<Record<string, Job>>;
+}
+
+const ci = Bun.YAML.parse(readFileSync(join(WORKFLOWS, "ci.yml"), "utf8")) as Workflow;
+
+function job(name: string): Job {
+  const found = ci.jobs[name];
+  if (found === undefined) throw new Error(`ci.yml has no job ${name}`);
+  return found;
+}
+
+function needsOf(j: Job): string[] {
+  if (j.needs === undefined) return [];
+  return typeof j.needs === "string" ? [j.needs] : j.needs;
+}
+
+function topLevelTerms(expr: string, op: "&&" | "||"): string[] {
+  const terms: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === "'") quoted = !quoted;
+    if (quoted) continue;
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (depth === 0 && expr.startsWith(op, i)) {
+      terms.push(expr.slice(start, i).trim());
+      start = i + op.length;
+      i += op.length - 1;
+    }
+  }
+  terms.push(expr.slice(start).trim());
+  return terms;
+}
+
+function unwrap(expr: string): string {
+  const trimmed = expr.trim();
+  return trimmed.startsWith("${{") && trimmed.endsWith("}}")
+    ? trimmed.slice(3, -2).trim()
+    : trimmed;
+}
+
+const ok = (outputs?: Record<string, string>): Need =>
+  outputs === undefined ? { result: "success" } : { result: "success", outputs };
+const skipped: Need = { result: "skipped" };
+
+function allRan(code = "true", site = "true"): Record<string, Need> {
+  return {
+    changes: ok({ code, site }),
+    static: ok(),
+    title: ok(),
+    test: ok(),
+    coverage: ok(),
+    image: ok(),
+    site: ok(),
+  };
+}
+
+describe("changes", () => {
+  test("only docs/, top-level Markdown and site/ leave the code jobs out", () => {
+    expect(classify(["docs/specs/architecture/index.md", "README.md", "CHANGELOG.md"])).toEqual({
+      code: false,
+      site: false,
+    });
+    expect(classify(["site/src/App.tsx"])).toEqual({ code: false, site: true });
+    expect(classify(["docs/index.md", "site/index.html"])).toEqual({ code: false, site: true });
+    expect(classify([""])).toEqual({ code: false, site: false });
+  });
+
+  test("anything else is code, Markdown below the top level included", () => {
+    expect(classify(["test/fixtures/vault/note.md"])).toEqual({ code: true, site: false });
+    expect(classify([".gitignore"])).toEqual({ code: true, site: false });
+    expect(classify(["Dockerfile", "site/x.ts"])).toEqual({ code: true, site: true });
+    expect(classify(["docs.md/x"])).toEqual({ code: true, site: false });
+  });
+});
+
+describe("title", () => {
+  test("a Conventional Commit title passes", () => {
+    for (const title of [
+      "feat: add search",
+      "fix(api): clamp limit to 100",
+      "feat!: drop the token bootstrap",
+      "ci(pages): build the site without the mise cache",
+      "chore(main): release 1.6.0",
+    ]) {
+      expect(TITLE.test(title), title).toBe(true);
+    }
+  });
+
+  test("anything else fails", () => {
+    for (const title of [
+      "Add search",
+      "feat add search",
+      "feat:add search",
+      "feature: add search",
+      "fix(): empty scope",
+      "feat: ",
+      "",
+    ]) {
+      expect(TITLE.test(title), title).toBe(false);
+    }
+  });
+});
+
+describe("gate decision table", () => {
+  test("every job succeeded: passes", () => {
+    expect(decide(allRan(), "pull_request")).toEqual([]);
+  });
+
+  test("a job failed: fails and names it", () => {
+    expect(decide({ ...allRan(), test: { result: "failure" } }, "pull_request")).toEqual([
+      "test: failure",
+    ]);
+  });
+
+  test("a job was cancelled: fails and names it", () => {
+    expect(decide({ ...allRan(), image: { result: "cancelled" } }, "push")).toEqual([
+      "image: cancelled",
+    ]);
+  });
+
+  test("jobs left out by rule: a docs-only pull request passes", () => {
+    const needs = {
+      ...allRan("false", "false"),
+      test: skipped,
+      coverage: skipped,
+      image: skipped,
+      site: skipped,
+    };
+    expect(decide(needs, "pull_request")).toEqual([]);
+  });
+
+  test("the title job is left out by rule on a push, and required on a pull request", () => {
+    expect(decide({ ...allRan(), title: skipped }, "push")).toEqual([]);
+    expect(decide({ ...allRan(), title: skipped }, "pull_request")).toEqual([
+      "title: left out, but its rule requires it",
+    ]);
+  });
+
+  test("a job left out for any other reason fails", () => {
+    expect(decide({ ...allRan(), test: skipped, coverage: skipped }, "push")).toEqual([
+      "test: left out, but its rule requires it",
+      "coverage: left out, but its rule requires it",
+    ]);
+    expect(decide({ ...allRan("true", "false"), site: ok(), static: skipped }, "push")).toEqual([
+      "static: left out, but its rule requires it",
+    ]);
+  });
+
+  test("a failed changes job requires every job, so the ones it held back fail too", () => {
+    const needs = {
+      changes: { result: "failure" },
+      static: ok(),
+      title: ok(),
+      test: skipped,
+      coverage: skipped,
+      image: skipped,
+      site: skipped,
+    };
+    expect(decide(needs, "pull_request")).toEqual([
+      "changes: failure",
+      "test: left out, but its rule requires it",
+      "coverage: left out, but its rule requires it",
+      "image: left out, but its rule requires it",
+      "site: left out, but its rule requires it",
+    ]);
+  });
+
+  test("a job that never reported, or that the table does not know, fails", () => {
+    const { image: _image, ...rest } = allRan();
+    expect(decide(rest, "push")).toEqual(["image: never reported"]);
+    expect(decide({ ...allRan(), extra: ok() }, "push")).toEqual([
+      "extra: no rule in the gate's table",
+    ]);
+  });
+});
+
+describe("ci.yml", () => {
+  test("is the only workflow besides the scheduled mutation and convergence runs", () => {
+    expect(readdirSync(WORKFLOWS).sort()).toEqual(["ci.yml", "convergence.yml", "mutation.yml"]);
+  });
+
+  test("runs on every pull request, every push to main and every v* tag, with no path filter", () => {
+    expect(Object.keys(ci.on).sort()).toEqual(["pull_request", "push"]);
+    expect(ci.on.pull_request).toEqual({ types: ["opened", "synchronize", "reopened", "edited"] });
+    expect(ci.on.push).toEqual({ branches: ["main"], tags: ["v*"] });
+  });
+
+  test("cancels a superseded pull request run, and no other", () => {
+    expect(String(ci.concurrency?.group)).toContain("github.event.pull_request.number");
+    expect(String(ci.concurrency?.group)).toContain("github.run_id");
+    expect(ci.concurrency?.["cancel-in-progress"]).toBe(
+      "${{ github.event_name == 'pull_request' }}",
+    );
+  });
+
+  test("has exactly the jobs of the design, each with a time limit", () => {
+    expect(Object.keys(ci.jobs).sort()).toEqual(
+      [
+        "changes",
+        "static",
+        "title",
+        "test",
+        "coverage",
+        "image",
+        "site",
+        "gate",
+        "publish",
+        "release",
+        "deploy-site",
+      ].sort(),
+    );
+    const untimed = Object.entries(ci.jobs)
+      .filter(([, j]) => typeof j["timeout-minutes"] !== "number")
+      .map(([name]) => name);
+    expect(untimed).toEqual([]);
+  });
+
+  test("gate stands for every job its table names, and runs whatever they did", () => {
+    expect(needsOf(job("gate")).sort()).toEqual(Object.keys(LEFT_OUT).sort());
+    expect(job("gate").if).toBe("always()");
+  });
+
+  test("each job is left out under exactly the rule the gate's table holds", () => {
+    expect(job("changes").if).toBeUndefined();
+    expect(job("static").if).toBeUndefined();
+    expect(job("title").if).toBe("github.event_name == 'pull_request'");
+    expect(job("test").if).toBe("needs.changes.outputs.code == 'true'");
+    expect(job("image").if).toBe("needs.changes.outputs.code == 'true'");
+    expect(job("site").if).toBe("needs.changes.outputs.site == 'true'");
+    expect(needsOf(job("coverage"))).toEqual(["test"]);
+    expect(job("coverage").if).toBe("${{ !cancelled() && needs.test.result != 'skipped' }}");
+  });
+
+  test("publish, release and deploy-site do not run on a push whose gate failed", () => {
+    for (const name of ["publish", "release", "deploy-site"]) {
+      const j = job(name);
+      expect(needsOf(j), name).toContain("gate");
+      const expr = unwrap(j.if ?? "");
+      expect(topLevelTerms(expr, "||"), name).toHaveLength(1);
+      expect(topLevelTerms(expr, "&&"), name).toContain("needs.gate.result == 'success'");
+      expect(expr, name).not.toMatch(/\b(?:always|failure|cancelled)\s*\(/);
+    }
+    expect(topLevelTerms(unwrap(job("publish").if ?? ""), "&&")).toContain(
+      "needs.image.result == 'success'",
+    );
+    expect(topLevelTerms(unwrap(job("deploy-site").if ?? ""), "&&")).toEqual(
+      expect.arrayContaining(["needs.site.result == 'success'", "github.ref == 'refs/heads/main'"]),
+    );
+    expect(topLevelTerms(unwrap(job("release").if ?? ""), "&&")).toContain(
+      "github.ref == 'refs/heads/main'",
+    );
+  });
+
+  test("each write permission belongs to one job, and the workflow grants none by default", () => {
+    expect(ci.permissions).toEqual({});
+    const holders = (scope: string, level: string): string[] =>
+      Object.entries(ci.jobs)
+        .filter(([, j]) => j.permissions?.[scope] === level)
+        .map(([name]) => name)
+        .sort();
+    expect(holders("packages", "write")).toEqual(["publish"]);
+    expect(holders("contents", "write")).toEqual(["release"]);
+    expect(holders("pages", "write")).toEqual(["deploy-site"]);
+    expect(holders("id-token", "write")).toEqual(["coverage", "deploy-site"]);
+  });
+
+  test("jobs that can write packages, deploy or obtain an id-token run no project code", () => {
+    for (const name of ["publish", "deploy-site", "coverage", "release"]) {
+      const steps = job(name).steps ?? [];
+      const runs = steps.flatMap((s) => (typeof s.run === "string" ? [s.run] : []));
+      expect(
+        runs.filter((r) => /\bbunx?\b|\bnode\b|\bnpm\b|\bmake\b/.test(r)),
+        name,
+      ).toEqual([]);
+    }
+  });
+
+  test("every checkout leaves no credentials behind", () => {
+    const persisting = Object.entries(ci.jobs).flatMap(([name, j]) =>
+      (j.steps ?? [])
+        .filter((s) => s.uses?.startsWith("actions/checkout@") === true)
+        .filter((s) => s.with?.["persist-credentials"] !== false)
+        .map(() => name),
+    );
+    expect(persisting).toEqual([]);
+  });
+
+  test("the jobs whose output is published take nothing from a cache into it", () => {
+    for (const name of ["image", "site", "publish", "deploy-site"]) {
+      for (const s of job(name).steps ?? []) {
+        const action = s.uses?.split("@")[0] ?? "";
+        if (action === "jdx/mise-action") expect(s.with?.cache, name).toBe(false);
+        expect(action, name).not.toBe("actions/cache");
+        if (action === "actions/cache/restore") {
+          expect(name).toBe("image");
+          expect(s.with?.path).toBe("~/.cache/ob-models");
+        }
+        if (action === "docker/build-push-action") {
+          expect(s.with?.["cache-from"], name).toBeUndefined();
+          expect(s.with?.push, name).toBe(false);
+        }
+      }
+    }
+  });
+
+  test("release fails without its token and has no fallback", () => {
+    const steps = job("release").steps ?? [];
+    const please = steps.find((s) => s.uses?.startsWith("googleapis/release-please-action@"));
+    expect(please?.with?.token).toBe("${{ secrets.RELEASE_PLEASE_TOKEN }}");
+    expect(steps[0]?.run).toContain('if [ -z "$TOKEN" ]');
+    expect(steps[0]?.run).toContain("exit 1");
+  });
+});

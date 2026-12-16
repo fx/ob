@@ -1,27 +1,66 @@
 name: CI
 
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '.gitignore'
-      - 'site/**'
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - '.gitignore'
-      - 'site/**'
+    tags: ['v*']
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ci:
-    if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--') }}
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.list.outputs.code }}
+      site: ${{ steps.list.outputs.site }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+
+      - id: list
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            range="$BASE...$HEAD"
+          elif [ "$REF_TYPE" = branch ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            range="$BEFORE..$SHA"
+          else
+            range=""
+          fi
+          if [ -n "$range" ] && files=$(git diff --name-only "$range"); then
+            printf '%s\n' "$files" | bun --no-env-file test/ci.ts changes >> "$GITHUB_OUTPUT"
+          else
+            bun --no-env-file test/ci.ts changes --all >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,11 +79,54 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Static checks
-        run: bun run check:static
+      - run: bun run check:static
 
-      - name: Test (with coverage)
-        run: bun run test:cov
+  title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: bun --no-env-file test/ci.ts title
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun node
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run test:cov
 
       - name: Save coverage report
         if: always()
@@ -56,9 +138,10 @@ jobs:
           retention-days: 1
 
   coverage:
-    needs: ci
-    if: ${{ !cancelled() && needs.ci.result != 'skipped' }}
+    needs: test
+    if: ${{ !cancelled() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -72,9 +155,218 @@ jobs:
           name: coverage
           path: coverage
 
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v5
+      - uses: codecov/codecov-action@v5
         with:
           files: coverage/lcov.info
           use_oidc: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
           fail_ci_if_error: true
+
+  image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      id: ${{ steps.save.outputs.id }}
+      tags: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - id: sha
+        run: echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ob:test
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GIT_SHA=${{ steps.sha.outputs.short }}
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+          cache: false
+
+      - id: model
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ob-models
+          key: ob-model-Xenova-all-MiniLM-L6-v2
+
+      - name: Start the image and smoke-test it
+        env:
+          DOCKER_E2E: "1"
+          OB_DOCKER_SUDO: ""
+          OB_IMAGE_PREBUILT: "1"
+        run: |
+          export OB_E2E_MODELS="$HOME/.cache/ob-models"
+          mkdir -p "$OB_E2E_MODELS"
+          chmod -R a+rwX "$OB_E2E_MODELS"
+          bun test --no-env-file --timeout 600000 test/docker.test.ts
+
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.model.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ob-models
+          key: ob-model-Xenova-all-MiniLM-L6-v2
+
+      - id: save
+        if: github.event_name == 'push'
+        run: |
+          echo "id=$(docker image inspect --format '{{.Id}}' ob:test)" >> "$GITHUB_OUTPUT"
+          docker save ob:test | gzip > "$RUNNER_TEMP/image.tar.gz"
+
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun node
+          cache: false
+
+      - working-directory: site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bun install --frozen-lockfile
+
+      - working-directory: site
+        run: bun run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  gate:
+    needs: [changes, static, title, test, coverage, image, site]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
+
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: bun --no-env-file test/ci.ts gate
+
+  publish:
+    needs: [gate, image]
+    if: needs.gate.result == 'success' && needs.image.result == 'success' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/image
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - env:
+          ID: ${{ needs.image.outputs.id }}
+          TAGS: ${{ needs.image.outputs.tags }}
+        run: |
+          docker load --input "$RUNNER_TEMP/image/image.tar.gz"
+          loaded=$(docker image inspect --format '{{.Id}}' ob:test)
+          if [ "$loaded" != "$ID" ]; then
+            echo "loaded image $loaded is not the tested image $ID" >&2
+            exit 1
+          fi
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag ob:test "$tag"
+            docker push "$tag"
+          done <<< "$TAGS"
+
+  release:
+    needs: gate
+    if: needs.gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - env:
+          TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "the RELEASE_PLEASE_TOKEN secret is not set" >&2
+            exit 1
+          fi
+
+      - uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+
+  deploy-site:
+    needs: [gate, site]
+    if: needs.gate.result == 'success' && needs.site.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

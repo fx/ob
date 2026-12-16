@@ -187,7 +187,7 @@ describe("tool versions", () => {
         "Dockerfile ARG NODE_VERSION",
         "Dockerfile ARG OBSIDIAN_HEADLESS_VERSION",
         "package.json engines.bun",
-        "ci.yml ci jdx/mise-action",
+        "ci.yml static jdx/mise-action",
       ]),
     );
     expect(mismatches(sources)).toEqual([]);

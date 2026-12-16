@@ -1,0 +1,99 @@
+export interface Changes {
+  readonly code: boolean;
+  readonly site: boolean;
+}
+
+export const EVERYTHING: Changes = { code: true, site: true };
+
+export function classify(files: readonly string[]): Changes {
+  let code = false;
+  let site = false;
+  for (const file of files) {
+    if (file === "") continue;
+    if (file.startsWith("site/")) site = true;
+    else if (file.startsWith("docs/")) continue;
+    else if (!file.includes("/") && file.endsWith(".md")) continue;
+    else code = true;
+  }
+  return { code, site };
+}
+
+export const TITLE =
+  /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([\w./-]+\))?!?: \S.*$/;
+
+export interface Need {
+  readonly result?: string;
+  readonly outputs?: Readonly<Record<string, string>>;
+}
+
+export interface Context {
+  readonly event: string;
+  readonly changes: Changes;
+}
+
+export const LEFT_OUT: Readonly<Record<string, (ctx: Context) => boolean>> = {
+  changes: () => false,
+  static: () => false,
+  title: (ctx) => ctx.event !== "pull_request",
+  test: (ctx) => !ctx.changes.code,
+  coverage: (ctx) => !ctx.changes.code,
+  image: (ctx) => !ctx.changes.code,
+  site: (ctx) => !ctx.changes.site,
+};
+
+function changesOf(need: Need | undefined): Changes {
+  return {
+    code: need?.outputs?.code !== "false",
+    site: need?.outputs?.site !== "false",
+  };
+}
+
+export function decide(needs: Readonly<Record<string, Need>>, event: string): string[] {
+  const ctx: Context = { event, changes: changesOf(needs.changes) };
+  const problems: string[] = [];
+  for (const job of Object.keys(needs)) {
+    if (!(job in LEFT_OUT)) problems.push(`${job}: no rule in the gate's table`);
+  }
+  for (const [job, leftOut] of Object.entries(LEFT_OUT)) {
+    const result = needs[job]?.result;
+    if (result === "success") continue;
+    if (result === "skipped" && leftOut(ctx)) continue;
+    if (result === undefined) problems.push(`${job}: never reported`);
+    else if (result === "skipped") problems.push(`${job}: left out, but its rule requires it`);
+    else problems.push(`${job}: ${result}`);
+  }
+  return problems;
+}
+
+function outputLines(changes: Changes): string {
+  return `code=${changes.code}\nsite=${changes.site}\n`;
+}
+
+async function main(args: readonly string[]): Promise<number> {
+  const command = args[0];
+  if (command === "changes") {
+    const all = args[1] === "--all";
+    const files = all ? [] : (await Bun.stdin.text()).split("\n");
+    process.stdout.write(outputLines(all ? EVERYTHING : classify(files)));
+    return 0;
+  }
+  if (command === "title") {
+    const title = process.env.TITLE ?? "";
+    if (TITLE.test(title)) return 0;
+    process.stderr.write(`not a Conventional Commit title: ${JSON.stringify(title)}\n`);
+    return 1;
+  }
+  if (command === "gate") {
+    const needs = JSON.parse(process.env.NEEDS ?? "{}") as Record<string, Need>;
+    const problems = decide(needs, process.env.EVENT_NAME ?? "");
+    for (const [job, need] of Object.entries(needs)) {
+      process.stdout.write(`${job}: ${need.result ?? "unknown"}\n`);
+    }
+    for (const problem of problems) process.stderr.write(`gate: ${problem}\n`);
+    return problems.length === 0 ? 0 : 1;
+  }
+  process.stderr.write("usage: bun --no-env-file test/ci.ts changes [--all] | title | gate\n");
+  return 2;
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));
