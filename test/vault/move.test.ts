@@ -19,6 +19,7 @@ import { join } from "node:path";
 import {
   AlreadyExistsError,
   DocNotFoundError,
+  EmbedderError,
   InvalidPathError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
@@ -795,6 +796,26 @@ describe("movePath: links", () => {
       { path: "sub/n.md", code: "invalid_path", message: expect.any(String) },
     ]);
     expect(readFileSync(join(out, "n.md"), "utf8")).toBe("[[a]] OUTSIDE");
+  });
+
+  test("a note that fails for a server reason is failed internal with a fixed message, cause logged", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md", "A");
+    put(fx.root, "n.md", "[[a]]");
+    const marker = "PROVIDER-BODY-MARKER";
+    const deps = stepping(fx, (site, paths) => {
+      if (site === "rewrite.read" && (paths[0] as string).endsWith("n.md")) {
+        throw new EmbedderError(`provider said ${marker}`);
+      }
+    });
+    const res = await movePath(deps, fx.slug, "a.md", { destination: "b.md" });
+    expect(res.links?.failed).toEqual([
+      { path: "n.md", code: "internal", message: "the note could not be rewritten" },
+    ]);
+    expect(JSON.stringify(res)).not.toContain(marker);
+    expect(fx.logCalls.error.map((c) => [c.fields?.path, c.fields?.error])).toEqual([
+      ["n.md", `provider said ${marker}`],
+    ]);
   });
 
   test("a note that vanished before its read is failed not_found", async () => {

@@ -1,5 +1,5 @@
 import { ErrorCode as JsonRpcCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { OBError } from "../errors.ts";
+import { isClientError } from "../errors.ts";
 import { isMarkdownPath } from "../vault/contentType.ts";
 import { type CursorContext, openCursor, sealCursor } from "../vault/cursor.ts";
 import { type VaultServiceDeps, readFile } from "../vault/files.ts";
@@ -142,7 +142,7 @@ export function buildResourceHandler(
       try {
         result = await readFile(deps, slug, path);
       } catch (e) {
-        if (e instanceof OBError) throw notFound(uri);
+        if (isClientError(e)) throw notFound(uri);
         throw resourceFailure(e, deps.logger, { method: "resources/read", vault: slug, path });
       }
       return {
