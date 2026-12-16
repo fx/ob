@@ -4,10 +4,12 @@ import { type Embedder, EmbedderError } from "../embeddings/index.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
 import {
+  type NoteRead,
   isIndexablePath,
   isNotIndexableRead,
-  readIndexable,
-  readRegularNoFollow,
+  readIndexableNote,
+  readRegularNote,
+  wholeMs,
 } from "./scanner.ts";
 import type { StoreRow, VaultStore } from "./store.ts";
 
@@ -194,7 +196,6 @@ async function runLocked<T>(
 }
 
 export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {}): Pipeline {
-  const read = deps.readFile ?? readRegularNoFollow;
   const statMtime = deps.statMtimeMs ?? defaultStatMtime;
   const shaFn = deps.sha256 ?? defaultSha;
   const now = deps.now ?? Date.now;
@@ -229,13 +230,27 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     throw e;
   }
 
-  async function readContent(absPath: string, relPath: string): Promise<string | null> {
+  async function injectedRead(
+    readFile: (p: string) => Promise<string>,
+    absPath: string,
+  ): Promise<NoteRead> {
+    let mtimeMs: number;
     try {
-      if (deps.root !== undefined && deps.readFile === undefined) {
-        return await readIndexable(deps.root, relPath);
+      mtimeMs = await statMtime(absPath);
+    } catch {
+      mtimeMs = now();
+    }
+    return { mtimeMs, content: await readFile(absPath) };
+  }
+
+  async function readNote(absPath: string, relPath: string): Promise<NoteRead | null> {
+    try {
+      if (deps.readFile === undefined) {
+        if (deps.root !== undefined) return await readIndexableNote(deps.root, relPath);
+        return await readRegularNote(absPath);
       }
       if (deps.root !== undefined && !(await isIndexablePath(deps.root, relPath))) return null;
-      return await read(absPath);
+      return await injectedRead(deps.readFile, absPath);
     } catch (e) {
       if (isNotIndexableRead(e)) return null;
       return fail("indexer: read failed", relPath, e);
@@ -318,23 +333,19 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
 
   const upsertImpl = async (absPath: string, relPath: string): Promise<UpsertResult> => {
     if (stopped) return { indexed: false };
-    const content = await readContent(absPath, relPath);
-    if (content === null) {
+    const note = await readNote(absPath, relPath);
+    if (note === null) {
       await removeImpl(relPath);
       return { indexed: false };
     }
     if (stopped) return { indexed: false };
+    const { content } = note;
+    const mtimeMs = wholeMs(note.mtimeMs);
     const sha = shaFn(content);
     const unchanged = await storedShaEquals(relPath, sha);
     if (unchanged === true) {
       counters.documents.add(relPath);
       return { indexed: true };
-    }
-    let mtimeMs: number;
-    try {
-      mtimeMs = await statMtime(absPath);
-    } catch {
-      mtimeMs = now();
     }
     let chunks: Chunk[];
     try {
@@ -350,12 +361,6 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       return fail("indexer: embed failed", relPath, e);
     }
     if (stopped) return { indexed: false };
-    try {
-      const fp = await deps.store.fingerprint(relPath);
-      if (fp !== undefined && fp.sha256 !== sha && fp.mtimeMs > mtimeMs) {
-        return { indexed: true };
-      }
-    } catch {}
     const rows: StoreRow[] = chunks.map((c, i) => ({
       path: relPath,
       chunkIndex: c.index,

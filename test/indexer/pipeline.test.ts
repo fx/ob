@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Embedder, EmbedderError } from "../../src/embeddings/index.ts";
@@ -690,6 +690,25 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
     store.close();
   });
 
+  test("an injected read without a stat takes the file's own time in whole milliseconds", async () => {
+    const dir = tmpDir("pipe-mtime-real");
+    const abs = join(dir, "a.md");
+    writeFileSync(abs, "# H\n\nbody");
+    utimesSync(abs, 1_700_000_000.4567, 1_700_000_000.4567);
+    const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const pipe = buildPipeline({
+      slug: "v",
+      store,
+      embedder: fakeEmbedder(4),
+      logger: silent(),
+      readFile: async () => "# H\n\nbody",
+    });
+    await pipe.upsert(abs, "a.md");
+    const fp = await store.fingerprint("a.md");
+    expect(fp?.mtimeMs).toBe(1_700_000_000_456);
+    store.close();
+  });
+
   test("stat failure falls back to now() but still writes the row", async () => {
     const dir = tmpDir("pipe-mtime-fail");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
@@ -779,12 +798,12 @@ describe("per-path serialisation (LDKd)", () => {
     store.close();
   });
 
-  test("freshness re-check drops a write whose stored fingerprint is newer", async () => {
-    let writes = 0;
+  test("new content with an older time than the stored rows is still written", async () => {
+    let written: readonly StoreRow[] = [];
     const wrappingStore: VaultStore = {
       dim: 4,
-      upsert: async () => {
-        writes++;
+      upsert: async (_path, rows) => {
+        written = rows;
       },
       drop: async () => undefined,
       search: async () => [],
@@ -805,11 +824,12 @@ describe("per-path serialisation (LDKd)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
       readFile: async () => "# H\n\nbody",
-      statMtimeMs: async () => 1000,
+      statMtimeMs: async () => 1000.75,
       sha256: () => "older",
     });
-    await pipe.upsert("/abs/a.md", "a.md");
-    expect(writes).toBe(0);
+    expect(await pipe.upsert("/abs/a.md", "a.md")).toEqual({ indexed: true });
+    expect(written.length).toBeGreaterThan(0);
+    expect(written.every((r) => r.sha256 === "older" && r.mtimeMs === 1000)).toBe(true);
     expect(pipe.counters.errors).toBe(0);
   });
 });

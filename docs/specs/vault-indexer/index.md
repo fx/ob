@@ -79,7 +79,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 
 ### Initial scan
 
-- On startup the indexer MUST perform an initial scan of each vault directory. The scan does not wait for that vault's sync setup; notes the first sync brings in later are indexed through the watcher. The vault directory MUST exist before its watcher starts, created if necessary, because a watcher started on a missing folder never reports anything. (**Planned** for creating it: [Change 0038](../../changes/0038-index-convergence.md). Today, on a first start with several vaults, every vault but the first stays empty until a restart.)
+- On startup the indexer MUST perform an initial scan of each vault directory. The scan does not wait for that vault's sync setup; notes the first sync brings in later are indexed through the watcher. The vault directory MUST exist before its watcher starts, created if necessary with mode `0700`, because a watcher started on a missing folder never reports anything.
 - The scan MUST visit only [indexable](#indexable-paths) paths.
 - Before a vault is reported ready, the indexer MUST reconcile its existing rows: every indexed path that fails `isIndexablePath` at that moment — including a path whose file is gone, and a path that is now a symlink, such as rows a pre-0020 watcher indexed through a symlink — has its rows dropped under the drop guard. This sweep runs on every start, so rows orphaned while ob was stopped are cleared too.
 
@@ -146,8 +146,6 @@ Every reindex of an [indexable](#indexable-paths) path does only the work its co
 - If the path's stored vectors cannot be read, nothing is reused: every chunk is embedded and the reindex completes as usual. The failed read does not fail the reindex and is not counted in `IndexerStatus.errors`, but it MUST be logged at warn level with the vault, the path and the error, so a read that keeps failing, and the full re-embedding it causes, is visible.
 
 #### Scenario: Restart of an unchanged vault reads nothing
-
-> **Planned:** [Change 0038](../../changes/0038-index-convergence.md). Today a file whose modification time has a fraction of a millisecond is read again on every start.
 
 - **GIVEN** an indexed vault whose files have modification times with sub-millisecond precision, each indexed at the time it has on disk
 - **WHEN** the process restarts with no change on disk
@@ -458,7 +456,7 @@ Known limits:
 
 ### Concurrency
 
-Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. The note is read under that lock too, so the last reindex to run has read the latest bytes. After embedding, a reindex still re-reads the path's stored fingerprint and does not commit when the store holds a different `sha256` with a newer `mtime_ms`. That check dates from before reads were under the lock. Now it can only misfire, on content that is newer but carries an older time, and [Change 0038](../../changes/0038-index-convergence.md) removes it. The `sha256` comparison and the read of stored vectors run under the same lock, so they see exactly the rows the previous operation on the path left.
+Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. The note is read under that lock too, so the last reindex to run has read the latest bytes and commits them, whatever their modification time. The time stored with them is taken from the open file before its content is read, in whole milliseconds, the precision the scan compares at. A write that lands between that and the read and moves the time leaves the stored time older than the file's, so the next scan reads the note again; while the server runs, the watcher's event for that write reindexes it anyway. The `sha256` comparison and the read of stored vectors run under the same lock, so they see exactly the rows the previous operation on the path left.
 
 ### Store writes
 

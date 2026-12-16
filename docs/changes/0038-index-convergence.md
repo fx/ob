@@ -68,10 +68,10 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Lost updates: create the folder first, remove the check, compare whole milliseconds. Remove the test at `test/indexer/pipeline.test.ts:782`, which requires the bug.
-  - [ ] The convergence test with a fixed seed in the suite, and more seeds in the scheduled run.
-  - [ ] Two vaults, a slow `sync-setup`, an empty data folder: both notes are found without a restart.
-  - [ ] A restart of an unchanged vault opens no note.
+- [x] Lost updates: create the folder first, remove the check, compare whole milliseconds. Remove the test at `test/indexer/pipeline.test.ts:782`, which requires the bug.
+  - [x] The convergence test with a fixed seed in the suite, and more seeds in the scheduled run.
+  - [x] Two vaults, a slow `sync-setup`, an empty data folder: both notes are found without a restart.
+  - [x] A restart of an unchanged vault opens no note.
 - [ ] Retries and reporting: the failed-path set, batch fallback, `unindexed`, `watcherError`, and store errors that fail the vault. Extend the REST and MCP status schemas and the parity test.
   - [ ] Fault table: each store method fails in turn, and a table with truncated data, missing data and missing versions. No case ends `ready`, and the other vault always works.
   - [ ] The convergence test with an embedder that is down for longer than the edits last.

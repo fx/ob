@@ -58,14 +58,24 @@ export function isNotIndexableRead(e: unknown): boolean {
 
 const NO_FOLLOW_READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-export async function readRegularNoFollow(absPath: string): Promise<string> {
+export interface NoteRead {
+  readonly content: string;
+  readonly mtimeMs: number;
+}
+
+export async function readRegularNote(absPath: string): Promise<NoteRead> {
   const handle = await open(absPath, NO_FOLLOW_READ);
   try {
-    if (!(await handle.stat()).isFile()) throw new NotIndexableReadError(absPath);
-    return await handle.readFile("utf8");
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new NotIndexableReadError(absPath);
+    return { mtimeMs: opened.mtimeMs, content: await handle.readFile("utf8") };
   } finally {
     await handle.close();
   }
+}
+
+export async function readRegularNoFollow(absPath: string): Promise<string> {
+  return (await readRegularNote(absPath)).content;
 }
 
 export interface ReadIndexableHooks {
@@ -77,6 +87,14 @@ export async function readIndexable(
   rel: string,
   hooks: ReadIndexableHooks = {},
 ): Promise<string | null> {
+  return (await readIndexableNote(root, rel, hooks))?.content ?? null;
+}
+
+export async function readIndexableNote(
+  root: string,
+  rel: string,
+  hooks: ReadIndexableHooks = {},
+): Promise<NoteRead | null> {
   try {
     if (!(await isIndexablePath(root, rel))) return null;
     const abs = join(root, rel);
@@ -88,7 +106,7 @@ export async function readIndexable(
       if (!(await isIndexablePath(root, rel))) return null;
       const now = await lstat(abs);
       if (now.dev !== opened.dev || now.ino !== opened.ino) return null;
-      return await handle.readFile("utf8");
+      return { mtimeMs: opened.mtimeMs, content: await handle.readFile("utf8") };
     } finally {
       await handle.close();
     }
@@ -146,6 +164,10 @@ export interface ScanOptions {
 
 const DEFAULT_CONCURRENCY = 4;
 
+export function wholeMs(mtimeMs: number): number {
+  return Math.floor(mtimeMs);
+}
+
 function defaultSha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
@@ -191,7 +213,7 @@ export async function scanVault(
           try {
             onDiskMtime = await statMtime(file.absPath);
           } catch {}
-          if (onDiskMtime !== undefined && onDiskMtime === prev.mtimeMs) {
+          if (onDiskMtime !== undefined && wholeMs(onDiskMtime) === wholeMs(prev.mtimeMs)) {
             skipped++;
             continue;
           }

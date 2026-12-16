@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config, VaultConfig } from "../config/index.ts";
 import { type Embedder, buildEmbedder } from "../embeddings/index.ts";
@@ -200,9 +201,9 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
 
   try {
     for (const vault of cfg.vaults) {
-      const store = await openStore(cfg, vault, dim);
-
       const root = join(cfg.dataDir, "vaults", vault.slug);
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      const store = await openStore(cfg, vault, dim);
       const pipeline = buildPipelineImpl({
         slug: vault.slug,
         root,
