@@ -177,7 +177,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - [x] **README** — replace hand-run image instructions with a section describing automated tags. List the tag schemes consumers can pin to.
 - [x] **`docs/index.yml` + `docs/index.md`** — flip 0010 to `complete` in the same PR per the standing rule.
 - [x] **`docs/specs/architecture/index.md` changelog** — add a row noting the release-please + docker workflows have landed and the published tag schemes. The placeholder entry seeded by this PR will be updated/replaced at implementation time.
-- [ ] **First release PR sanity** — after merge, confirm release-please opens its release PR within minutes; merge it once to validate the tag-and-publish path end-to-end on a `0.1.1` patch (an empty `chore:` commit is acceptable to drive the first cycle). _(Post-merge)_
+- [x] **First release PR sanity** — after merge, confirm release-please opens its release PR within minutes; merge it once to validate the tag-and-publish path end-to-end on a `0.1.1` patch (an empty `chore:` commit is acceptable to drive the first cycle). _(Post-merge)_ Done: release-please has cut every release since, through `v1.5.0`.
 
 ## Open Questions
 
