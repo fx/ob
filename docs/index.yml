@@ -236,7 +236,7 @@ changes:
     path: changes/0030-strict-static-checks.md
     description: TypeScript 7 with stricter flags, Biome 2, a type-aware linter for dropped promises, enforced module boundaries, dead-code detection, and size limits that only go down.
     spec: architecture
-    status: draft
+    status: complete
     depends_on: ["0025", "0027"]
   - id: "0031"
     name: test-gates

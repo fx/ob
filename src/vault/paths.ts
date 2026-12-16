@@ -9,25 +9,17 @@ import {
 import { detectContentType } from "./contentType.ts";
 import { type CursorContext, openCursor, sealCursor } from "./cursor.ts";
 import {
-  type LinkScope,
-  type PathOpHooks,
-  resolveVault,
-  sha256,
-  tryReindexResult,
-  type VaultServiceDeps,
-} from "./files.ts";
-import {
   assertContained,
   atStep,
   dropIndexedUnder,
   dropUnlessIndexable,
-  type GuardContext,
   guardContext,
   guarded,
   guardedRead,
   tryDrop,
   vaultWide,
 } from "./guarded.ts";
+import type { GuardContext, PathOpHooks } from "./hooks.ts";
 import { buildFileIndex, type LinksReport, type ReindexOutcome, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
@@ -39,6 +31,13 @@ import {
   publishWithParents,
   refusesHardLinks,
 } from "./publish.ts";
+import {
+  type LinkScope,
+  resolveVault,
+  sha256,
+  tryReindexResult,
+  type VaultServiceDeps,
+} from "./service.ts";
 
 export const DEFAULT_LIMIT = 100;
 export const MAX_LIMIT = 1000;

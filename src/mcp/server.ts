@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
 import type { Logger } from "../log.ts";
-import { monotonicNow } from "../vault/files.ts";
+import { monotonicNow } from "../vault/service.ts";
 import type { ResourceHandler } from "./resources.ts";
 import type { ToolDefinition } from "./tool.ts";
 

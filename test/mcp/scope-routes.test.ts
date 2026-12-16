@@ -19,8 +19,8 @@ import {
 } from "../../src/mcp/index.ts";
 import { SCOPED_INSTRUCTIONS, VAULT_WIDE_COUNTS_NOTE } from "../../src/mcp/scope-tools.ts";
 import type { Supervisor } from "../../src/obsidian/index.ts";
-import type { VaultDescriptor } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import type { VaultDescriptor } from "../../src/vault/service.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";

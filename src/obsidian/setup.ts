@@ -5,18 +5,6 @@ import { checkSetupStatus } from "./status.ts";
 
 export type { Backoff } from "./backoff.ts";
 export { backoffDelay, DEFAULT_BACKOFF } from "./backoff.ts";
-export type SetupBackoff = Backoff;
-
-export class SetupTransientError extends Error {
-  readonly attempt: number;
-  readonly exitCode: number;
-  constructor(attempt: number, exitCode: number, vaultName: string) {
-    super(`sync-setup for "${vaultName}" failed on attempt ${attempt} with exit ${exitCode}`);
-    this.name = "SetupTransientError";
-    this.attempt = attempt;
-    this.exitCode = exitCode;
-  }
-}
 
 export class SetupPermanentError extends Error {
   readonly attempts: number;

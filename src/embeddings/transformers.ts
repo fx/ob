@@ -1,5 +1,5 @@
 import { EmbedderError } from "../errors.ts";
-import type { Embedder } from "./index.ts";
+import type { Embedder } from "./embedder.ts";
 
 export interface TransformersDeps {
   readonly loadPipeline?: (model: string, cacheDir: string) => Promise<TransformersPipeline>;

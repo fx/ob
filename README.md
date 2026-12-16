@@ -286,8 +286,8 @@ project got from greenfield to today.
 Every tool version lives once, in `mise.toml`: Bun, Node, `obsidian-headless`,
 hadolint, actionlint, shellcheck, zizmor and lychee, and the minimum mise
 version. `package.json` pins the npm dependencies (`@biomejs/biome`, `oxlint`,
-`@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` writes the Bun
-and Node versions and digests in its `FROM` lines and keeps an
+`knip`, `@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` writes the
+Bun and Node versions and digests in its `FROM` lines and keeps an
 `OBSIDIAN_HEADLESS_VERSION` argument; `test/tool-versions.test.ts` fails when
 any copy of a version differs from `mise.toml`. `bun add` and `bun update`
 take no version published less than 7 days ago (`minimumReleaseAge` in
@@ -366,8 +366,9 @@ are not part of the release path.
 |--------|----------|---------|
 | `RELEASE_PLEASE_TOKEN` | yes | A fine-grained PAT limited to this repository's contents and pull requests, used by the `release` job of `ci.yml`. The default `GITHUB_TOKEN` cannot start other workflow runs, so a release PR or `vX.Y.Z` tag it created would never run CI, and the semver image tags `:X.Y.Z` / `:X.Y` / `:X` / `:latest` would never be published. There is no fallback: `release` fails when the secret is missing. A GitHub App installation token does not fit, because it expires an hour after it is made. |
 
-`bun run lint` runs Biome, oxlint, the ast-grep rules under `rules/`, the comment
-check and `hadolint Dockerfile`. The comment check, `bun run lint:comments`,
+`bun run lint` runs Biome, oxlint, knip, the import check (`bun run lint:imports`,
+which checks the dependency direction on resolved paths), the ast-grep rules under
+`rules/`, the comment check and `hadolint Dockerfile`. The comment check, `bun run lint:comments`,
 fails on any comment in a tracked code or config file (ast-grep for parsed
 languages, `git grep` for the rest and for ast-grep's own ignore directive); see
 [Code Comments](docs/specs/architecture/index.md#code-comments) for what it

@@ -8,6 +8,7 @@ import { tempDir } from "./helpers/tmp.ts";
 const ROOT = join(import.meta.dir, "..");
 const MODULES = join(ROOT, "node_modules");
 const BIOME = join(MODULES, "@biomejs", "biome", "bin", "biome");
+const KNIP = join(MODULES, "knip", "dist", "cli.js");
 const OXLINT = join(MODULES, "oxlint", "bin", "oxlint");
 const TSGOLINT = join(
   MODULES,
@@ -65,13 +66,29 @@ function oxlint(source: string): { code: number; out: string } {
   });
 }
 
-function biome(source: string): { code: number; out: string } {
+function biome(source: string | Record<string, string>): { code: number; out: string } {
   const dir = project("lint-biome", {
     "biome.json": readFileSync(join(ROOT, "biome.json"), "utf8"),
     "package.json": readFileSync(join(ROOT, "package.json"), "utf8"),
-    "src/vault/move.ts": source,
+    ...(typeof source === "string" ? { "src/vault/move.ts": source } : source),
   });
   return run([BIOME, "lint", "--vcs-enabled=false", "--colors=off", "src"], dir);
+}
+
+function knip(test: string): { code: number; out: string } {
+  const dir = project("lint-knip", {
+    "knip.json": readFileSync(join(ROOT, "knip.json"), "utf8"),
+    "package.json": JSON.stringify({ name: "planted", private: true, type: "module" }),
+    "src/vault/move.ts": [
+      "const rename = (from: string): string => from;",
+      "export const move = (from: string): string => rename(from);",
+      "export const copy = (from: string): string => from;",
+      "export const pick = (from: string): string => copy(from);",
+      "",
+    ].join("\n"),
+    "test/move.test.ts": test,
+  });
+  return run([KNIP, "--no-progress", "--no-config-hints"], dir);
 }
 
 test("a filesystem rename whose await is dropped fails lint and names the line", () => {
@@ -155,4 +172,38 @@ test("a violation in a tracked file under a hidden or an ignored folder fails li
   const banned = sh(comments);
   expect(banned.out).toContain(".github/scripts/check.ts");
   expect(banned.code).not.toBe(0);
+});
+
+test("an import cycle fails lint even when every import in it is type-only", () => {
+  const chain = biome({
+    "src/vault/a.ts":
+      'import type { B } from "./b.ts";\n\nexport interface A {\n  readonly b?: B;\n}\n',
+    "src/vault/b.ts": "export interface B {\n  readonly n: number;\n}\n",
+  });
+  expect(chain.out).not.toContain("noImportCycles");
+  expect(chain.code).toBe(0);
+  const cycle = biome({
+    "src/vault/a.ts":
+      'import type { B } from "./b.ts";\n\nexport interface A {\n  readonly b?: B;\n}\n',
+    "src/vault/b.ts":
+      'import type { A } from "./a.ts";\n\nexport interface B {\n  readonly a?: A;\n}\n',
+  });
+  expect(cycle.out).toContain("src/vault/a.ts:1:");
+  expect(cycle.out).toContain("noImportCycles");
+  expect(cycle.code).not.toBe(0);
+});
+
+test("an export nothing imports fails lint and names it, unless its own file uses it", () => {
+  const used = knip(
+    'import { move, pick } from "../src/vault/move.ts";\n\nexport const all = [move, pick];\n',
+  );
+  expect(used.out).not.toContain("Unused exports");
+  expect(used.code).toBe(0);
+  const unused = knip(
+    'import { move } from "../src/vault/move.ts";\n\nexport const all = [move];\n',
+  );
+  expect(unused.out).toContain("Unused exports");
+  expect(unused.out).toContain("pick");
+  expect(unused.out).not.toContain("copy");
+  expect(unused.code).not.toBe(0);
 });

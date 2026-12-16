@@ -39,18 +39,15 @@
       "suspicious": {
         "noExplicitAny": "error",
         "noSkippedTests": "error",
-        "noUnassignedVariables": "error"
-      },
-      "style": {
-        "noRestrictedImports": {
+        "noUnassignedVariables": "error",
+        "noImportCycles": {
           "level": "error",
           "options": {
-            "paths": {
-              "gray-matter": "Frontmatter is read and written only through src/frontmatter.ts.",
-              "js-yaml": "Frontmatter is read and written only through src/frontmatter.ts."
-            }
+            "ignoreTypes": false
           }
-        },
+        }
+      },
+      "style": {
         "noCommonJs": "error"
       },
       "correctness": {
@@ -73,16 +70,6 @@
     }
   },
   "overrides": [
-    {
-      "includes": ["**/src/frontmatter.ts"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": "off"
-          }
-        }
-      }
-    },
     {
       "includes": ["src/**"],
       "linter": {

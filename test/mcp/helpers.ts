@@ -8,11 +8,11 @@ import { type Indexer, startIndexer } from "../../src/indexer/index.ts";
 import type { Logger } from "../../src/log.ts";
 import { buildToolRegistry } from "../../src/mcp/index.ts";
 import { buildResourceHandler, type ResourceHandler } from "../../src/mcp/resources.ts";
-import { buildMcpServer, type ToolRegistry } from "../../src/mcp/server.ts";
-import type { ToolDefinition } from "../../src/mcp/tool.ts";
+import type { ToolRegistry } from "../../src/mcp/server.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
-import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
-import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
+import type { GrepWorkerHandle } from "../../src/vault/grepProtocol.ts";
+import type { PathOpHooks } from "../../src/vault/hooks.ts";
+import type { VaultDescriptor, VaultServiceDeps } from "../../src/vault/service.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
@@ -161,9 +161,3 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
     },
   };
 }
-
-export function serverFor(fx: McpFixture): ReturnType<typeof buildMcpServer> {
-  return buildMcpServer(fx.registry, fx.resources);
-}
-
-export type { ToolDefinition };

@@ -8,8 +8,8 @@ import {
   encodeResourceCursor,
   parseObVaultUri,
 } from "../../src/mcp/resources.ts";
-import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import { listPaths } from "../../src/vault/paths.ts";
+import type { VaultServiceDeps } from "../../src/vault/service.ts";
 import { permissionDenied } from "../vault/helpers.ts";
 import { makeMcpFixture, waitFor } from "./helpers.ts";
 

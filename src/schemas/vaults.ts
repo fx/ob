@@ -49,3 +49,9 @@ export type VaultSummary = z.infer<typeof VaultSummary>;
 
 export const VaultsListResponse = z.array(VaultSummary);
 export type VaultsListResponse = z.infer<typeof VaultsListResponse>;
+
+export const ListVaultsInput = z.object({}).strict();
+export type ListVaultsInput = z.infer<typeof ListVaultsInput>;
+
+export const VaultStatusInput = z.object({ vault: z.string().min(1) }).strict();
+export type VaultStatusInput = z.infer<typeof VaultStatusInput>;

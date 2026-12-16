@@ -3,8 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { VaultNotFoundError } from "../../src/errors.ts";
-import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import { search } from "../../src/vault/search.ts";
+import type { VaultServiceDeps } from "../../src/vault/service.ts";
 import { makeHttpFixture, waitFor } from "../http/helpers.ts";
 import { makeVaultFixture } from "./helpers.ts";
 

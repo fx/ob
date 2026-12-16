@@ -515,8 +515,4 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
 export { InvalidPathError } from "../errors.ts";
 export type { DropOptions } from "./pipeline.ts";
 export type { SearchHit } from "./store.ts";
-export {
-  EmbeddingModelReadError,
-  PipelineVersionMismatchError,
-  StoreDimensionMismatchError,
-} from "./store.ts";
+export { PipelineVersionMismatchError, StoreDimensionMismatchError } from "./store.ts";
