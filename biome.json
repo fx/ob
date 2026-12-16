@@ -37,6 +37,17 @@
       },
       "suspicious": {
         "noExplicitAny": "error"
+      },
+      "nursery": {
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "gray-matter": "Frontmatter is read and written only through src/frontmatter.ts.",
+              "js-yaml": "Frontmatter is read and written only through src/frontmatter.ts."
+            }
+          }
+        }
       }
     }
   },
@@ -49,5 +60,17 @@
   },
   "organizeImports": {
     "enabled": true
-  }
+  },
+  "overrides": [
+    {
+      "include": ["src/frontmatter.ts"],
+      "linter": {
+        "rules": {
+          "nursery": {
+            "noRestrictedImports": "off"
+          }
+        }
+      }
+    }
+  ]
 }
