@@ -17,7 +17,6 @@ const LEAVES = new Set(["schemas", "config"]);
 const FRONTMATTER_PACKAGES = new Set(["gray-matter", "js-yaml"]);
 const FRONTMATTER_FILE = "src/frontmatter.ts";
 const SOURCE = /\.[cm]?[jt]sx?$/;
-const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mts", ".cts", ".mjs", ".cjs", ".json"];
 const RELATIVE = /^\.{1,2}(?:\/[A-Za-z0-9._@-]+)*\/?$/;
 const PACKAGE =
   /^(?:(?:node|bun):)?(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[A-Za-z0-9._@-]+)*$/;
@@ -227,31 +226,6 @@ function packageName(specifier: string): string {
   return bare.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? bare);
 }
 
-function kindOf(abs: string): "file" | "dir" | null {
-  try {
-    const st = statSync(abs);
-    return st.isDirectory() ? "dir" : "file";
-  } catch {
-    return null;
-  }
-}
-
-function resolvedPaths(root: string, target: string): string[] {
-  const abs = join(root, target);
-  const found = [abs, ...EXTENSIONS.map((ext) => `${abs}${ext}`)].filter(
-    (p) => kindOf(p) === "file",
-  );
-  if (kindOf(abs) === "dir") {
-    found.push(
-      abs,
-      ...EXTENSIONS.map((ext) => join(abs, `index${ext}`)).filter((p) => kindOf(p) === "file"),
-    );
-  }
-  if (found.length === 0) return [target];
-  const real = realpathSync(root);
-  return found.map((p) => relative(real, realpathSync(p)).split(sep).join("/"));
-}
-
 function owningPackage(path: string): string | null {
   const parts = path.split("/");
   const at = parts.lastIndexOf("node_modules");
@@ -265,9 +239,28 @@ function folderOf(root: string, path: string): string | null {
   if (parts[0] !== "src" || parts.length < 2) return null;
   const top = parts[1] ?? "";
   if (parts.length > 2) return top;
-  const abs = join(root, path);
-  if (existsSync(abs)) return statSync(abs).isDirectory() ? top : null;
-  return /\.[A-Za-z0-9]+$/.test(top) ? null : top;
+  return statSync(join(root, path)).isDirectory() ? top : null;
+}
+
+function resolveModule(root: string, file: string, specifier: string): string | null {
+  try {
+    return Bun.resolveSync(specifier, join(root, posix.dirname(file)));
+  } catch {
+    return null;
+  }
+}
+
+function resolveUrl(root: string, file: string, spelled: string): string | null {
+  const abs = join(root, posix.dirname(file), spelled);
+  return existsSync(abs) ? abs : null;
+}
+
+function classify(root: string, file: string, resolved: string): string | null {
+  if (!resolved.startsWith("/")) return null;
+  const real = relative(realpathSync(root), realpathSync(resolved)).split(sep).join("/");
+  const owner = owningPackage(real);
+  if (owner !== null) return packageRule(file, owner);
+  return file.startsWith("src/") ? layerRule(file, folderOf(root, real)) : null;
 }
 
 function layerRule(file: string, target: string | null): string | null {
@@ -316,28 +309,18 @@ function judge(
     return inSrc ? "a module reference in src/ must be a plain string literal" : null;
   }
   const url = ref.kind === "url";
-  if (url || specifier.startsWith(".")) {
-    const spelled = url && !specifier.startsWith(".") ? `./${specifier}` : specifier;
-    if (!RELATIVE.test(spelled)) {
-      return inSrc ? `module path "${specifier}" cannot be resolved statically` : null;
-    }
-    const lexical = posix.normalize(posix.join(posix.dirname(file), spelled));
-    for (const target of resolvedPaths(root, lexical)) {
-      const owner = owningPackage(target);
-      const message =
-        owner !== null
-          ? packageRule(file, owner)
-          : inSrc
-            ? layerRule(file, folderOf(root, target))
-            : null;
-      if (message !== null) return message;
-    }
-    return null;
+  const relativeForm = url || specifier.startsWith(".");
+  const spelled = url && !specifier.startsWith(".") ? `./${specifier}` : specifier;
+  if (inSrc && !(relativeForm ? RELATIVE : PACKAGE).test(spelled)) {
+    return `module specifier "${specifier}" cannot be resolved statically`;
   }
-  if (!PACKAGE.test(specifier)) {
-    return inSrc ? `module specifier "${specifier}" cannot be resolved statically` : null;
+  const named = relativeForm ? null : packageRule(file, packageName(specifier));
+  if (named !== null) return named;
+  const resolved = url ? resolveUrl(root, file, spelled) : resolveModule(root, file, specifier);
+  if (resolved === null) {
+    return inSrc ? `module specifier "${specifier}" does not resolve` : null;
   }
-  return packageRule(file, packageName(specifier));
+  return classify(root, file, resolved);
 }
 
 function position(text: string, offset: number): { line: number; column: number } {

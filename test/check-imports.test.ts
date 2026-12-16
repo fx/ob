@@ -21,6 +21,25 @@ const TREE: Record<string, string> = {
   "src/schemas/files.ts": "export const s = 1;\n",
   "src/config/index.ts": "export const c = 1;\n",
   "src/http/plain/index.ts": "export const p = 1;\n",
+  "src/http/routes/index.ts": "export const r = 1;\n",
+  "src/vault/index.ts": "export const v = 1;\n",
+  "src/vault/pkg/package.json": JSON.stringify({ main: "../../mcp/index.ts" }),
+  "src/vault/own/package.json": JSON.stringify({ main: "./own.ts" }),
+  "src/vault/own/own.ts": "export const o = 1;\n",
+  "src/vault/exported/package.json": JSON.stringify({ exports: { ".": "./entry.ts" } }),
+  "src/vault/exported/entry.ts": "export const x = 1;\n",
+  "node_modules/zod/v4/index.js": "export const z = 1;\n",
+  "node_modules/zod/v4/core/index.js": "export const z = 1;\n",
+  "node_modules/js-yaml/index.js": "export const y = 1;\n",
+  "node_modules/linked-entry/package.json": JSON.stringify({
+    name: "linked-entry",
+    exports: { ".": "./index.js" },
+  }),
+  "node_modules/plain-entry/package.json": JSON.stringify({
+    name: "plain-entry",
+    exports: { ".": "./index.js" },
+  }),
+  "node_modules/plain-entry/index.js": "export const p = 1;\n",
   "node_modules/zod/index.js": "export const z = 1;\n",
   "node_modules/js-yaml/lib/loader.js": "export const y = 1;\n",
   "node_modules/.store/gray-matter@4/node_modules/gray-matter/index.js": "export const g = 1;\n",
@@ -46,6 +65,13 @@ function tree(): string {
   symlinkSync(
     join(root, "node_modules", "js-yaml", "lib", "loader.js"),
     join(root, "src", "vault", "yaml.js"),
+  );
+  for (const name of ["view.tsx", "mod.mts", "com.cts"]) {
+    symlinkSync(join(root, "src", "mcp", "index.ts"), join(root, "src", "vault", name));
+  }
+  symlinkSync(
+    join(root, "src", "mcp", "index.ts"),
+    join(root, "node_modules", "linked-entry", "index.js"),
   );
   return root;
 }
@@ -143,6 +169,20 @@ const REJECTED: readonly (readonly [string, string, string, string])[] = [
     WORKER,
   ],
   ["extensionless symlink to an adapter file", VAULT, 'import { m } from "./alias";', CORE],
+  [".js naming a .ts symlink", VAULT, 'import { m } from "./alias.js";', CORE],
+  [".jsx naming a .tsx symlink", VAULT, 'import { m } from "./view.jsx";', CORE],
+  [".mjs naming a .mts symlink", VAULT, 'import { m } from "./mod.mjs";', CORE],
+  [".cjs naming a .cts symlink", VAULT, 'import { m } from "./com.cjs";', CORE],
+  ["folder whose package.json main points into mcp", VAULT, 'import { m } from "./pkg";', CORE],
+  ["package whose exports entry links into mcp", VAULT, 'import { m } from "linked-entry";', CORE],
+  ["missing file", VAULT, 'import { m } from "./missing.ts";', "does not resolve"],
+  [
+    "relative folder with only exports",
+    VAULT,
+    'import { x } from "./exported";',
+    "does not resolve",
+  ],
+  ["missing package", VAULT, 'import { m } from "no-such-package";', "does not resolve"],
   ["folder whose index is a symlink", VAULT, 'import { h } from "./indexed";', CORE],
   ["adapter folder index without extension", VAULT, 'import { p } from "../http/plain";', CORE],
   [
@@ -205,6 +245,12 @@ const REJECTED: readonly (readonly [string, string, string, string])[] = [
 ];
 
 const ALLOWED: readonly (readonly [string, string, string])[] = [
+  [".js naming a .ts file in its own folder", VAULT, 'import { v } from "./files.js";'],
+  ["folder whose package.json main stays in it", VAULT, 'import { o } from "./own";'],
+  ["package whose exports entry is its own file", VAULT, 'import { p } from "plain-entry";'],
+  ["builtin without prefix", VAULT, 'import { promises } from "fs";'],
+  ["bun builtin", VAULT, 'import { file } from "bun";'],
+  ["missing file in a test", "test/move.test.ts", 'import { m } from "./missing.ts";'],
   [
     "worker from an inline module URL",
     VAULT,
