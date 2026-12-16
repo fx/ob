@@ -31,13 +31,61 @@ function codeRanges(text: string): [number, number][] {
     const pos = node.position as NonNullable<typeof node.position>;
     ranges.push([pos.start.offset as number, pos.end.offset as number]);
   });
-  return ranges;
+  return ranges.sort((a, b) => a[0] - b[0]);
 }
 
-const inRanges = (i: number, ranges: readonly [number, number][]): boolean =>
-  ranges.some(([s, e]) => i >= s && i < e);
+export interface ScanMeter {
+  steps: number;
+}
 
-const WIKILINK = /(!?)\[\[([^[\]\n]*)\]\]/g;
+class RangeCursor {
+  private next = 0;
+  constructor(
+    private readonly ranges: readonly (readonly [number, number])[],
+    private readonly meter: ScanMeter,
+  ) {}
+
+  has(i: number): boolean {
+    this.meter.steps++;
+    while (this.next < this.ranges.length && (this.ranges[this.next] as [number, number])[1] <= i) {
+      this.meter.steps++;
+      this.next++;
+    }
+    const range = this.ranges[this.next];
+    return range !== undefined && i >= range[0];
+  }
+}
+
+interface WikiMatch {
+  readonly at: number;
+  readonly innerStart: number;
+  readonly inner: string;
+  readonly end: number;
+}
+
+function wikilinkMatches(text: string, meter: ScanMeter): WikiMatch[] {
+  const matches: WikiMatch[] = [];
+  let floor = 0;
+  let from = 0;
+  for (let p = text.indexOf("[["); p >= 0; p = text.indexOf("[[", from)) {
+    meter.steps += p + 2 - from;
+    let q = p + 2;
+    for (; q < text.length; q++) {
+      meter.steps++;
+      const c = text[q];
+      if (c === "[" || c === "]" || c === "\n") break;
+    }
+    if (text[q] === "]" && text[q + 1] === "]") {
+      const at = p - 1 >= floor && text[p - 1] === "!" ? p - 1 : p;
+      matches.push({ at, innerStart: p + 2, inner: text.slice(p + 2, q), end: q + 2 });
+      floor = q + 2;
+      from = q + 2;
+    } else {
+      from = p + 1;
+    }
+  }
+  return matches;
+}
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 
@@ -64,100 +112,232 @@ function percentDecode(s: string): string {
   }
 }
 
-function openingBracket(text: string, close: number): number {
-  let depth = 0;
-  for (let i = close - 1; i >= 0; i--) {
-    const c = text[i];
-    if (c === "\n" && text[i - 1] === "\n") return -1;
-    if (text[i - 1] === "\\") continue;
-    if (c === "]") depth++;
-    else if (c === "[") {
-      if (depth === 0) return i;
-      depth--;
-    }
-  }
-  return -1;
-}
+class BracketCursor {
+  private next = 0;
+  private readonly open: number[] = [];
+  constructor(
+    private readonly text: string,
+    private readonly code: RangeCursor,
+    private readonly meter: ScanMeter,
+  ) {}
 
-function skipSpace(text: string, i: number): number {
-  let j = i;
-  let newlines = 0;
-  while (j < text.length) {
-    const c = text[j];
-    if (c === " " || c === "\t") j++;
-    else if (c === "\n" && newlines === 0) {
-      newlines++;
-      j++;
-    } else break;
+  before(close: number): number {
+    const { text } = this;
+    this.meter.steps++;
+    for (; this.next < close; this.next++) {
+      this.meter.steps++;
+      const i = this.next;
+      const c = text[i];
+      if (c === "\n" && text[i - 1] === "\n") this.open.length = 0;
+      else if (text[i - 1] === "\\") continue;
+      else if (c === "[") this.open.push(this.code.has(i) ? -1 : i);
+      else if (c === "]") this.open.pop();
+    }
+    return this.open.at(-1) ?? -1;
   }
-  return j;
 }
 
 interface Destination {
-  readonly raw: string;
   readonly start: number;
+  readonly end: number;
   readonly angle: boolean;
   readonly next: number;
 }
 
-function scanDestination(text: string, i: number): Destination | null {
-  if (text[i] === "<") {
+interface PlainTables {
+  readonly depth: Int32Array;
+  readonly space: Int32Array;
+  readonly drop: Int32Array;
+}
+
+class DestinationScanner {
+  private live: Uint8Array | null = null;
+  private plain: PlainTables | null = null;
+  private readonly closers = new Map<string, Int32Array>();
+  private readonly afterTitle = new Map<number, number>();
+  constructor(
+    private readonly text: string,
+    private readonly meter: ScanMeter,
+  ) {}
+
+  skipSpace(i: number): number {
+    const { text } = this;
+    let j = i;
+    let newlines = 0;
+    while (j < text.length) {
+      this.meter.steps++;
+      const c = text[j];
+      if (c === " " || c === "\t") j++;
+      else if (c === "\n" && newlines === 0) {
+        newlines++;
+        j++;
+      } else break;
+    }
+    return j;
+  }
+
+  destination(i: number): Destination | null {
+    return this.text[i] === "<" ? this.angled(i) : this.unangled(i);
+  }
+
+  closingParen(i: number): number {
+    const { text } = this;
+    let j = this.skipSpace(i);
+    const open = text[j];
+    if (j > i && (open === '"' || open === "'" || open === "(")) {
+      const end = this.nextLive(open === "(" ? ")" : open, j + 1);
+      if (end >= text.length) return -1;
+      j = this.spaceAfterTitle(end + 1);
+    }
+    return text[j] === ")" ? j : -1;
+  }
+
+  private angled(i: number): Destination | null {
+    const { text } = this;
     for (let j = i + 1; j < text.length; j++) {
+      this.meter.steps++;
       const c = text[j];
       if (c === "\\") {
         j++;
         continue;
       }
       if (c === "\n" || c === "<") return null;
-      if (c === ">") return { raw: text.slice(i + 1, j), start: i + 1, angle: true, next: j + 1 };
+      if (c === ">") return { start: i + 1, end: j, angle: true, next: j + 1 };
     }
     return null;
   }
-  let depth = 0;
-  let j = i;
-  for (; j < text.length; j++) {
-    const c = text[j] as string;
-    if (c === "\\") {
-      j++;
-      continue;
+
+  private unangled(i: number): Destination | null {
+    const { depth, space, drop } = this.plainTables();
+    const stop = space[i] as number;
+    const close = (drop[i] as number) - 1;
+    if (close < stop) return { start: i, end: close, angle: false, next: close };
+    if (depth[stop] !== depth[i]) return null;
+    return { start: i, end: stop, angle: false, next: stop };
+  }
+
+  private spaceAfterTitle(i: number): number {
+    const known = this.afterTitle.get(i);
+    if (known !== undefined) return known;
+    const j = this.skipSpace(i);
+    this.afterTitle.set(i, j);
+    return j;
+  }
+
+  private liveMask(): Uint8Array {
+    if (this.live !== null) return this.live;
+    const { text } = this;
+    const live = new Uint8Array(text.length);
+    for (let k = 0; k < text.length; k++) {
+      this.meter.steps++;
+      if (text[k] === "\\") k++;
+      else live[k] = 1;
     }
-    if (c === " " || c === "\t" || c === "\n" || c < " ") break;
-    if (c === "(") depth++;
-    else if (c === ")") {
-      if (depth === 0) break;
-      depth--;
+    this.live = live;
+    return live;
+  }
+
+  private nextLive(c: string, from: number): number {
+    let next = this.closers.get(c);
+    if (next === undefined) {
+      const { text } = this;
+      const live = this.liveMask();
+      next = new Int32Array(text.length + 1);
+      next[text.length] = text.length;
+      for (let k = text.length - 1; k >= 0; k--) {
+        this.meter.steps++;
+        next[k] = live[k] === 1 && text[k] === c ? k : (next[k + 1] as number);
+      }
+      this.closers.set(c, next);
+    }
+    return next[from] as number;
+  }
+
+  private plainTables(): PlainTables {
+    if (this.plain !== null) return this.plain;
+    const { text, meter } = this;
+    const n = text.length;
+    const live = this.liveMask();
+    const depth = new Int32Array(n + 1);
+    for (let k = 0; k < n; k++) {
+      meter.steps++;
+      const c = text[k];
+      const step = live[k] !== 1 ? 0 : c === "(" ? 1 : c === ")" ? -1 : 0;
+      depth[k + 1] = (depth[k] as number) + step;
+    }
+    const space = new Int32Array(n + 1);
+    space[n] = n;
+    for (let k = n - 1; k >= 0; k--) {
+      meter.steps++;
+      space[k] = live[k] === 1 && (text[k] as string) <= " " ? k : (space[k + 1] as number);
+    }
+    const drop = new Int32Array(n + 1);
+    const lower: number[] = [];
+    for (let k = n; k >= 0; k--) {
+      meter.steps++;
+      const here = depth[k] as number;
+      while (lower.length > 0 && (depth[lower.at(-1) as number] as number) >= here) {
+        meter.steps++;
+        lower.pop();
+      }
+      drop[k] = lower.at(-1) ?? n + 1;
+      lower.push(k);
+    }
+    this.plain = { depth, space, drop };
+    return this.plain;
+  }
+}
+
+const SCHEME_START = /[A-Za-z]/;
+
+const SCHEME_REST = /[A-Za-z0-9+.-]/;
+
+function isInternalDestination(text: string, dest: Destination, meter: ScanMeter): boolean {
+  let first = "";
+  for (let k = dest.start, index = 0; k < dest.end; index++) {
+    meter.steps++;
+    let c = text[k] as string;
+    const next = text[k + 1];
+    if (c === "\\" && k + 1 < dest.end && next !== undefined && ESCAPABLE.test(next)) {
+      c = next;
+      k += 2;
+    } else {
+      k++;
+    }
+    if (index === 0) {
+      if (c === "#") return false;
+      if (c !== "/" && !SCHEME_START.test(c)) return true;
+      first = c;
+    } else if (first === "/") {
+      return c !== "/";
+    } else if (c === ":") {
+      return false;
+    } else if (!SCHEME_REST.test(c)) {
+      return true;
     }
   }
-  if (depth !== 0) return null;
-  return { raw: text.slice(i, j), start: i, angle: false, next: j };
+  return true;
 }
 
-function closingParen(text: string, i: number): number {
-  let j = skipSpace(text, i);
-  const open = text[j];
-  if (j > i && (open === '"' || open === "'" || open === "(")) {
-    const close = open === "(" ? ")" : open;
-    for (j++; j < text.length && text[j] !== close; j++) if (text[j] === "\\") j++;
-    if (j >= text.length) return -1;
-    j = skipSpace(text, j + 1);
-  }
-  return text[j] === ")" ? j : -1;
+function pathEnd(text: string, dest: Destination, meter: ScanMeter): number {
+  let k = dest.start;
+  for (; k < dest.end && text[k] !== "#"; k++) meter.steps++;
+  return k;
 }
 
-function isInternal(dest: string): boolean {
-  return !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(dest) && !dest.startsWith("#") && !dest.startsWith("//");
-}
-
-export function findLinks(text: string): FoundLink[] {
-  const code = codeRanges(text);
+function scanLinks(
+  text: string,
+  codeRanges: readonly (readonly [number, number])[],
+  skipInsideWikilinks: boolean,
+  meter: ScanMeter,
+): FoundLink[] {
   const links: FoundLink[] = [];
   const wikiRanges: [number, number][] = [];
-  for (const m of text.matchAll(WIKILINK)) {
-    const at = m.index as number;
-    if (inRanges(at, code)) continue;
-    wikiRanges.push([at, at + m[0].length]);
-    const inner = m[2] as string;
-    const innerStart = at + (m[1] as string).length + 2;
+  const wikiCode = new RangeCursor(codeRanges, meter);
+  for (const { at, innerStart, inner, end } of wikilinkMatches(text, meter)) {
+    meter.steps += inner.length;
+    if (wikiCode.has(at)) continue;
+    wikiRanges.push([at, end]);
     let target = inner;
     const bar = inner.indexOf("|");
     if (bar >= 0) target = inner.slice(0, inner[bar - 1] === "\\" ? bar - 1 : bar);
@@ -173,20 +353,27 @@ export function findLinks(text: string): FoundLink[] {
       end: innerStart + lead + linkpath.length,
       angle: false,
       constructStart: at,
-      constructEnd: at + m[0].length,
+      constructEnd: end,
     });
   }
+  const code = new RangeCursor(codeRanges, meter);
+  const wiki = new RangeCursor(skipInsideWikilinks ? wikiRanges : [], meter);
+  const brackets = new BracketCursor(text, new RangeCursor(codeRanges, meter), meter);
+  const destinations = new DestinationScanner(text, meter);
+  let from = 0;
   for (let i = text.indexOf("]("); i >= 0; i = text.indexOf("](", i + 1)) {
-    if (inRanges(i, code) || inRanges(i, wikiRanges) || text[i - 1] === "\\") continue;
-    const open = openingBracket(text, i);
-    if (open < 0 || inRanges(open, code)) continue;
-    const dest = scanDestination(text, skipSpace(text, i + 2));
-    const close = dest === null ? -1 : closingParen(text, dest.next);
+    meter.steps += i + 1 - from;
+    from = i + 1;
+    if (code.has(i) || wiki.has(i) || text[i - 1] === "\\") continue;
+    const open = brackets.before(i);
+    if (open < 0) continue;
+    const dest = destinations.destination(destinations.skipSpace(i + 2));
+    const close = dest === null ? -1 : destinations.closingParen(dest.next);
     if (dest === null || close < 0) continue;
-    const hash = dest.raw.indexOf("#");
-    const rawPath = hash >= 0 ? dest.raw.slice(0, hash) : dest.raw;
-    const processed = unescapeMd(dest.raw);
-    if (!isInternal(processed) || rawPath === "") continue;
+    if (!isInternalDestination(text, dest, meter)) continue;
+    const rawPath = text.slice(dest.start, pathEnd(text, dest, meter));
+    if (rawPath === "") continue;
+    meter.steps += rawPath.length;
     links.push({
       kind: "md",
       linkpath: percentDecode(unescapeMd(rawPath)),
@@ -198,6 +385,14 @@ export function findLinks(text: string): FoundLink[] {
     });
   }
   return links.sort((a, b) => a.start - b.start);
+}
+
+export function findLinks(text: string, meter: ScanMeter = { steps: 0 }): FoundLink[] {
+  return scanLinks(text, codeRanges(text), true, meter);
+}
+
+export function linkCandidates(text: string, meter: ScanMeter = { steps: 0 }): FoundLink[] {
+  return scanLinks(text, [], false, meter);
 }
 
 export interface FileIndex {
@@ -359,6 +554,23 @@ export interface RewriteInput {
   readonly moves: ReadonlyMap<string, string>;
   readonly before: FileIndex;
   readonly after: FileIndex;
+  readonly onParse?: () => void;
+}
+
+interface StaleLink {
+  readonly step: 1 | 2 | 3;
+  readonly target: string;
+}
+
+function staleLink(link: LinkShape, s0: string, s1: string, input: RewriteInput): StaleLink | null {
+  const r0 = resolveLink(link, s0, input.before);
+  if (r0 === null) return null;
+  const moved = input.moves.get(r0.path);
+  if (moved === undefined && s0 === s1) return null;
+  const expected = moved ?? r0.path;
+  const r1 = resolveLink(link, s1, input.after);
+  if (r1?.path === expected && !(r0.step === 1 && r1.step !== 1)) return null;
+  return { step: r0.step, target: expected };
 }
 
 export function planRewrite(
@@ -367,16 +579,15 @@ export function planRewrite(
   s1: string,
   input: RewriteInput,
 ): { text: string; links: number } | null | "unresolvable" {
+  if (s0 === s1 && !linkCandidates(text).some((l) => staleLink(l, s0, s1, input) !== null)) {
+    return null;
+  }
+  input.onParse?.();
   const edits: { start: number; end: number; text: string }[] = [];
   for (const link of findLinks(text)) {
-    const r0 = resolveLink(link, s0, input.before);
-    if (r0 === null) continue;
-    const moved = input.moves.get(r0.path);
-    if (moved === undefined && s0 === s1) continue;
-    const expected = moved ?? r0.path;
-    const r1 = resolveLink(link, s1, input.after);
-    if (r1?.path === expected && !(r0.step === 1 && r1.step !== 1)) continue;
-    const replacement = newLinkpath(link, text, r0.step, expected, s1, input.after);
+    const stale = staleLink(link, s0, s1, input);
+    if (stale === null) continue;
+    const replacement = newLinkpath(link, text, stale.step, stale.target, s1, input.after);
     if (replacement === null) return "unresolvable";
     edits.push({ start: link.start, end: link.end, text: replacement });
   }
@@ -456,7 +667,10 @@ async function rewriteNote(
     const { bytes } = await guardedRead(g, local);
     const text = decodeUtf8(bytes);
     if (text === null) return null;
-    const plan = planRewrite(text, s0, s1, args);
+    const plan = planRewrite(text, s0, s1, {
+      ...args,
+      onParse: () => deps.hooks?.onLinkParse?.(local),
+    });
     if (plan === null) return null;
     if (plan === "unresolvable") {
       throw new UnresolvableLinkError(

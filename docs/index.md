@@ -49,7 +49,7 @@
 | 0032 | [merge-gate](changes/0032-merge-gate.md) | [architecture](specs/architecture/) | draft | 0031 |
 | 0033 | [image-contents](changes/0033-image-contents.md) | [architecture](specs/architecture/) | complete | — |
 | 0034 | [site-gates](changes/0034-site-gates.md) | [landing-site](specs/landing-site/) | draft | 0030, 0032 |
-| 0035 | [move-link-scan](changes/0035-move-link-scan.md) | [rest-api](specs/rest-api/) | draft | 0027 |
+| 0035 | [move-link-scan](changes/0035-move-link-scan.md) | [rest-api](specs/rest-api/) | complete | 0027 |
 | 0036 | [chunker-completeness](changes/0036-chunker-completeness.md) | [vault-indexer](specs/vault-indexer/) | complete | 0025 |
 | 0037 | [process-lifecycle](changes/0037-process-lifecycle.md) | [obsidian-sync](specs/obsidian-sync/) | draft | 0029 |
 | 0038 | [index-convergence](changes/0038-index-convergence.md) | [vault-indexer](specs/vault-indexer/) | complete | 0025 |
