@@ -257,6 +257,36 @@ test("a package subpath is restricted like the package", () => {
   expect(yaml.code).not.toBe(0);
 });
 
+test("an import call, import type or module URL that reaches past the static import rules fails lint", () => {
+  const { dir, sh } = repository();
+  const rules = SCRIPTS["lint:rules"] ?? "";
+  writeFileSync(
+    join(dir, "src", "clean.ts"),
+    [
+      'export type Stats = import("node:fs").Stats;',
+      'export const worker = new URL("./worker.ts", import.meta.url).href;',
+      "",
+    ].join("\n"),
+  );
+  expect(sh(`git add -A && ${rules}`).code).toBe(0);
+  writeFileSync(
+    join(dir, "src", "clean.ts"),
+    [
+      'export type Routes = import("./mcp/index.ts").McpRoutes;',
+      "export const routes = await import(`./mcp/index.ts`);",
+      'export const worker = new URL("./http/index.ts", import.meta.url).href;',
+      "",
+    ].join("\n"),
+  );
+  const bypass = sh(`git add -A && ${rules}`);
+  expect(bypass.out).toContain("module-specifier-import-call");
+  expect(bypass.out).toContain("src/clean.ts:1:");
+  expect(bypass.out).toContain("src/clean.ts:2:");
+  expect(bypass.out).toContain("module-specifier-url");
+  expect(bypass.out).toContain("src/clean.ts:3:");
+  expect(bypass.code).not.toBe(0);
+});
+
 test("an export nothing imports fails lint and names it, unless its own file uses it", () => {
   const used = knip(
     'import { move, pick } from "../src/vault/move.ts";\n\nexport const all = [move, pick];\n',

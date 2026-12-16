@@ -1,0 +1,12 @@
+id: module-specifier-url
+language: TypeScript
+severity: error
+message: A module URL in src/ names a file in the same folder as a string literal, so it cannot reach past the dependency direction rules. See docs/specs/architecture/index.md#testing--lint
+files:
+  - src/**/*.ts
+rule:
+  pattern: new URL($SPEC, import.meta.url)
+constraints:
+  SPEC:
+    not:
+      regex: ^["']\./[^/]+["']$
