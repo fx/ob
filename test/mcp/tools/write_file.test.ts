@@ -155,8 +155,7 @@ test("write_file base64 with frontmatter on Markdown writes the decoded text", a
   });
   expect(r.isError).toBeUndefined();
   const onDisk = readFileSync(join(fx.vaultRoot, "n.md"), "utf8");
-  expect(onDisk).toContain('title: "hi"');
-  expect(onDisk).toContain("# héllo");
+  expect(onDisk).toBe("---\ntitle: hi\n---\n# héllo");
 });
 
 test("write_file base64 with frontmatter that is not UTF-8 is invalid_input", async () => {
