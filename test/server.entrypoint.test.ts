@@ -2,9 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { STARTUP_STOP_BUDGET_MS } from "../src/server.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
-
-const STARTUP_CLEANUP_BUDGET_MS = 10_000;
 
 const SERVER_ENTRY = resolve(import.meta.dir, "..", "src", "server.ts");
 
@@ -101,7 +100,7 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
     expect(proc.exitCode).toBe(78);
   }, 15_000);
 
-  test("SIGTERM while the embedder loads ends every ob child, waits out the budget for the indexer, opens no port and exits 0", async () => {
+  test("SIGTERM while the embedder loads ends every ob child, opens no port and exits 0 within 10 s", async () => {
     const ob = createScriptedOb();
     cleanup.push(async () => ob.cleanup());
     let requested!: () => void;
@@ -161,8 +160,8 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
     expect(proc.exitCode).toBeNull();
     await proc.exited;
     const elapsed = performance.now() - began;
-    expect(elapsed).toBeGreaterThanOrEqual(STARTUP_CLEANUP_BUDGET_MS - 100);
-    expect(elapsed).toBeLessThan(STARTUP_CLEANUP_BUDGET_MS + 2_000);
+    expect(elapsed).toBeGreaterThanOrEqual(STARTUP_STOP_BUDGET_MS - 100);
+    expect(elapsed).toBeLessThan(10_000);
     expect(proc.signalCode).toBeNull();
     expect(proc.exitCode).toBe(0);
     for (const pid of ob.pids()) expect(processAlive(pid)).toBe(false);

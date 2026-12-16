@@ -9,6 +9,7 @@ import { type Supervisor, type VaultStatus, startSupervisor } from "../src/obsid
 import {
   HTTP_IDLE_TIMEOUT_S,
   SHUTDOWN_TIMEOUT_MS,
+  STARTUP_STOP_BUDGET_MS,
   type ServeImpl,
   cliExit,
   installSignalHandlers,
@@ -1704,6 +1705,97 @@ describe("main — what a cancelled startup leaves behind", () => {
     expect(await exited).toBe(0);
     expect(await result).toBeUndefined();
     expect(settledAtExit).toBe(true);
+  });
+
+  test("the startup stop budget leaves the exit inside the 10-second contract", () => {
+    expect(STARTUP_STOP_BUDGET_MS).toBe(9_000);
+    expect(STARTUP_STOP_BUDGET_MS).toBeLessThan(SHUTDOWN_TIMEOUT_MS);
+  });
+
+  test("an indexer that never loads holds the exit only until the startup stop budget", async () => {
+    const { exit, code } = exitCode();
+    const indexer = pendingIndexer();
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () => fakeSupervisor(),
+      indexer.start,
+      { startupStopBudgetMs: 150 },
+    );
+    await indexer.started;
+    const began = performance.now();
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    const elapsed = performance.now() - began;
+    expect(await result).toBeUndefined();
+    expect(elapsed).toBeGreaterThanOrEqual(140);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  test("the startup stop budget counts from the signal, not from the cleanup", async () => {
+    const { exit, code } = exitCode();
+    let markStarted!: () => void;
+    const starting = new Promise<void>((r) => {
+      markStarted = r;
+    });
+    let finishStart!: (sup: Supervisor) => void;
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      () => {
+        markStarted();
+        return new Promise<Supervisor>((r) => {
+          finishStart = r;
+        });
+      },
+      async () => readyIndexer(),
+      { startupStopBudgetMs: 300 },
+    );
+    await starting;
+    const began = performance.now();
+    process.emit("SIGTERM");
+    await Bun.sleep(200);
+    finishStart(fakeSupervisor([], () => new Promise<void>(() => undefined)));
+    expect(await code).toBe(0);
+    const elapsed = performance.now() - began;
+    expect(await result).toBeUndefined();
+    expect(elapsed).toBeGreaterThanOrEqual(290);
+    expect(elapsed).toBeLessThan(450);
+  });
+
+  test("a signal during the cleanup of a failed start shortens it to the startup stop budget", async () => {
+    const { exit, code } = exitCode();
+    let stopping!: () => void;
+    const inStop = new Promise<void>((r) => {
+      stopping = r;
+    });
+    const result = main(
+      env(),
+      exit,
+      silentLogger(),
+      noServe,
+      async () =>
+        fakeSupervisor([], () => {
+          stopping();
+          return new Promise<void>(() => undefined);
+        }),
+      async () => {
+        throw new Error("indexer broke");
+      },
+      { startupStopBudgetMs: 100 },
+    );
+    await inStop;
+    const began = performance.now();
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    const elapsed = performance.now() - began;
+    expect(await result).toBeUndefined();
+    expect(elapsed).toBeGreaterThanOrEqual(90);
+    expect(elapsed).toBeLessThan(2_000);
   });
 
   test("an indexer that never loads holds the exit only until the cleanup timeout", async () => {

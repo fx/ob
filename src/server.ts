@@ -11,6 +11,7 @@ import { type Logger, createLogger } from "./log.ts";
 import { AuthMissingError, type Supervisor, startSupervisor } from "./obsidian/index.ts";
 
 export const SHUTDOWN_TIMEOUT_MS = 10_000;
+export const STARTUP_STOP_BUDGET_MS = 9_000;
 export const HTTP_IDLE_TIMEOUT_S = 60;
 export const HTTP_MAX_REQUEST_BODY_SIZE = Number.MAX_SAFE_INTEGER;
 
@@ -158,6 +159,7 @@ export type StartIndexerImpl = typeof startIndexer;
 
 export interface MainOptions {
   readonly cleanupTimeoutMs?: number;
+  readonly startupStopBudgetMs?: number;
 }
 
 export async function main(
@@ -170,6 +172,7 @@ export async function main(
   opts: MainOptions = {},
 ): Promise<RunningServer | undefined> {
   const cleanupTimeoutMs = opts.cleanupTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
+  const startupStopBudgetMs = opts.startupStopBudgetMs ?? STARTUP_STOP_BUDGET_MS;
   let env: Record<string, string | undefined>;
   let cfg: Config;
   try {
@@ -195,6 +198,7 @@ export async function main(
   }
 
   const startup = new AbortController();
+  let signalAt = 0;
   let running: RunningServer | undefined;
   let stoppedDuringStartup!: () => void;
   const startupStopped = new Promise<void>((resolve) => {
@@ -202,6 +206,7 @@ export async function main(
   });
   const disposeSignals = installSignalHandlers((): Promise<void> => {
     if (running !== undefined) return running.shutdown();
+    signalAt = performance.now();
     startup.abort();
     return startupStopped;
   }, exit);
@@ -219,11 +224,26 @@ export async function main(
     return undefined;
   };
   const cleanup = async (stops: Promise<unknown>[]): Promise<void> => {
-    await withTimeout(
-      Promise.allSettled(stops),
-      cleanupTimeoutMs,
-      "startup cleanup did not resolve within timeout",
-    ).catch(() => undefined);
+    const cleanupEnds = performance.now() + cleanupTimeoutMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let arm!: () => void;
+    const expired = new Promise<void>((resolve) => {
+      arm = (): void => {
+        clearTimeout(timer);
+        const ends = startup.signal.aborted
+          ? Math.min(cleanupEnds, signalAt + startupStopBudgetMs)
+          : cleanupEnds;
+        timer = setTimeout(resolve, Math.max(0, ends - performance.now()));
+      };
+    });
+    arm();
+    startup.signal.addEventListener("abort", arm, { once: true });
+    try {
+      await Promise.race([Promise.allSettled(stops), expired]);
+    } finally {
+      clearTimeout(timer);
+      startup.signal.removeEventListener("abort", arm);
+    }
   };
 
   let supervisor: Supervisor;
