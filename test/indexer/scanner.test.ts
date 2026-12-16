@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,6 +16,7 @@ import {
   isIndexablePath,
   isMarkdownFile,
   readIndexable,
+  readIndexableNote,
   scanVault,
   shouldIgnorePath,
   walkVault,
@@ -162,6 +172,20 @@ describe("readIndexable", () => {
     });
     expect(fifo).toBeNull();
     expect(await readIndexable(root3, "missing.md")).toBeNull();
+  });
+
+  test("the time is taken from the open file before its content is read", async () => {
+    const root = tmpRoot();
+    writeMd(root, "a.md", "# before");
+    utimesSync(join(root, "a.md"), 1_700_000_000.25, 1_700_000_000.25);
+    const before = statSync(join(root, "a.md")).mtimeMs;
+    const note = await readIndexableNote(root, "a.md", {
+      afterOpen: async () => {
+        utimesSync(join(root, "a.md"), 1_800_000_000, 1_800_000_000);
+      },
+    });
+    expect(note).toEqual({ content: "# before", mtimeMs: before });
+    expect(await readIndexableNote(root, "missing.md")).toBeNull();
   });
 
   test("a read fault other than a non-indexable entry propagates", async () => {
@@ -335,6 +359,22 @@ describe("scanVault", () => {
     expect(summary.scanned).toBe(0);
   });
 
+  test("mtime gate compares whole milliseconds", async () => {
+    const root = tmpRoot();
+    writeMd(root, "a.md", "any content");
+    let reads = 0;
+    const summary = await scanVault(root, async () => undefined, {
+      readFile: async () => {
+        reads++;
+        return "";
+      },
+      statMtimeMs: async () => 42.875,
+      lookupFingerprint: async () => ({ mtimeMs: 42, sha256: "anything" }),
+    });
+    expect(reads).toBe(0);
+    expect(summary.skipped).toBe(1);
+  });
+
   test("stat failure falls through to read+hash path", async () => {
     const root = tmpRoot();
     writeMd(root, "a.md", "content");
@@ -371,6 +411,30 @@ describe("scanVault", () => {
     expect(summary.scanned).toBe(1);
   });
 
+  test("a fingerprint the store cannot read fails the scan and stops it", async () => {
+    const root = tmpRoot();
+    for (let i = 0; i < 12; i++) writeMd(root, `n${i}.md`);
+    let lookups = 0;
+    let processed = 0;
+    await expect(
+      scanVault(
+        root,
+        async () => {
+          processed++;
+        },
+        {
+          concurrency: 2,
+          lookupFingerprint: async () => {
+            lookups++;
+            throw new Error("table unreadable");
+          },
+        },
+      ),
+    ).rejects.toThrow("table unreadable");
+    expect(processed).toBe(0);
+    expect(lookups).toBeLessThanOrEqual(2);
+  });
+
   test("uses default statMtimeMs (real fs.stat) when none injected", async () => {
     const root = tmpRoot();
     writeMd(root, "a.md", "content");
@@ -394,6 +458,25 @@ describe("scanVault", () => {
     const root = tmpRoot();
     writeMd(root, "a.md");
     const summary = await scanVault(root, async () => undefined, { concurrency: 0 });
+    expect(summary.scanned).toBe(1);
+  });
+
+  test("a read failure is handed to onReadError and still counted", async () => {
+    const root = tmpRoot();
+    writeMd(root, "a.md");
+    writeMd(root, "b.md");
+    const handed: [string, string][] = [];
+    const summary = await scanVault(root, async () => undefined, {
+      readFile: async (abs) => {
+        if (abs.endsWith("a.md")) throw new Error("EIO");
+        return "# B";
+      },
+      onReadError: async (file, error) => {
+        handed.push([file.relPath, (error as Error).message]);
+      },
+    });
+    expect(handed).toEqual([["a.md", "EIO"]]);
+    expect(summary.errors).toBe(1);
     expect(summary.scanned).toBe(1);
   });
 

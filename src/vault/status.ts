@@ -22,6 +22,8 @@ export function startingIndexerStatus(slug: string): IndexerStatus {
     lastIndexedAt: null,
     pending: 0,
     errors: 0,
+    unindexed: 0,
+    watcherError: null,
   };
 }
 

@@ -197,6 +197,8 @@ describe("VaultSummary, VaultsListResponse, VaultSyncStatus, VaultIndexerStatus"
     lastIndexedAt: 100,
     pending: 0,
     errors: 0,
+    unindexed: 0,
+    watcherError: null,
   };
   test("VaultSyncStatus parses", () => {
     expect(() => VaultSyncStatus.parse(sync)).not.toThrow();

@@ -5,7 +5,7 @@
 Make the index catch up with the files by itself: every vault is watched from the first start, content alone decides a reindex, failures are retried, and a damaged table is reported.
 
 **Spec:** [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0025
 
 ## Motivation
@@ -45,7 +45,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - The vault folder is created, mode `0700`, before its watcher starts.
 - The modification-time check after embedding goes. Both times are compared in whole milliseconds, and the time is taken from the open file before its content is read. A write in between that moves the time leaves the stored time older than the file's, so the next scan rereads it; one that keeps the old time is the [initial scan](../specs/vault-indexer/index.md#initial-scan)'s stated limit. While the server runs, the watcher event for that write reindexes the note by content either way.
-- Failed paths go to one set per vault. One timer with backoff puts them through the ordinary reindex. A batch that fails is tried again note by note before any of them counts as failed.
+- Failed paths go to one set per vault. One timer with backoff puts them through the ordinary reindex. A batch that fails is tried again note by note before any of them counts as failed, until two notes in a row fail alone; the rest then wait for the timer.
 - Store errors at open, in the sweep, and while counting rows make the vault `failed` instead of being dropped.
 
 ### Decisions
@@ -68,15 +68,15 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Lost updates: create the folder first, remove the check, compare whole milliseconds. Remove the test at `test/indexer/pipeline.test.ts:782`, which requires the bug.
-  - [ ] The convergence test with a fixed seed in the suite, and more seeds in the scheduled run.
-  - [ ] Two vaults, a slow `sync-setup`, an empty data folder: both notes are found without a restart.
-  - [ ] A restart of an unchanged vault opens no note.
-- [ ] Retries and reporting: the failed-path set, batch fallback, `unindexed`, `watcherError`, and store errors that fail the vault. Extend the REST and MCP status schemas and the parity test.
-  - [ ] Fault table: each store method fails in turn, and a table with truncated data, missing data and missing versions. No case ends `ready`, and the other vault always works.
-  - [ ] The convergence test with an embedder that is down for longer than the edits last.
-  - [ ] Nothing is kept for settled work: after 300 notes the in-flight set is empty.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Lost updates: create the folder first, remove the check, compare whole milliseconds. Remove the test at `test/indexer/pipeline.test.ts:782`, which requires the bug.
+  - [x] The convergence test with a fixed seed in the suite, and more seeds in the scheduled run.
+  - [x] Two vaults, a slow `sync-setup`, an empty data folder: both notes are found without a restart.
+  - [x] A restart of an unchanged vault opens no note.
+- [x] Retries and reporting: the failed-path set, batch fallback, `unindexed`, `watcherError`, and store errors that fail the vault. Extend the REST and MCP status schemas and the parity test.
+  - [x] Fault table: each store method fails in turn, and a table with truncated data, missing data and missing versions. No case ends `ready`, and the other vault always works.
+  - [x] The convergence test with an embedder that is down for longer than the edits last.
+  - [x] Nothing is kept for settled work: after 300 notes the in-flight set is empty.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

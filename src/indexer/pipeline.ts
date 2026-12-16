@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { type Embedder, EmbedderError } from "../embeddings/index.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
 import {
+  type NoteRead,
   isIndexablePath,
   isNotIndexableRead,
-  readIndexable,
-  readRegularNoFollow,
+  readIndexableNote,
+  readRegularNote,
+  wholeMs,
 } from "./scanner.ts";
 import type { StoreRow, VaultStore } from "./store.ts";
 
@@ -35,6 +38,19 @@ const STORE_RETRY_BASE_MS = 200;
 
 export const EMBED_BATCH_WINDOW_MS = 100;
 export const EMBED_BATCH_MAX_CHUNKS = 32;
+export const RETRY_BASE_MS = 1000;
+export const SINGLE_FAILURE_LIMIT = 2;
+export const RETRY_MAX_MS = 10 * 60 * 1000;
+
+export class EmbedSkippedError extends EmbedderError {
+  constructor(cause: unknown) {
+    super(
+      `not sent alone after ${SINGLE_FAILURE_LIMIT} notes in a row failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    this.name = "EmbedSkippedError";
+  }
+}
+const RETRY_CONCURRENCY = 4;
 
 function defaultSha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -75,7 +91,8 @@ export interface Pipeline {
   upsert(absPath: string, relPath: string): Promise<UpsertResult>;
   remove(relPath: string, opts?: DropOptions): Promise<void>;
   readonly counters: PipelineCounters;
-  markStopped(): void;
+  unindexed(): number;
+  markStopped(): Promise<void>;
   hydrateCounters(): Promise<void>;
 }
 
@@ -83,10 +100,14 @@ export interface BuildPipelineOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly batchWindowMs?: number;
   readonly batchMaxChunks?: number;
+  readonly retryBaseMs?: number;
+  readonly retryMaxMs?: number;
+  readonly track?: (work: Promise<unknown>) => void;
 }
 
 interface QueuedEmbed {
   readonly chunks: readonly Chunk[];
+  readonly key: string | undefined;
   resolve(vectors: Float32Array[]): void;
   reject(err: unknown): void;
 }
@@ -98,7 +119,10 @@ export class EmbedBatcher {
   private queue: QueuedEmbed[] = [];
   private queuedChunks = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private flushing = false;
+  private flushing: Promise<void> | null = null;
+  private readonly lastAlone = new Map<string, number>();
+  private attempts = 0;
+  private stopped = false;
 
   constructor(embedder: Embedder, windowMs: number, maxChunks: number) {
     this.embedder = embedder;
@@ -106,10 +130,11 @@ export class EmbedBatcher {
     this.maxChunks = maxChunks;
   }
 
-  submit(chunks: readonly Chunk[]): Promise<Float32Array[]> {
+  submit(chunks: readonly Chunk[], key?: string): Promise<Float32Array[]> {
     if (chunks.length === 0) return Promise.resolve([]);
+    if (this.stopped) return Promise.reject(new EmbedderError("embedding stopped"));
     return new Promise<Float32Array[]>((resolve, reject) => {
-      this.queue.push({ chunks, resolve, reject });
+      this.queue.push({ chunks, key, resolve, reject });
       this.queuedChunks += chunks.length;
       if (this.queuedChunks >= this.maxChunks) {
         if (this.timer !== null) {
@@ -130,44 +155,100 @@ export class EmbedBatcher {
     }, this.windowMs);
   }
 
-  async drain(): Promise<void> {
+  async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    await this.flush();
+    const queued = this.queue;
+    this.queue = [];
+    this.queuedChunks = 0;
+    for (const item of queued) item.reject(new EmbedderError("embedding stopped"));
+    await this.flushing;
   }
 
-  private async flush(): Promise<void> {
-    if (this.flushing) return;
-    if (this.queue.length === 0) return;
-    this.flushing = true;
+  private async embedChecked(chunks: readonly Chunk[]): Promise<Float32Array[]> {
+    const vectors = await this.embedder.embed(chunks.map((c) => c.embedText));
+    if (vectors.length !== chunks.length) {
+      throw new EmbedderError(
+        `embedder returned ${vectors.length} vectors for ${chunks.length} texts`,
+      );
+    }
+    return vectors;
+  }
+
+  private flush(): Promise<void> {
+    if (this.flushing !== null || this.stopped || this.queue.length === 0) return Promise.resolve();
     const batch = this.queue;
     this.queue = [];
     this.queuedChunks = 0;
+    const run = this.send(batch).finally(() => {
+      this.flushing = null;
+      if (!this.stopped && this.queue.length > 0 && this.timer === null) {
+        this.armTimer();
+      }
+    });
+    this.flushing = run;
+    return run;
+  }
+
+  forget(key: string): void {
+    this.lastAlone.delete(key);
+  }
+
+  private triedAt(item: QueuedEmbed): number {
+    return item.key === undefined ? 0 : (this.lastAlone.get(item.key) ?? 0);
+  }
+
+  private settleResolved(item: QueuedEmbed, vectors: Float32Array[]): void {
+    if (item.key !== undefined) this.lastAlone.delete(item.key);
+    item.resolve(vectors);
+  }
+
+  private settleAlone(item: QueuedEmbed, error: unknown): void {
+    if (item.key !== undefined) this.lastAlone.set(item.key, ++this.attempts);
+    item.reject(error);
+  }
+
+  private async send(batch: QueuedEmbed[]): Promise<void> {
     try {
-      const allTexts: string[] = [];
-      for (const item of batch) {
-        for (const c of item.chunks) allTexts.push(c.embedText);
-      }
-      const vectors = await this.embedder.embed(allTexts);
-      if (vectors.length !== allTexts.length) {
-        throw new EmbedderError(
-          `embedder returned ${vectors.length} vectors for ${allTexts.length} texts`,
-        );
-      }
+      const vectors = await this.embedChecked(batch.flatMap((item) => item.chunks));
       let cursor = 0;
       for (const item of batch) {
         const slice = vectors.slice(cursor, cursor + item.chunks.length);
         cursor += item.chunks.length;
-        item.resolve(slice);
+        this.settleResolved(item, slice);
       }
     } catch (e) {
-      for (const item of batch) item.reject(e);
-    } finally {
-      this.flushing = false;
-      if (this.queue.length > 0 && this.timer === null) {
-        this.armTimer();
+      if (batch.length === 1) {
+        const [only] = batch;
+        if (only !== undefined) this.settleAlone(only, e);
+        return;
+      }
+      let failures = 0;
+      let last: unknown = e;
+      const order = batch
+        .map((item, index) => ({ item, index, at: this.triedAt(item) }))
+        .sort((a, b) => a.at - b.at || a.index - b.index)
+        .map(({ item }) => item);
+      for (const item of order) {
+        if (this.stopped) {
+          item.reject(new EmbedderError("embedding stopped"));
+          continue;
+        }
+        if (failures >= SINGLE_FAILURE_LIMIT) {
+          item.reject(new EmbedSkippedError(last));
+          continue;
+        }
+        try {
+          this.settleResolved(item, await this.embedChecked(item.chunks));
+          failures = 0;
+        } catch (one) {
+          this.settleAlone(item, one);
+          failures++;
+          last = one;
+        }
       }
     }
   }
@@ -194,13 +275,14 @@ async function runLocked<T>(
 }
 
 export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {}): Pipeline {
-  const read = deps.readFile ?? readRegularNoFollow;
   const statMtime = deps.statMtimeMs ?? defaultStatMtime;
   const shaFn = deps.sha256 ?? defaultSha;
   const now = deps.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const windowMs = opts.batchWindowMs ?? EMBED_BATCH_WINDOW_MS;
   const maxChunks = opts.batchMaxChunks ?? EMBED_BATCH_MAX_CHUNKS;
+  const retryBaseMs = opts.retryBaseMs ?? RETRY_BASE_MS;
+  const retryMaxMs = opts.retryMaxMs ?? RETRY_MAX_MS;
 
   const counters: PipelineCounters = {
     errors: 0,
@@ -229,13 +311,27 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     throw e;
   }
 
-  async function readContent(absPath: string, relPath: string): Promise<string | null> {
+  async function injectedRead(
+    readFile: (p: string) => Promise<string>,
+    absPath: string,
+  ): Promise<NoteRead> {
+    let mtimeMs: number;
     try {
-      if (deps.root !== undefined && deps.readFile === undefined) {
-        return await readIndexable(deps.root, relPath);
+      mtimeMs = await statMtime(absPath);
+    } catch {
+      mtimeMs = now();
+    }
+    return { mtimeMs, content: await readFile(absPath) };
+  }
+
+  async function readNote(absPath: string, relPath: string): Promise<NoteRead | null> {
+    try {
+      if (deps.readFile === undefined) {
+        if (deps.root !== undefined) return await readIndexableNote(deps.root, relPath);
+        return await readRegularNote(absPath);
       }
       if (deps.root !== undefined && !(await isIndexablePath(deps.root, relPath))) return null;
-      return await read(absPath);
+      return await injectedRead(deps.readFile, absPath);
     } catch (e) {
       if (isNotIndexableRead(e)) return null;
       return fail("indexer: read failed", relPath, e);
@@ -293,7 +389,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       if (!known.has(c.embedText)) missing.set(c.embedText, c);
     }
     const toEmbed = Array.from(missing.values());
-    const fresh = await batcher.submit(toEmbed);
+    const fresh = await batcher.submit(toEmbed, relPath);
     toEmbed.forEach((c, i) => {
       known.set(c.embedText, fresh[i] as Float32Array);
     });
@@ -318,23 +414,19 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
 
   const upsertImpl = async (absPath: string, relPath: string): Promise<UpsertResult> => {
     if (stopped) return { indexed: false };
-    const content = await readContent(absPath, relPath);
-    if (content === null) {
+    const note = await readNote(absPath, relPath);
+    if (note === null) {
       await removeImpl(relPath);
       return { indexed: false };
     }
     if (stopped) return { indexed: false };
+    const { content } = note;
+    const mtimeMs = wholeMs(note.mtimeMs);
     const sha = shaFn(content);
     const unchanged = await storedShaEquals(relPath, sha);
     if (unchanged === true) {
       counters.documents.add(relPath);
       return { indexed: true };
-    }
-    let mtimeMs: number;
-    try {
-      mtimeMs = await statMtime(absPath);
-    } catch {
-      mtimeMs = now();
     }
     let chunks: Chunk[];
     try {
@@ -347,15 +439,10 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     try {
       vectors = await vectorsFor(relPath, chunks, unchanged !== undefined);
     } catch (e) {
+      if (stopped) return { indexed: false };
       return fail("indexer: embed failed", relPath, e);
     }
     if (stopped) return { indexed: false };
-    try {
-      const fp = await deps.store.fingerprint(relPath);
-      if (fp !== undefined && fp.sha256 !== sha && fp.mtimeMs > mtimeMs) {
-        return { indexed: true };
-      }
-    } catch {}
     const rows: StoreRow[] = chunks.map((c, i) => ({
       path: relPath,
       chunkIndex: c.index,
@@ -380,31 +467,102 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     return { indexed: true };
   };
 
+  const failed = new Map<string, string>();
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retrying = false;
+  let retryDelayMs = retryBaseMs;
+
+  function scheduleRetry(): void {
+    if (stopped || retrying || retryTimer !== null || failed.size === 0) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      const round = retryRound();
+      opts.track?.(round);
+    }, retryDelayMs);
+  }
+
+  async function retryRound(): Promise<void> {
+    retrying = true;
+    const queue = Array.from(failed);
+    const worker = async (): Promise<void> => {
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        if (stopped) return;
+        const [relPath, absPath] = next;
+        await upsert(absPath, relPath).catch(() => undefined);
+      }
+    };
+    await Promise.all(Array.from({ length: RETRY_CONCURRENCY }, worker));
+    retrying = false;
+    retryDelayMs = failed.size === 0 ? retryBaseMs : Math.min(retryDelayMs * 2, retryMaxMs);
+    scheduleRetry();
+  }
+
+  function settled<T>(
+    relPath: string,
+    absPath: string,
+    work: Promise<T>,
+    clears: (result: T) => boolean = () => true,
+  ): Promise<T> {
+    return work.then(
+      (result) => {
+        if (!stopped && clears(result)) {
+          failed.delete(relPath);
+          batcher.forget(relPath);
+        }
+        return result;
+      },
+      (e: unknown) => {
+        if (!stopped) {
+          failed.set(relPath, absPath);
+          scheduleRetry();
+        }
+        throw e;
+      },
+    );
+  }
+
   const upsert = (absPath: string, relPath: string): Promise<UpsertResult> =>
-    runLocked(relPath, lockTails, () => upsertImpl(absPath, relPath));
-  const remove = (relPath: string, opts: DropOptions = {}): Promise<void> =>
-    runLocked(relPath, lockTails, async () => {
-      const keep =
-        opts.unlessIndexable === true &&
-        deps.root !== undefined &&
-        (await isIndexablePath(deps.root, relPath));
-      if (!keep) await removeImpl(relPath);
-    });
+    settled(
+      relPath,
+      absPath,
+      runLocked(relPath, lockTails, () => upsertImpl(absPath, relPath)),
+    );
+  const remove = async (relPath: string, opts: DropOptions = {}): Promise<void> => {
+    await settled(
+      relPath,
+      deps.root === undefined ? relPath : join(deps.root, relPath),
+      runLocked(relPath, lockTails, async () => {
+        const keep =
+          opts.unlessIndexable === true &&
+          deps.root !== undefined &&
+          (await isIndexablePath(deps.root, relPath));
+        if (keep) return false;
+        await removeImpl(relPath);
+        return true;
+      }),
+      (dropped) => dropped,
+    );
+  };
 
   return {
     upsert,
     remove,
     counters,
-    markStopped(): void {
+    unindexed(): number {
+      return failed.size;
+    },
+    markStopped(): Promise<void> {
       stopped = true;
-      void batcher.drain();
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      return batcher.stop();
     },
     async hydrateCounters(): Promise<void> {
-      try {
-        const fps = await deps.store.fingerprints();
-        counters.documents = new Set(fps.keys());
-        counters.chunks = await deps.store.chunkCount();
-      } catch {}
+      const fps = await deps.store.fingerprints();
+      counters.documents = new Set(fps.keys());
+      counters.chunks = await deps.store.chunkCount();
     },
   };
 }

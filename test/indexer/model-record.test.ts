@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
+import { Field, FixedSizeList, Float32, Schema } from "apache-arrow";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
@@ -136,6 +137,7 @@ function countingEmbedder(inner: Embedder): Embedder & { chunkTexts: () => numbe
 }
 
 const MODEL_A = { provider: "transformers", model: "model-a" } as const;
+const MODEL_B = { provider: "transformers", model: "model-b" } as const;
 
 describe("embedding-model record file", () => {
   test("missing reads as undefined; a write round-trips and leaves no temporary file", () => {
@@ -246,6 +248,128 @@ describe("reconcileStore", () => {
     expect((err as Error).message).toContain("table=8 provider=4");
     expect(existsSync(embeddingModelPath(dataDir))).toBe(false);
     expect(await rowCount(dataDir, "v")).toBe(1);
+  });
+
+  interface Faults {
+    schema?: "unreadable" | number;
+    tableClose?: boolean;
+    dbClose?: boolean;
+    drop?: boolean;
+  }
+
+  function faulty(f: Faults): typeof lancedb.connect {
+    return (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () => db.tableNames(),
+        dropTable: (name: string) =>
+          f.drop === true ? Promise.reject(new Error("drop failed")) : db.dropTable(name),
+        close: () => {
+          db.close();
+          if (f.dbClose === true) throw new Error("connection close failed");
+        },
+        openTable: async (name: string) => {
+          const table = await db.openTable(name);
+          return {
+            schema: async () => {
+              if (f.schema === "unreadable") throw new Error("schema unreadable");
+              if (typeof f.schema === "number") {
+                return new Schema([
+                  new Field(
+                    "vector",
+                    new FixedSizeList(f.schema, new Field("item", new Float32(), true)),
+                    false,
+                  ),
+                ]);
+              }
+              return table.schema();
+            },
+            close: () => {
+              table.close();
+              if (f.tableClose === true) throw new Error("table close failed");
+            },
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+  }
+
+  test("a table close that fails after an unreadable schema does not fail reconciliation", async () => {
+    const dataDir = tmpDataDir("close-after-schema");
+    await reconcileStore({ ...base, dataDir });
+    await seedTable(dataDir, "v", 4);
+    const connect = faulty({ schema: "unreadable", tableClose: true });
+    await reconcileStore({ ...base, dataDir, connect });
+    expect(await tableNames(dataDir)).toEqual(["v"]);
+  });
+
+  test("a table close that fails does not hide a dimension mismatch", async () => {
+    const dataDir = tmpDataDir("close-after-mismatch");
+    await reconcileStore({ ...base, dataDir });
+    await seedTable(dataDir, "v", 4);
+    const connect = faulty({ schema: 8, tableClose: true });
+    await expect(reconcileStore({ ...base, dataDir, connect })).rejects.toBeInstanceOf(
+      StoreDimensionMismatchError,
+    );
+  });
+
+  test("a connection close that fails does not fail reconciliation", async () => {
+    const dataDir = tmpDataDir("db-close");
+    await reconcileStore({ ...base, dataDir });
+    await seedTable(dataDir, "v", 4);
+    await reconcileStore({ ...base, dataDir, connect: faulty({ dbClose: true }) });
+    await reconcileStore({ ...base, model: MODEL_B, dataDir, connect: faulty({ dbClose: true }) });
+    expect(readEmbeddingModel(dataDir)).toEqual(MODEL_B);
+    expect(await tableNames(dataDir)).toEqual([]);
+  });
+
+  test("a rebuild whose drop fails removes the table's folder instead", async () => {
+    const dataDir = tmpDataDir("drop-fails");
+    await reconcileStore({ ...base, slugs: ["v", "w"], dataDir });
+    await seedTable(dataDir, "v", 4);
+    await seedTable(dataDir, "w", 4);
+    const lines: string[] = [];
+    await reconcileStore({
+      ...base,
+      model: MODEL_B,
+      slugs: ["v", "w"],
+      dataDir,
+      connect: faulty({ drop: true }),
+      logger: createLogger({ level: "info", write: (l) => lines.push(l) }),
+    });
+    expect(readEmbeddingModel(dataDir)).toEqual(MODEL_B);
+    expect(existsSync(join(dataDir, "lancedb", "v.lance"))).toBe(false);
+    expect(existsSync(join(dataDir, "lancedb", "w.lance"))).toBe(false);
+    expect(await tableNames(dataDir)).toEqual([]);
+    expect(lines.some((l) => l.includes("table could not be dropped"))).toBe(true);
+  });
+
+  test("a configured table whose schema cannot be read is left to its vault's open", async () => {
+    const dataDir = tmpDataDir("schema-unreadable");
+    await reconcileStore({ ...base, slugs: ["v", "w"], dataDir });
+    await seedTable(dataDir, "v", 4);
+    await seedTable(dataDir, "w", 4);
+    const connect = (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () => db.tableNames(),
+        dropTable: (name: string) => db.dropTable(name),
+        close: () => db.close(),
+        openTable: async (name: string) => {
+          const table = await db.openTable(name);
+          if (name !== "v") return table;
+          return {
+            schema: () => Promise.reject(new Error("schema unreadable")),
+            close: () => table.close(),
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+    await reconcileStore({ ...base, slugs: ["v", "w"], dataDir, connect });
+    expect(await tableNames(dataDir)).toEqual(["v", "w"]);
+    await expect(
+      reconcileStore({ ...base, dim: 8, slugs: ["v", "w"], dataDir, connect }),
+    ).rejects.toBeInstanceOf(StoreDimensionMismatchError);
   });
 
   test("a missing record checks a table with no vector column as a mismatch", async () => {

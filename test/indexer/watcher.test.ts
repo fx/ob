@@ -166,12 +166,14 @@ describe("startWatcher (real fs)", () => {
     const sink = collect();
     let captured: Error | null = null;
     const logEntries: string[] = [];
+    const logFields: unknown[] = [];
     const logger = {
       trace: () => undefined,
       debug: () => undefined,
       info: () => undefined,
-      warn: (msg: string): void => {
+      warn: (msg: string, fields?: unknown): void => {
         logEntries.push(msg);
+        logFields.push(fields);
       },
       error: () => undefined,
     };
@@ -198,6 +200,7 @@ describe("startWatcher (real fs)", () => {
     const w = startWatcher(root, sink.on, {
       watchImpl: fakeWatch,
       logger,
+      vault: "v",
       onError: (e) => {
         captured = e;
       },
@@ -209,6 +212,7 @@ describe("startWatcher (real fs)", () => {
     expect((captured as unknown as Error).message).toBe("ENOSPC: no space");
     expect(w.lastError()?.message).toBe("ENOSPC: no space");
     expect(logEntries).toContain("indexer: chokidar error");
+    expect(logFields).toContainEqual({ vault: "v", error: "ENOSPC: no space" });
   });
 
   test("non-Error error payload is wrapped in Error", async () => {

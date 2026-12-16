@@ -627,6 +627,8 @@ describe("server-error logging branch", () => {
           lastIndexedAt: null,
           pending: 0,
           errors: 0,
+          unindexed: 0,
+          watcherError: null,
         },
       ],
       status: () => null,

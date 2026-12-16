@@ -54,6 +54,8 @@ function makeFixture(label: string): FolderHttpFixture {
     lastIndexedAt: null,
     pending: 0,
     errors: 0,
+    unindexed: 0,
+    watcherError: null,
   };
   const drops: { slug: string; path: string }[] = [];
   const indexer: Indexer = {

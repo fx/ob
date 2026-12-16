@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Embedder, EmbedderError } from "../../src/embeddings/index.ts";
@@ -665,8 +665,89 @@ describe("EmbedBatcher coalescing (LDKK)", () => {
     expect(va.length).toBe(1);
     expect(vb.length).toBe(1);
     expect(batches).toEqual([["a", "b"]]);
-    await batcher.drain();
-    expect(batches.length).toBe(1);
+  });
+
+  test("stopping during a flush waits for it, cancels queued work and sends nothing more", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const batches: string[][] = [];
+    const slow: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        batches.push(texts);
+        await gate;
+        return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+      },
+    };
+    const chunk = (embedText: string): Chunk => ({
+      index: 0,
+      headingPath: [],
+      text: embedText,
+      embedText,
+      frontmatter: {},
+      links: [],
+      tags: [],
+    });
+    const batcher = new EmbedBatcher(slow, 1, 32);
+    const sent = batcher.submit([chunk("a")]);
+    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    const queued = batcher.submit([chunk("b")]);
+    const queuedSettled = queued.then(
+      () => "resolved",
+      (e: unknown) => e,
+    );
+    let stopped = false;
+    const stopping = batcher.stop().then(() => {
+      stopped = true;
+    });
+    expect(await queuedSettled).toBeInstanceOf(EmbedderError);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(stopped).toBe(false);
+    release();
+    await stopping;
+    expect((await sent).length).toBe(1);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(batches).toEqual([["a"]]);
+    await expect(batcher.submit([chunk("c")])).rejects.toBeInstanceOf(EmbedderError);
+    expect(batches).toEqual([["a"]]);
+  });
+
+  test("a failed batch stops trying notes alone once stopped", async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const batches: string[][] = [];
+    const failing: Embedder = {
+      dim: 4,
+      async embed(texts) {
+        batches.push(texts);
+        await gate;
+        throw new EmbedderError("down");
+      },
+    };
+    const chunk = (embedText: string): Chunk => ({
+      index: 0,
+      headingPath: [],
+      text: embedText,
+      embedText,
+      frontmatter: {},
+      links: [],
+      tags: [],
+    });
+    const batcher = new EmbedBatcher(failing, 1, 32);
+    const results = Promise.allSettled([
+      batcher.submit([chunk("a")]),
+      batcher.submit([chunk("b")]),
+    ]);
+    while (batches.length === 0) await new Promise((r) => setTimeout(r, 2));
+    const stopping = batcher.stop();
+    release();
+    await stopping;
+    expect((await results).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(batches).toEqual([["a", "b"]]);
   });
 });
 
@@ -687,6 +768,25 @@ describe("mtime is recorded from fs.stat (LDKQ)", () => {
     await pipe.upsert("/abs/a.md", "a.md");
     const fp = await store.fingerprint("a.md");
     expect(fp?.mtimeMs).toBe(FROZEN_MTIME);
+    store.close();
+  });
+
+  test("an injected read without a stat takes the file's own time in whole milliseconds", async () => {
+    const dir = tmpDir("pipe-mtime-real");
+    const abs = join(dir, "a.md");
+    writeFileSync(abs, "# H\n\nbody");
+    utimesSync(abs, 1_700_000_000.4567, 1_700_000_000.4567);
+    const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const pipe = buildPipeline({
+      slug: "v",
+      store,
+      embedder: fakeEmbedder(4),
+      logger: silent(),
+      readFile: async () => "# H\n\nbody",
+    });
+    await pipe.upsert(abs, "a.md");
+    const fp = await store.fingerprint("a.md");
+    expect(fp?.mtimeMs).toBe(1_700_000_000_456);
     store.close();
   });
 
@@ -779,12 +879,12 @@ describe("per-path serialisation (LDKd)", () => {
     store.close();
   });
 
-  test("freshness re-check drops a write whose stored fingerprint is newer", async () => {
-    let writes = 0;
+  test("new content with an older time than the stored rows is still written", async () => {
+    let written: readonly StoreRow[] = [];
     const wrappingStore: VaultStore = {
       dim: 4,
-      upsert: async () => {
-        writes++;
+      upsert: async (_path, rows) => {
+        written = rows;
       },
       drop: async () => undefined,
       search: async () => [],
@@ -805,11 +905,12 @@ describe("per-path serialisation (LDKd)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
       readFile: async () => "# H\n\nbody",
-      statMtimeMs: async () => 1000,
+      statMtimeMs: async () => 1000.75,
       sha256: () => "older",
     });
-    await pipe.upsert("/abs/a.md", "a.md");
-    expect(writes).toBe(0);
+    expect(await pipe.upsert("/abs/a.md", "a.md")).toEqual({ indexed: true });
+    expect(written.length).toBeGreaterThan(0);
+    expect(written.every((r) => r.sha256 === "older" && r.mtimeMs === 1000)).toBe(true);
     expect(pipe.counters.errors).toBe(0);
   });
 });
@@ -861,7 +962,7 @@ describe("hydrateCounters (LDKZ)", () => {
     store.close();
   });
 
-  test("hydrate failure leaves counters at 0 (best-effort)", async () => {
+  test("a hydrate that cannot read the table rejects and leaves counters at 0", async () => {
     const failing: VaultStore = {
       dim: 4,
       upsert: async () => undefined,
@@ -886,7 +987,7 @@ describe("hydrateCounters (LDKZ)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
     });
-    await pipe.hydrateCounters();
+    await expect(pipe.hydrateCounters()).rejects.toThrow("disk on fire");
     expect(pipe.counters.documents.size).toBe(0);
   });
 });
@@ -965,7 +1066,7 @@ describe("markStopped (LDKr)", () => {
     expect(writes).toBe(0);
   });
 
-  test("markStopped while a submission is pending drains the batcher", async () => {
+  test("markStopped while a submission is queued cancels it without embedding", async () => {
     let embedCalls = 0;
     const counting: Embedder = {
       dim: 4,
@@ -989,9 +1090,11 @@ describe("markStopped (LDKr)", () => {
     );
     const inFlight = pipe.upsert("/abs/a.md", "a.md");
     await new Promise((r) => setTimeout(r, 20));
-    pipe.markStopped();
-    await inFlight;
-    expect(embedCalls).toBe(1);
+    await pipe.markStopped();
+    expect(await inFlight).toEqual({ indexed: false });
+    expect(embedCalls).toBe(0);
+    expect(pipe.counters.errors).toBe(0);
+    expect(await store.fingerprint("a.md")).toBeUndefined();
     store.close();
   });
 

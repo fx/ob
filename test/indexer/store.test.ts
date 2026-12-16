@@ -1387,3 +1387,134 @@ describe("storedVectors", () => {
     store.close();
   });
 });
+
+describe("openVaultStore releases what it opened when it fails", () => {
+  type Fault = "schema" | "listIndices" | "dimension" | "openTable" | "tableNames" | "closeThrows";
+
+  async function attempt(fault: Fault): Promise<{ error: unknown; closes: string[] }> {
+    const dataDir = tmpDir(`open-leak-${fault}`);
+    const seed = await openVaultStore({ dataDir, slug: "v", dim: 4 });
+    await seed.upsert("a.md", [row()]);
+    await seed.close();
+    const closes: string[] = [];
+    const connect = (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () =>
+          fault === "tableNames" ? Promise.reject(new Error("names unreadable")) : db.tableNames(),
+        close: () => {
+          closes.push("db");
+          db.close();
+        },
+        createEmptyTable: (...args: Parameters<lancedb.Connection["createEmptyTable"]>) =>
+          db.createEmptyTable(...args),
+        openTable: async (name: string) => {
+          if (fault === "openTable") throw new Error("table unreadable");
+          const table = await db.openTable(name);
+          return {
+            schema: () =>
+              fault === "schema" ? Promise.reject(new Error("schema unreadable")) : table.schema(),
+            listIndices: () =>
+              fault === "listIndices"
+                ? Promise.reject(new Error("indices unreadable"))
+                : table.listIndices(),
+            close: () => {
+              closes.push("table");
+              table.close();
+              if (fault === "closeThrows") throw new Error("close failed");
+            },
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+    let error: unknown;
+    try {
+      await openVaultStore({
+        dataDir,
+        slug: "v",
+        dim: fault === "dimension" || fault === "closeThrows" ? 8 : 4,
+        connect,
+      });
+    } catch (e) {
+      error = e;
+    }
+    return { error, closes };
+  }
+
+  for (const fault of ["schema", "listIndices", "dimension", "closeThrows"] as const) {
+    test(`a ${fault} failure closes the table and the connection`, async () => {
+      const { error, closes } = await attempt(fault);
+      expect(error).toBeInstanceOf(Error);
+      if (fault === "dimension" || fault === "closeThrows") {
+        expect(error).toBeInstanceOf(StoreDimensionMismatchError);
+      }
+      expect(closes).toEqual(["table", "db"]);
+    });
+  }
+
+  for (const fault of ["openTable", "tableNames"] as const) {
+    test(`a ${fault} failure closes the connection`, async () => {
+      const { error, closes } = await attempt(fault);
+      expect(error).toBeInstanceOf(Error);
+      expect(closes).toEqual(["db"]);
+    });
+  }
+
+  test("a table close that fails still closes the connection", async () => {
+    const dataDir = tmpDir("close-throws");
+    const closes: string[] = [];
+    const connect = (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () => db.tableNames(),
+        close: () => {
+          closes.push("db");
+          db.close();
+        },
+        createEmptyTable: async (...args: Parameters<lancedb.Connection["createEmptyTable"]>) => {
+          const table = await db.createEmptyTable(...args);
+          return {
+            listIndices: () => table.listIndices(),
+            close: () => {
+              closes.push("table");
+              table.close();
+              throw new Error("table close failed");
+            },
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+    const store = await openVaultStore({ dataDir, slug: "v", dim: 4, connect });
+    await store.close();
+    expect(closes).toEqual(["table", "db"]);
+  });
+
+  test("closing a store twice closes its handles once", async () => {
+    const dataDir = tmpDir("close-twice");
+    const closes: string[] = [];
+    const connect = (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () => db.tableNames(),
+        close: () => {
+          closes.push("db");
+          db.close();
+        },
+        createEmptyTable: async (...args: Parameters<lancedb.Connection["createEmptyTable"]>) => {
+          const table = await db.createEmptyTable(...args);
+          return {
+            listIndices: () => table.listIndices(),
+            close: () => {
+              closes.push("table");
+              table.close();
+            },
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+    const store = await openVaultStore({ dataDir, slug: "v", dim: 4, connect });
+    await store.close();
+    await store.close();
+    expect(closes).toEqual(["table", "db"]);
+  });
+});

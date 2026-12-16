@@ -596,6 +596,8 @@ describe("a stalled vault on the health endpoints", () => {
       lastIndexedAt: 100,
       pending: 0,
       errors: 0,
+      unindexed: 0,
+      watcherError: null,
     };
     const indexer: Indexer = {
       list: () => [ready],

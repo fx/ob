@@ -55,6 +55,8 @@ function readyIndexer(slug: string): IndexerStatus {
     lastIndexedAt: 100,
     pending: 0,
     errors: 0,
+    unindexed: 0,
+    watcherError: null,
   };
 }
 

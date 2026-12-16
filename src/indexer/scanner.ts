@@ -58,14 +58,24 @@ export function isNotIndexableRead(e: unknown): boolean {
 
 const NO_FOLLOW_READ = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-export async function readRegularNoFollow(absPath: string): Promise<string> {
+export interface NoteRead {
+  readonly content: string;
+  readonly mtimeMs: number;
+}
+
+export async function readRegularNote(absPath: string): Promise<NoteRead> {
   const handle = await open(absPath, NO_FOLLOW_READ);
   try {
-    if (!(await handle.stat()).isFile()) throw new NotIndexableReadError(absPath);
-    return await handle.readFile("utf8");
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new NotIndexableReadError(absPath);
+    return { mtimeMs: opened.mtimeMs, content: await handle.readFile("utf8") };
   } finally {
     await handle.close();
   }
+}
+
+export async function readRegularNoFollow(absPath: string): Promise<string> {
+  return (await readRegularNote(absPath)).content;
 }
 
 export interface ReadIndexableHooks {
@@ -77,6 +87,14 @@ export async function readIndexable(
   rel: string,
   hooks: ReadIndexableHooks = {},
 ): Promise<string | null> {
+  return (await readIndexableNote(root, rel, hooks))?.content ?? null;
+}
+
+export async function readIndexableNote(
+  root: string,
+  rel: string,
+  hooks: ReadIndexableHooks = {},
+): Promise<NoteRead | null> {
   try {
     if (!(await isIndexablePath(root, rel))) return null;
     const abs = join(root, rel);
@@ -88,7 +106,7 @@ export async function readIndexable(
       if (!(await isIndexablePath(root, rel))) return null;
       const now = await lstat(abs);
       if (now.dev !== opened.dev || now.ino !== opened.ino) return null;
-      return await handle.readFile("utf8");
+      return { mtimeMs: opened.mtimeMs, content: await handle.readFile("utf8") };
     } finally {
       await handle.close();
     }
@@ -142,9 +160,14 @@ export interface ScanOptions {
   readonly statMtimeMs?: (absPath: string) => Promise<number>;
   readonly readFile?: (absPath: string) => Promise<string | null>;
   readonly sha256?: (content: string) => string;
+  readonly onReadError?: (file: ScannerFile, error: unknown) => Promise<void>;
 }
 
 const DEFAULT_CONCURRENCY = 4;
+
+export function wholeMs(mtimeMs: number): number {
+  return Math.floor(mtimeMs);
+}
 
 function defaultSha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -177,26 +200,42 @@ export async function scanVault(
   let scanned = 0;
   let skipped = 0;
   let errors = 0;
+  let storeFault: { readonly error: unknown } | undefined;
+
+  async function lookupOrFault(relPath: string): Promise<ScanFingerprint | undefined> {
+    try {
+      return await lookup(relPath);
+    } catch (e) {
+      storeFault ??= { error: e };
+      throw e;
+    }
+  }
 
   async function worker(): Promise<void> {
-    while (true) {
+    while (storeFault === undefined) {
       const next = iterator.next();
       if (next.done === true) return;
       const file = next.value;
       try {
         if (!(await isIndexablePath(root, file.relPath))) continue;
-        const prev = await lookup(file.relPath);
+        const prev = await lookupOrFault(file.relPath);
         if (prev !== undefined) {
           let onDiskMtime: number | undefined;
           try {
             onDiskMtime = await statMtime(file.absPath);
           } catch {}
-          if (onDiskMtime !== undefined && onDiskMtime === prev.mtimeMs) {
+          if (onDiskMtime !== undefined && wholeMs(onDiskMtime) === wholeMs(prev.mtimeMs)) {
             skipped++;
             continue;
           }
         }
-        const content = await read(file.absPath);
+        let content: string | null;
+        try {
+          content = await read(file.absPath);
+        } catch (e) {
+          await opts.onReadError?.(file, e);
+          throw e;
+        }
         if (content === null) continue;
         const sha = shaFn(content);
         if (prev !== undefined && prev.sha256 === sha) {
@@ -214,5 +253,6 @@ export async function scanVault(
   const workers: Promise<void>[] = [];
   for (let i = 0; i < concurrency; i++) workers.push(worker());
   await Promise.all(workers);
+  if (storeFault !== undefined) throw storeFault.error;
   return { scanned, skipped, errors };
 }

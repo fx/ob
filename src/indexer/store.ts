@@ -299,27 +299,37 @@ function asNumber(v: unknown): number | undefined {
   return undefined;
 }
 
+function release(...handles: ({ close(): void } | undefined)[]): void {
+  for (const handle of handles) {
+    try {
+      handle?.close();
+    } catch {}
+  }
+}
+
 export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<VaultStore> {
   const connect = opts.connect ?? lancedb.connect;
   const dbPath = lanceDbDir(opts.dataDir);
   const db = await connect(dbPath);
-  const names = await db.tableNames();
-  let table: lancedb.Table;
-  if (names.includes(opts.slug)) {
-    table = await db.openTable(opts.slug);
-    const sch = await table.schema();
-    const tableDim = getTableDim(sch);
-    if (tableDim === null) {
-      throw new StoreDimensionMismatchError(0, opts.dim);
+  let opened: lancedb.Table | undefined;
+  let indices: Awaited<ReturnType<lancedb.Table["listIndices"]>>;
+  try {
+    const names = await db.tableNames();
+    if (names.includes(opts.slug)) {
+      opened = await db.openTable(opts.slug);
+      const tableDim = getTableDim(await opened.schema());
+      if (tableDim !== opts.dim) {
+        throw new StoreDimensionMismatchError(tableDim ?? 0, opts.dim);
+      }
+    } else {
+      opened = await db.createEmptyTable(opts.slug, makeSchema(opts.dim));
     }
-    if (tableDim !== opts.dim) {
-      throw new StoreDimensionMismatchError(tableDim, opts.dim);
-    }
-  } else {
-    table = await db.createEmptyTable(opts.slug, makeSchema(opts.dim));
+    indices = await opened.listIndices();
+  } catch (e) {
+    release(opened, db);
+    throw e;
   }
-
-  const indices = await table.listIndices();
+  const table: lancedb.Table = opened;
   let vectorIndexBuilt = indices.some((i) => i.columns.includes("vector"));
   let ftsIndexBuilt = indices.some((i) => i.columns.includes("embed_text"));
   let indexBuildChain: Promise<void> = Promise.resolve();
@@ -375,6 +385,7 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingUpkeep: Promise<boolean> | undefined;
   let closed = false;
+  let closing: Promise<void> | undefined;
 
   async function runUpkeep(mark: boolean): Promise<void> {
     if (closed) return;
@@ -658,14 +669,19 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       if (!closed && idleTimer === undefined) scheduleQuietRun(2 * cutoffSlackMs, true);
     },
     close(): void | Promise<void> {
+      if (closing !== undefined) return closing;
       closed = true;
       if (idleTimer !== undefined) clearTimeout(idleTimer);
       const shut = (): void => {
-        table.close();
-        db.close();
+        release(table, db);
       };
-      if (pendingUpkeep === undefined) return shut();
-      return pendingUpkeep.then(shut);
+      if (pendingUpkeep === undefined) {
+        closing = Promise.resolve();
+        shut();
+        return;
+      }
+      closing = pendingUpkeep.then(shut);
+      return closing;
     },
   };
 }
@@ -778,14 +794,39 @@ export interface ReconcileStoreOptions {
   readonly connect?: typeof lancedb.connect;
 }
 
-async function assertTableDim(db: lancedb.Connection, slug: string, dim: number): Promise<void> {
-  const table = await db.openTable(slug);
+async function dropTable(
+  db: lancedb.Connection,
+  dbPath: string,
+  slug: string,
+  logger: ReconcileStoreOptions["logger"],
+): Promise<void> {
   try {
-    const tableDim = getTableDim(await table.schema());
-    if (tableDim !== dim) throw new StoreDimensionMismatchError(tableDim ?? 0, dim);
-  } finally {
-    table.close();
+    await db.dropTable(slug);
+  } catch (e) {
+    logger?.warn("indexer: table could not be dropped; removing its folder", {
+      vault: slug,
+      error: e instanceof Error ? e.message : String(e),
+    });
+    rmSync(join(dbPath, `${slug}.lance`), { recursive: true, force: true });
   }
+}
+
+async function assertTableDim(db: lancedb.Connection, slug: string, dim: number): Promise<void> {
+  let table: lancedb.Table;
+  try {
+    table = await db.openTable(slug);
+  } catch {
+    return;
+  }
+  let tableDim: number | null;
+  try {
+    tableDim = getTableDim(await table.schema());
+  } catch {
+    return;
+  } finally {
+    release(table);
+  }
+  if (tableDim !== dim) throw new StoreDimensionMismatchError(tableDim ?? 0, dim);
 }
 
 export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void> {
@@ -813,7 +854,7 @@ export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void>
           opts.logger?.info(
             `embedding model changed: dropping table ${slug} (model: ${describeModel(recorded)} → ${opts.model.provider}/${opts.model.model})`,
           );
-          await db.dropTable(slug);
+          await dropTable(db, dbPath, slug, opts.logger);
         }
         existing.clear();
       } else if (versionStale) {
@@ -821,7 +862,7 @@ export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void>
           opts.logger?.info(
             `pipeline upgrade: rebuilding vault ${slug} (version: ${oldVersion} → ${binary})`,
           );
-          await db.dropTable(slug);
+          await dropTable(db, dbPath, slug, opts.logger);
         }
         existing.clear();
       }
@@ -829,7 +870,7 @@ export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void>
         if (existing.has(slug)) await assertTableDim(db, slug, opts.dim);
       }
     } finally {
-      db.close();
+      release(db);
     }
   }
   if (versionStale) writePipelineVersion(opts.dataDir, binary);
