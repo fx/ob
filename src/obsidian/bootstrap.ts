@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export class AuthMissingError extends Error {
@@ -15,9 +15,15 @@ export interface BootstrapInput {
   readonly homeDir?: string;
 }
 
+export interface UnhardenedPath {
+  readonly path: string;
+  readonly mode: string;
+}
+
 export interface BootstrapResult {
   readonly path: string;
   readonly action: "wrote" | "unchanged";
+  readonly unhardened: readonly UnhardenedPath[];
 }
 
 export interface BootstrapFs {
@@ -25,6 +31,7 @@ export interface BootstrapFs {
   readFile(path: string, encoding: "utf8"): Promise<string>;
   writeFile(path: string, data: string, opts: { mode: number }): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
+  stat(path: string): Promise<{ mode: number }>;
 }
 
 const defaultFs: BootstrapFs = {
@@ -32,6 +39,7 @@ const defaultFs: BootstrapFs = {
   readFile: (p, enc) => readFile(p, enc),
   writeFile: (p, data, opts) => writeFile(p, data, opts),
   chmod: (p, mode) => chmod(p, mode),
+  stat: (p) => stat(p).then((s) => ({ mode: s.mode })),
 };
 
 function trimToUndefined(v: string | undefined): string | undefined {
@@ -82,27 +90,34 @@ export async function ensureAuthToken(
 
   const env = input.authToken;
 
-  const reHarden = async (): Promise<void> => {
-    await fs.chmod(parent, 0o700);
-    await fs.chmod(tokenPath, 0o600);
+  const harden = async (path: string, want: number): Promise<UnhardenedPath[]> => {
+    const mode = (await fs.stat(path)).mode & 0o777;
+    if (mode === want) return [];
+    try {
+      await fs.chmod(path, want);
+      return [];
+    } catch {
+      return [{ path, mode: mode.toString(8).padStart(4, "0") }];
+    }
   };
+
+  const reHarden = async (): Promise<UnhardenedPath[]> => [
+    ...(await harden(parent, 0o700)),
+    ...(await harden(tokenPath, 0o600)),
+  ];
 
   if (env === undefined || env === "") {
     if (existing !== undefined) {
-      await reHarden();
-      return { path: tokenPath, action: "unchanged" };
+      return { path: tokenPath, action: "unchanged", unhardened: await reHarden() };
     }
     throw new AuthMissingError(`OBSIDIAN_AUTH_TOKEN is required (or mount ${tokenPath})`);
   }
 
   if (existing === env) {
-    await reHarden();
-    return { path: tokenPath, action: "unchanged" };
+    return { path: tokenPath, action: "unchanged", unhardened: await reHarden() };
   }
 
   await fs.mkdir(parent, { recursive: true, mode: 0o700 });
   await fs.writeFile(tokenPath, env, { mode: 0o600 });
-  await fs.chmod(tokenPath, 0o600);
-  await fs.chmod(parent, 0o700);
-  return { path: tokenPath, action: "wrote" };
+  return { path: tokenPath, action: "wrote", unhardened: await reHarden() };
 }

@@ -178,6 +178,7 @@ describe("ensureAuthToken", () => {
       },
       writeFile: async () => undefined,
       chmod: async () => undefined,
+      stat: async () => ({ mode: 0o100600 }),
     };
     let err: unknown;
     try {
@@ -197,6 +198,7 @@ describe("ensureAuthToken", () => {
       },
       writeFile: async () => undefined,
       chmod: async () => undefined,
+      stat: async () => ({ mode: 0o100600 }),
     };
     let err: unknown;
     try {
@@ -205,5 +207,95 @@ describe("ensureAuthToken", () => {
       err = e;
     }
     expect(err).toBe("raw fs failure");
+  });
+
+  test("leaves correct modes alone: no chmod when parent is 0700 and file 0600", async () => {
+    const xdg = makeTmp();
+    const tokenPath = join(xdg, "obsidian-headless", "auth_token");
+    mkdirSync(join(xdg, "obsidian-headless"), { recursive: true, mode: 0o700 });
+    writeFileSync(tokenPath, "abc", { mode: 0o600 });
+    const chmodded: string[] = [];
+    const realFs = await import("node:fs/promises");
+    const fs: BootstrapFs = {
+      mkdir: async (p, o) => {
+        await realFs.mkdir(p, o);
+      },
+      readFile: (p, e) => realFs.readFile(p, e),
+      writeFile: (p, d, o) => realFs.writeFile(p, d, o),
+      chmod: async (p, m) => {
+        chmodded.push(p);
+        await realFs.chmod(p, m);
+      },
+      stat: (p) => realFs.stat(p),
+    };
+    const result = await ensureAuthToken(
+      { authToken: "abc", xdgConfigHome: xdg, homeDir: "/dev/null" },
+      fs,
+    );
+    expect(chmodded).toEqual([]);
+    expect(result.unhardened).toEqual([]);
+  });
+});
+
+describe("ensureAuthToken — read-only mount", () => {
+  function readOnlyFs(
+    fileMode: number,
+    dirMode = 0o700,
+    contents = "abc",
+  ): {
+    fs: BootstrapFs;
+    chmodded: string[];
+  } {
+    const chmodded: string[] = [];
+    const fs: BootstrapFs = {
+      mkdir: async () => undefined,
+      readFile: async () => contents,
+      writeFile: async () => {
+        throw Object.assign(new Error("EROFS"), { code: "EROFS" });
+      },
+      chmod: async (p) => {
+        chmodded.push(p);
+        throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
+      },
+      stat: async (p) => ({
+        mode: p.endsWith("auth_token") ? 0o100000 | fileMode : 0o40000 | dirMode,
+      }),
+    };
+    return { fs, chmodded };
+  }
+
+  const input = { xdgConfigHome: "/ro", homeDir: "/dev/null" };
+  const tokenPath = "/ro/obsidian-headless/auth_token";
+
+  test("mode 0600 with the env value: silent, nothing to change", async () => {
+    const { fs, chmodded } = readOnlyFs(0o600);
+    const result = await ensureAuthToken({ ...input, authToken: "abc" }, fs);
+    expect(result).toEqual({ path: tokenPath, action: "unchanged", unhardened: [] });
+    expect(chmodded).toEqual([]);
+  });
+
+  test("mode 0600 with the env var unset: silent", async () => {
+    const { fs } = readOnlyFs(0o600);
+    const result = await ensureAuthToken({ ...input, authToken: undefined }, fs);
+    expect(result.unhardened).toEqual([]);
+  });
+
+  test("mode 0644: startup goes on and reports the path and its mode once", async () => {
+    const { fs, chmodded } = readOnlyFs(0o644);
+    const result = await ensureAuthToken({ ...input, authToken: "abc" }, fs);
+    expect(result.action).toBe("unchanged");
+    expect(result.unhardened).toEqual([{ path: tokenPath, mode: "0644" }]);
+    expect(chmodded).toEqual([tokenPath]);
+  });
+
+  test("a read-only parent directory at 0755 is reported too", async () => {
+    const { fs } = readOnlyFs(0o600, 0o755);
+    const result = await ensureAuthToken({ ...input, authToken: undefined }, fs);
+    expect(result.unhardened).toEqual([{ path: "/ro/obsidian-headless", mode: "0755" }]);
+  });
+
+  test("a different env value still fails on a read-only mount", async () => {
+    const { fs } = readOnlyFs(0o600, 0o700, "old");
+    await expect(ensureAuthToken({ ...input, authToken: "new" }, fs)).rejects.toThrow("EROFS");
   });
 });
