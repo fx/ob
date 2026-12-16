@@ -12,7 +12,7 @@ Make a green test run mean something: close the hole in the coverage gate, cut t
 
 Measured at 446edc0:
 
-- **The coverage gate misses unloaded files.** A new file that no test imports passes, with "83 src/ files at 100%". `coverageThreshold` in `bunfig.toml` enforces nothing, because Bun expects `lines`, `functions` and `statements` and ignores the singular keys without a word.
+- **The coverage gate misses unloaded files.** A new file that no test imports passes, with "83 src/ files at 100%". `coverageThreshold` in `bunfig.toml` enforces nothing, because Bun expects the plural keys `lines` and `functions` and ignores the singular keys without a word.
 - **One test downloads 94 MB on every run.** `test/server.entrypoint.test.ts` starts the real server with the real model. It fails offline, and it fails when a developer's `.env` sets the embedding provider.
 - **Five tests fail at random under load**, two of them in 11–21% of reruns. A required check needs them fixed first.
 - **100% of lines is 82.1% of mutants.** 151 chosen behaviour changes passed nearly the whole suite, among them: search filter and limit ignored, the path lock broken for a third waiter, copy taking no locks, SIGKILL never sent, upserts of one path not serialised.
@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-- **Coverage:** plural threshold keys, `coveragePathIgnorePatterns = ["test/**"]`, and a check in `test/check-coverage.ts` that every file under `src/` is in the report unless it transpiles to nothing. The branch check there goes, because Bun reports no branches.
+- **Coverage:** plural threshold keys for lines and functions, the two Bun enforces, `coveragePathIgnorePatterns = ["test/**"]`, and a check in `test/check-coverage.ts` that every file under `src/` is in the report unless it transpiles to nothing. The branch check there goes, because Bun reports no branches.
 - **Entrypoint test:** the child gets `--no-env-file`, an environment built from nothing, a stub `ob`, and a local HTTP stub as embedding provider.
 - **Assertions:** a preload with `beforeEach(() => expect.hasAssertions())`, plus Biome `noSkippedTests`.
 - **Order and time:** CI runs `--parallel --randomize` and prints the seed. The default timeout drops from 30 s to 8 s; a slower test states its own.
