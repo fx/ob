@@ -68,6 +68,7 @@ export type DirectoryCheck =
 export async function checkContainedDirectory(
   absDir: string,
   root: string,
+  reportFrom: string = root,
 ): Promise<DirectoryCheck> {
   const absRoot = resolve(root);
   const dir = resolve(absDir);
@@ -89,7 +90,7 @@ export async function checkContainedDirectory(
       return {
         kind: "error",
         error: new InvalidPathError(
-          toPosixRelative(absRoot, dir),
+          toPosixRelative(resolve(reportFrom), dir),
           "path traverses a symbolic link or non-directory",
         ),
       };

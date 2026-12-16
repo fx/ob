@@ -45,6 +45,7 @@ function scoped(): Scoped {
   const out = mkdtempSync(join(tmpdir(), "ob-scope-out-"));
   put(out, "b/src.md", "OUTSIDE");
   put(out, "b/dir/f.md", "OUTSIDE");
+  put(out, "b/outside-only/deeper/g.md", "OUTSIDE");
   let swapped = false;
   const swap = (): void => {
     if (swapped) return;
@@ -138,18 +139,34 @@ describe("a scoped operation checks every ancestor up to the vault root, not the
     expect(err).toBeInstanceOf(InvalidPathError);
   });
 
-  test("a listing through a swapped ancestor reads no file outside", async () => {
+  test("a listing through a swapped ancestor names nothing outside", async () => {
     const { fx, swap, deps } = scoped();
     swap();
-    const { items } = await listPaths(deps(), fx.slug);
-    expect(items.filter((i) => i.type === "file")).toEqual([]);
+    expect((await listPaths(deps(), fx.slug)).items).toEqual([]);
+    expect((await listPaths(deps(), fx.slug, { prefix: "outside-only/" })).items).toEqual([]);
   });
 
-  test("grep through a swapped ancestor reads no file outside", async () => {
+  test("grep through a swapped ancestor reads nothing outside", async () => {
     const { fx, swap, deps } = scoped();
     swap();
     const r = await grep(deps(), fx.slug, { pattern: "OUTSIDE" });
-    expect(r.matches).toEqual([]);
+    expect(r).toMatchObject({ matches: [], filesScanned: 0, filesSkipped: 0 });
+  });
+
+  test("a walk stops descending once an ancestor above the scope is swapped", async () => {
+    const { fx, out, swap, deps } = scoped();
+    put(join(fx.root, PREFIX), "p/q/inner.md", "INSIDE");
+    put(out, "b/p/q/outside-only/h.md", "OUTSIDE");
+    const walking: VaultServiceDeps = {
+      ...deps(),
+      hooks: {
+        beforeReadDir: async (rel) => {
+          if (rel === "p") swap();
+        },
+      },
+    };
+    const paths = (await listPaths(walking, fx.slug)).items.map((i) => i.path);
+    expect(paths.filter((p) => p.startsWith("p/q"))).toEqual([]);
   });
 
   test("an unswapped scoped copy and move still work inside the scope", async () => {

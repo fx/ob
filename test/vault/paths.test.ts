@@ -24,7 +24,7 @@ import {
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
-import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
+import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);
@@ -80,7 +80,7 @@ describe("walkVaultEntries", () => {
     put(fx.root, "file.md");
     for (const sub of ["link", "file.md", "missing"]) {
       const seen: string[] = [];
-      for await (const e of walkVaultEntries(fx.root, sub)) seen.push(e.rel);
+      for await (const e of walkVaultEntries(guardAt(fx.root), sub)) seen.push(e.rel);
       expect(seen).toEqual([]);
     }
   });
@@ -90,7 +90,7 @@ describe("walkVaultEntries", () => {
     put(fx.root, "a/b/c.md");
     put(fx.root, "a/z.md");
     const seen: string[] = [];
-    for await (const e of walkVaultEntries(fx.root, "a")) seen.push(`${e.type}:${e.rel}`);
+    for await (const e of walkVaultEntries(guardAt(fx.root), "a")) seen.push(`${e.type}:${e.rel}`);
     expect(seen).toEqual(["folder:a/b", "file:a/b/c.md", "file:a/z.md"]);
   });
 });

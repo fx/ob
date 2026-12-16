@@ -182,7 +182,7 @@ async function copyFolder(
   let skipped = 0;
   const copied: VaultPath[] = [];
   try {
-    const walk = walkVaultEntries(root, src, undefined, {
+    const walk = walkVaultEntries(g, src, undefined, {
       onSkip: () => skipped++,
       onReadError: failListing,
     });

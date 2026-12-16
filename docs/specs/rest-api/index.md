@@ -357,6 +357,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 - `type` filters before `limit` is applied: a page holds up to `limit` entries of the requested type.
 - MUST include every file type, MUST NOT emit the vault root, and MUST omit any entry whose path contains a hidden segment (a segment starting with `.`, which covers `.obsidian/` and `.trash/`) and any symlink. Symlinks are detected without being followed, and nothing below a hidden folder or a symlink is listed.
 - An entry that vanishes, or stops being a regular file or directory, while the walk is reading it MUST be skipped rather than failing the page.
+- The walk behind a listing, grep and a folder copy checks the parent chain of every folder before it lists or descends into it, up to the real vault root even in a scoped session, and checks a scope root the same way before it starts. A folder that fails the check is skipped with nothing under it, and a scope root that fails it yields nothing, so no file or folder name outside the vault is ever listed.
 - A file or folder that exists but cannot be read (a permission or I/O error) MUST be skipped too, with one warning in the log naming the vault and the path, so one bad entry never hides the rest of the vault. The same holds for grep, which counts such a file in `filesSkipped`, and for MCP `resources/list`. (**Planned:** [Change 0028](../../changes/0028-error-contract.md).) Link rewriting is the exception: it needs the complete file set and keeps its own rule.
 
 #### Scenario: Files and folders in one ordered listing

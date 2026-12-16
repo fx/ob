@@ -232,6 +232,10 @@ export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext
   return { root, base, hooks: deps.hooks } as GuardContext;
 }
 
+export function vaultWide(g: GuardContext): GuardContext {
+  return { ...g, base: g.root };
+}
+
 export function assertContained(g: GuardContext, abs: string): Promise<void> {
   return assertNotSymlinkEscape(abs, g.root, g.base);
 }

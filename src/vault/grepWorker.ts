@@ -114,7 +114,7 @@ export async function scan(
     return p.prefix.startsWith(d) || d.startsWith(p.prefix);
   };
 
-  for await (const ent of walkVaultEntries(p.boundary.base, "", descend)) {
+  for await (const ent of walkVaultEntries(p.boundary, "", descend)) {
     if (ent.type !== "file" || !ent.rel.startsWith(p.prefix) || !isTextPath(ent.rel)) continue;
     const bytes = await readForScan(p, st, ent.rel, hooks);
     if (bytes === null) continue;
