@@ -5,7 +5,7 @@
 Make the index catch up with the files by itself: every vault is watched from the first start, content alone decides a reindex, failures are retried, and a damaged table is reported.
 
 **Spec:** [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0025
 
 ## Motivation
@@ -72,11 +72,11 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [x] The convergence test with a fixed seed in the suite, and more seeds in the scheduled run.
   - [x] Two vaults, a slow `sync-setup`, an empty data folder: both notes are found without a restart.
   - [x] A restart of an unchanged vault opens no note.
-- [ ] Retries and reporting: the failed-path set, batch fallback, `unindexed`, `watcherError`, and store errors that fail the vault. Extend the REST and MCP status schemas and the parity test.
-  - [ ] Fault table: each store method fails in turn, and a table with truncated data, missing data and missing versions. No case ends `ready`, and the other vault always works.
-  - [ ] The convergence test with an embedder that is down for longer than the edits last.
-  - [ ] Nothing is kept for settled work: after 300 notes the in-flight set is empty.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Retries and reporting: the failed-path set, batch fallback, `unindexed`, `watcherError`, and store errors that fail the vault. Extend the REST and MCP status schemas and the parity test.
+  - [x] Fault table: each store method fails in turn, and a table with truncated data, missing data and missing versions. No case ends `ready`, and the other vault always works.
+  - [x] The convergence test with an embedder that is down for longer than the edits last.
+  - [x] Nothing is kept for settled work: after 300 notes the in-flight set is empty.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

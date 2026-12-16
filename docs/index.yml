@@ -292,7 +292,7 @@ changes:
     path: changes/0038-index-convergence.md
     description: Every vault is watched from the first start, content alone decides a reindex, failed notes are retried and counted, and a damaged table fails its vault only.
     spec: vault-indexer
-    status: draft
+    status: complete
     depends_on: ["0025"]
   - id: "0039"
     name: store-maintenance
