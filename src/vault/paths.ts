@@ -278,19 +278,19 @@ async function folderListable(
     ...g,
     afterCheck: before === undefined ? undefined : () => before(ent.rel),
   };
-  let handle: import("node:fs/promises").FileHandle;
   try {
-    handle = await guarded(opening, "list.openDir", [abs], () => fs.open(abs, DIR_FLAGS));
+    const handle = await guarded(opening, "list.openDir", [abs], () => fs.open(abs, DIR_FLAGS));
+    try {
+      await deps.hooks?.afterOpenDir?.(ent.rel);
+      const st = await handle.stat();
+      return st.isDirectory() && st.dev === ent.dev && st.ino === ent.ino;
+    } finally {
+      await handle.close();
+    }
   } catch (e) {
     if (isGone(e) || e instanceof InvalidPathError || isNotReached(e)) return false;
     onReadError(ent.rel, e);
     return false;
-  }
-  try {
-    const st = await handle.stat();
-    return st.isDirectory() && st.dev === ent.dev && st.ino === ent.ino;
-  } finally {
-    await handle.close();
   }
 }
 

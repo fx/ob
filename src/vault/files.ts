@@ -50,6 +50,7 @@ export interface LinkScope {
 export interface PathOpHooks {
   readonly beforeRead?: (path: string) => Promise<void>;
   readonly beforeReadDir?: (path: string) => Promise<void>;
+  readonly afterOpenDir?: (path: string) => Promise<void>;
   readonly beforeListRead?: (path: string) => Promise<void>;
   readonly beforeRemove?: (path: string) => Promise<void>;
   readonly afterRemove?: (path: string) => Promise<void>;

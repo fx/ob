@@ -495,6 +495,23 @@ describe("listPaths", () => {
     }
   });
 
+  test("recursive=false skips a folder whose opened handle cannot be inspected, with one warning", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "locked/x.md");
+    put(fx.root, "z/y.md");
+    const deps = withHooks(fx, {
+      afterOpenDir: async (p) => {
+        if (p === "locked") throw permissionDenied(join(fx.root, p), "fstat");
+      },
+    });
+    expect(tags((await listPaths(deps, fx.slug, { recursive: false })).items)).toEqual([
+      "file:a.md",
+      "folder:z",
+    ]);
+    expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["locked"]);
+  });
+
   test("recursive=false lists a readable folder and skips one removed before its check", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "gone/x.md");
