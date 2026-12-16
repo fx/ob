@@ -1,6 +1,7 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { type Context, Hono } from "hono";
+import { routePath } from "hono/route";
 import type { StatusDeps } from "../vault/status.ts";
 import type { McpRoutesDeps, SweepScheduler } from "./deps.ts";
 import { buildResourceHandler, type ResourceHandler } from "./resources.ts";
@@ -85,10 +86,10 @@ function rawRequestPath(url: string): string {
 }
 
 function rawScopeSegments(c: Context): readonly string[] {
-  const routePath = c.req.routePath;
-  const pattern = SCOPE_ROUTE_PATTERNS.find((p) => routePath.endsWith(p));
+  const route = routePath(c);
+  const pattern = SCOPE_ROUTE_PATTERNS.find((p) => route.endsWith(p));
   if (pattern === undefined) return [];
-  const mount = routePath.slice(0, routePath.length - pattern.length);
+  const mount = route.slice(0, route.length - pattern.length);
   const mountDepth = mount.split("/").length - 1;
   return rawRequestPath(c.req.url)
     .split("/")
