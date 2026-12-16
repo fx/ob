@@ -27,9 +27,12 @@ interface Step {
 }
 
 const DOCKER_ARGS: Readonly<Record<string, Tool>> = {
-  BUN_VERSION: "bun",
-  NODE_VERSION: "node",
   OBSIDIAN_HEADLESS_VERSION: "obsidian-headless",
+};
+
+const BASE_IMAGES: Readonly<Record<string, Tool>> = {
+  node: "node",
+  "oven/bun": "bun",
 };
 
 const EXACT = /^\d+\.\d+\.\d+$/;
@@ -111,6 +114,14 @@ function copies(sources: Sources): Copy[] {
     const tool = DOCKER_ARGS[m[1] ?? ""];
     return tool ? [{ where: `Dockerfile ARG ${m[1]}`, tool, version: m[2] ?? "" }] : [];
   });
+  const bases = [
+    ...sources.dockerfile.matchAll(
+      /^FROM (\S+?):(\d+\.\d+\.\d+)\S*@sha256:[0-9a-f]{64} AS (\S+)$/gm,
+    ),
+  ].flatMap((m) => {
+    const tool = BASE_IMAGES[m[1] ?? ""];
+    return tool ? [{ where: `Dockerfile FROM ${m[1]} AS ${m[3]}`, tool, version: m[2] ?? "" }] : [];
+  });
   const engines = (JSON.parse(sources.packageJson) as { engines?: { bun?: unknown } }).engines;
   const pkg: Copy = {
     where: "package.json engines.bun",
@@ -136,7 +147,7 @@ function copies(sources: Sources): Copy[] {
       return found;
     }),
   );
-  return [...docker, pkg, ...workflows];
+  return [...docker, ...bases, pkg, ...workflows];
 }
 
 function mismatches(sources: Sources): Copy[] {
@@ -183,8 +194,9 @@ describe("tool versions", () => {
     const where = copies(sources).map((c) => c.where);
     expect(where).toEqual(
       expect.arrayContaining([
-        "Dockerfile ARG BUN_VERSION",
-        "Dockerfile ARG NODE_VERSION",
+        "Dockerfile FROM node AS node-tools",
+        "Dockerfile FROM oven/bun AS bun-deps",
+        "Dockerfile FROM oven/bun AS runtime",
         "Dockerfile ARG OBSIDIAN_HEADLESS_VERSION",
         "package.json engines.bun",
         "ci.yml static jdx/mise-action",
@@ -266,7 +278,7 @@ describe("tool versions", () => {
     const sources = repo();
     const drifted: Sources = {
       mise: sources.mise,
-      dockerfile: sources.dockerfile.replace(/^ARG NODE_VERSION=.*$/m, "ARG NODE_VERSION=0.0.1"),
+      dockerfile: sources.dockerfile.replace(/^FROM node:[\d.]+-/m, "FROM node:0.0.1-"),
       packageJson: JSON.stringify({ engines: { bun: ">=1.1.0" } }),
       workflows: {
         "x.yml": [
@@ -279,7 +291,7 @@ describe("tool versions", () => {
       },
     };
     expect(mismatches(drifted).map((c) => `${c.where}=${c.version}`)).toEqual([
-      "Dockerfile ARG NODE_VERSION=0.0.1",
+      "Dockerfile FROM node AS node-tools=0.0.1",
       "package.json engines.bun=>=1.1.0",
       "x.yml build jdx/mise-action=undefined",
       "x.yml build run=0.0.1",
