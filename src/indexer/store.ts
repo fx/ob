@@ -9,7 +9,7 @@ import type { Chunk } from "./chunker.ts";
 export const VECTOR_INDEX_THRESHOLD = 256;
 export const FTS_INDEX_THRESHOLD = 256;
 
-export const PIPELINE_VERSION = 2;
+export const PIPELINE_VERSION = 3;
 
 export interface StoreRow {
   readonly path: string;

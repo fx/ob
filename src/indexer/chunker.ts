@@ -86,12 +86,21 @@ interface NodePosition {
   readonly end: { readonly offset?: number };
 }
 
-function nodeOffsets(node: unknown): { start: number; end: number } | undefined {
+function nodeSpan(node: unknown): { start: number; end: number } {
   const pos = (node as { position?: NodePosition }).position;
-  if (pos === undefined) return undefined;
-  const { start, end } = pos;
-  if (typeof start.offset !== "number" || typeof end.offset !== "number") return undefined;
-  return { start: start.offset, end: end.offset };
+  return { start: pos?.start.offset ?? 0, end: pos?.end.offset ?? 0 };
+}
+
+function sourceOf(source: string, nodes: readonly unknown[]): string {
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  if (first === undefined || last === undefined) return "";
+  return source.slice(nodeSpan(first).start, nodeSpan(last).end);
+}
+
+interface OpenHeading {
+  readonly level: number;
+  readonly title: string;
 }
 
 function collectSections(
@@ -100,67 +109,77 @@ function collectSections(
   processor: ReturnType<typeof remark>,
 ): Section[] {
   const sections: Section[] = [];
-  const headingStack: string[] = [];
+  const headingStack: OpenHeading[] = [];
   let bufChildren: unknown[] = [];
-  let bufStart: number | undefined;
-  let bufEnd: number | undefined;
 
   const flush = (): void => {
     if (bufChildren.length === 0 && headingStack.length === 0) return;
-    const raw =
-      bufStart !== undefined && bufEnd !== undefined
-        ? source.slice(bufStart, bufEnd).replace(/^\n+/, "").replace(/\n+$/, "")
-        : stringifyChildren(processor, bufChildren);
-    if (raw === "" && headingStack.length === 0) return;
     sections.push({
-      headingPath: headingStack.slice(),
-      text: raw,
-      raw,
-      children: bufChildren.slice(),
+      headingPath: headingStack.map((h) => h.title),
+      raw: sourceOf(source, bufChildren),
+      children: bufChildren,
     });
     bufChildren = [];
-    bufStart = undefined;
-    bufEnd = undefined;
   };
 
-  const children = ast.children ?? [];
-  for (const raw of children) {
+  for (const raw of ast.children ?? []) {
     const node = raw as { type: string; depth?: number; children?: unknown[] };
-    if (node.type === "heading") {
-      flush();
-      const depth = typeof node.depth === "number" ? node.depth : 1;
-      const title = stringifyChildren(processor, node.children ?? []).trim();
-      while (headingStack.length >= depth) headingStack.pop();
-      headingStack.push(title);
+    if (node.type !== "heading") {
+      bufChildren.push(node);
       continue;
     }
-    bufChildren.push(node);
-    const off = nodeOffsets(node);
-    if (off !== undefined) {
-      if (bufStart === undefined) bufStart = off.start;
-      bufEnd = off.end;
-    }
+    flush();
+    const level = typeof node.depth === "number" ? node.depth : 1;
+    const title = stringifyChildren(processor, node.children ?? []).trim();
+    while ((headingStack[headingStack.length - 1]?.level ?? 0) >= level) headingStack.pop();
+    headingStack.push({ level, title });
   }
   flush();
   return sections;
 }
 
+const BLANK_LINE_RE = /(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))+/;
+
+const LAST_SPACE_RE = /\s\S*$/;
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function cutPoint(text: string): number {
+  const space = text.slice(0, MAX_CHUNK_CHARS + 1).search(LAST_SPACE_RE);
+  if (space > 0) return space;
+  return isHighSurrogate(text.charCodeAt(MAX_CHUNK_CHARS - 1))
+    ? MAX_CHUNK_CHARS - 1
+    : MAX_CHUNK_CHARS;
+}
+
+function cutParagraph(paragraph: string): string[] {
+  const out: string[] = [];
+  let rest = paragraph;
+  while (rest.length > MAX_CHUNK_CHARS) {
+    const at = cutPoint(rest);
+    const head = rest.slice(0, at).trimEnd();
+    if (head !== "") out.push(head);
+    rest = rest.slice(at).trimStart();
+  }
+  if (rest !== "") out.push(rest);
+  return out;
+}
+
 function splitLongSection(text: string): string[] {
   if (text.length <= MAX_CHUNK_CHARS) return [text];
-  const paragraphs = text.split(/\n{2,}/);
   const out: string[] = [];
   let buf = "";
   const push = (s: string): void => {
     if (s.length === 0) return;
     out.push(s);
   };
-  for (const p of paragraphs) {
+  for (const p of text.split(BLANK_LINE_RE)) {
     if (p.length > MAX_CHUNK_CHARS) {
       push(buf);
       buf = "";
-      for (let i = 0; i < p.length; i += MAX_CHUNK_CHARS) {
-        push(p.slice(i, i + MAX_CHUNK_CHARS));
-      }
+      for (const piece of cutParagraph(p)) out.push(piece);
       continue;
     }
     const candidate = buf === "" ? p : `${buf}\n\n${p}`;
@@ -177,7 +196,6 @@ function splitLongSection(text: string): string[] {
 
 interface Section {
   readonly headingPath: readonly string[];
-  readonly text: string;
   readonly raw: string;
   readonly children: readonly unknown[];
 }
@@ -231,7 +249,9 @@ export function chunkMarkdown(source: string, path = ""): Chunk[] {
 
     const flatList = detectFlatList(section.children);
     const pieces: string[] =
-      flatList === null ? splitLongSection(section.text) : flatListPieces(flatList, processor);
+      flatList === null
+        ? splitLongSection(section.raw)
+        : flatSectionPieces(parsed.content, section.children, flatList, processor);
     for (const piece of pieces) {
       const headingPath = section.headingPath.slice();
       chunks.push({
@@ -267,6 +287,31 @@ function flatListPieces(
       out.push(text);
     }
   }
+  return out;
+}
+
+function flatSectionPieces(
+  source: string,
+  children: readonly unknown[],
+  list: { type: string; children?: unknown[] },
+  processor: ReturnType<typeof remark>,
+): string[] {
+  const out: string[] = [];
+  let run: unknown[] = [];
+  const flushRun = (): void => {
+    const text = sourceOf(source, run);
+    if (text !== "") for (const piece of splitLongSection(text)) out.push(piece);
+    run = [];
+  };
+  for (const child of children) {
+    if (child !== list) {
+      run.push(child);
+      continue;
+    }
+    flushRun();
+    for (const piece of flatListPieces(list, processor)) out.push(piece);
+  }
+  flushRun();
   return out;
 }
 

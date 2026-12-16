@@ -543,8 +543,8 @@ describe("embed_text column (change 0007)", () => {
 });
 
 describe("pipeline-version sidecar", () => {
-  test("PIPELINE_VERSION is the documented value (2)", () => {
-    expect(PIPELINE_VERSION).toBe(2);
+  test("PIPELINE_VERSION is the documented value (3)", () => {
+    expect(PIPELINE_VERSION).toBe(3);
   });
 
   test("read returns undefined when sidecar missing; write creates it", () => {
