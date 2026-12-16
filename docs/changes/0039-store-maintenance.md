@@ -45,7 +45,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Design
 
 - After every 50 commits to a table, once after the initial scan, and once 10 minutes after the last commit to a table, the store runs LanceDB's `optimize` on the table handle it already uses, in the same queue as index builds.
-- A version is removed once the commit that superseded it is more than 10 minutes old, so a search that started on it has 10 minutes from that commit, however old the version itself is; a search still reading after that is the limit the spec admits. LanceDB's cleanup takes a cutoff on creation time, so upkeep lists the table's versions and passes the creation time of the oldest version superseded less than 10 minutes ago. The run after the last commit removes the versions that aged out after it, so a burst of writes followed by quiet still shrinks.
+- A version is removed once the commit that superseded it is more than 10 minutes old, so a search that started on it has 10 minutes from that commit, however old the version itself is; a search still reading after that is the limit the spec admits. LanceDB's cleanup takes a cutoff on creation time, so upkeep lists the table's versions and passes the creation time of the oldest version superseded less than 10 minutes ago, or, when none was, the creation time of the current version, which removes every older one and keeps the current. The run after the last commit removes the versions that aged out after it, so a burst of writes followed by quiet still shrinks.
 
 ### Decisions
 
