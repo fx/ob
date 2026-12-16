@@ -43,6 +43,7 @@ export async function guardedRead(
   const abs = safeJoin(boundary.base, rel);
   let handle: fs.FileHandle;
   try {
+    await boundary.hooks?.beforeRead?.(rel);
     const g: GuardContext = { ...boundary, hooks: undefined, afterCheck: opts.beforeOpen };
     handle = await guarded(g, "read.open", [abs], () => fs.open(abs, READ_FLAGS));
   } catch (e) {

@@ -3,8 +3,9 @@ import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import type { Hono } from "hono";
 import type { PathOpHooks } from "../../src/vault/files.ts";
+import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
 import type { McpFixture } from "../mcp/helpers.ts";
-import { permissionDenied } from "../vault/helpers.ts";
+import { inProcessGrep, permissionDenied } from "../vault/helpers.ts";
 import { makeParityFixture } from "./helpers.ts";
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -14,59 +15,132 @@ afterEach(async () => {
 
 const SCOPE = "scopezz";
 const ACCEPT = "application/json, text/event-stream";
+const FIXED = "internal server error";
+
+const isDir = (abs: string): boolean => existsSync(abs) && lstatSync(abs).isDirectory();
+const isFile = (abs: string): boolean => existsSync(abs) && lstatSync(abs).isFile();
+
+type OpName =
+  | "read"
+  | "resource read"
+  | "write"
+  | "patch"
+  | "append"
+  | "mkdir"
+  | "list"
+  | "tags"
+  | "grep"
+  | "search"
+  | "copy from"
+  | "copy onto"
+  | "move from"
+  | "move onto"
+  | "delete";
+
+type Outcome =
+  | { readonly kind: "denied"; readonly hook: string }
+  | { readonly kind: "skipped"; readonly hook: string }
+  | { readonly kind: "refused"; readonly code: string }
+  | { readonly kind: "unread" };
+
+const denied = (hook: string): Outcome => ({ kind: "denied", hook });
+const skipped = (hook: string): Outcome => ({ kind: "skipped", hook });
+const refused = (code: string): Outcome => ({ kind: "refused", code });
+const UNREAD: Outcome = { kind: "unread" };
 
 interface Target {
   readonly label: string;
   readonly path: string;
-  readonly clientMistake: boolean;
   readonly holds: (root: string) => boolean;
+  readonly expect?: Readonly<Record<OpName, Outcome>>;
 }
-
-const isDir = (abs: string): boolean => existsSync(abs) && lstatSync(abs).isDirectory();
-const isFile = (abs: string): boolean => existsSync(abs) && lstatSync(abs).isFile();
 
 const TARGETS: readonly Target[] = [
   {
     label: "a folder",
     path: "dir",
-    clientMistake: true,
     holds: (root) => isDir(join(root, "dir")) && isFile(join(root, "dir", "inner.md")),
   },
   {
     label: "a file used as a parent",
     path: "f.md/x.md",
-    clientMistake: true,
     holds: (root) => isFile(join(root, "f.md")),
   },
   {
     label: "a missing path",
     path: "missing/x.md",
-    clientMistake: true,
     holds: (root) => !existsSync(join(root, "missing")),
   },
   {
     label: "a 300-byte name",
     path: `${"n".repeat(297)}.md`,
-    clientMistake: true,
     holds: (root) => !existsSync(join(root, `${"n".repeat(297)}.md`)),
   },
   {
     label: "an unreadable file",
     path: "locked.md",
-    clientMistake: false,
     holds: (root) => isFile(join(root, "locked.md")),
+    expect: {
+      read: denied("read"),
+      "resource read": denied("read"),
+      write: denied("step:write.rename"),
+      patch: denied("step:write.read"),
+      append: denied("step:write.read"),
+      mkdir: refused("invalid_path"),
+      list: skipped("listRead"),
+      tags: UNREAD,
+      grep: skipped("grepRead"),
+      search: UNREAD,
+      "copy from": denied("step:copy.read"),
+      "copy onto": refused("already_exists"),
+      "move from": denied("readDir"),
+      "move onto": refused("already_exists"),
+      delete: denied("step:delete.remove"),
+    },
+  },
+  {
+    label: "a file in an unreadable folder",
+    path: "lockeddir/x.md",
+    holds: (root) => isFile(join(root, "lockeddir", "x.md")),
+    expect: {
+      read: denied("read"),
+      "resource read": denied("read"),
+      write: denied("step:write.openTmp"),
+      patch: denied("step:write.read"),
+      append: denied("step:write.read"),
+      mkdir: refused("invalid_path"),
+      list: skipped("readDir"),
+      tags: UNREAD,
+      grep: skipped("grepReadDir"),
+      search: UNREAD,
+      "copy from": denied("step:copy.read"),
+      "copy onto": refused("already_exists"),
+      "move from": denied("readDir"),
+      "move onto": refused("already_exists"),
+      delete: denied("step:delete.remove"),
+    },
   },
   {
     label: "an unreadable folder",
-    path: "lockeddir/x.md",
-    clientMistake: false,
-    holds: (root) => isFile(join(root, "lockeddir", "x.md")),
-  },
-  {
-    label: "an unreadable folder itself",
     path: "lockeddir",
-    clientMistake: false,
     holds: (root) => isDir(join(root, "lockeddir")),
+    expect: {
+      read: denied("read"),
+      "resource read": refused("not_found"),
+      write: refused("invalid_path"),
+      patch: refused("invalid_path"),
+      append: refused("invalid_path"),
+      mkdir: UNREAD,
+      list: skipped("readDir"),
+      tags: UNREAD,
+      grep: skipped("grepReadDir"),
+      search: UNREAD,
+      "copy from": refused("invalid_path"),
+      "copy onto": refused("already_exists"),
+      "move from": denied("readDir"),
+      "move onto": refused("already_exists"),
+      delete: refused("folder_not_empty"),
+    },
   },
 ];
 
@@ -74,24 +148,32 @@ const LOCKED = /(^|\/)(locked\.md|lockeddir)(\/|$)/;
 
 interface Lock {
   armed: boolean;
+  readonly denied: string[];
   readonly hooks: PathOpHooks;
+  readonly spawnGrepWorker: () => GrepWorkerHandle;
 }
 
 function lock(): Lock {
+  const deny = async (hook: string, path: string, syscall?: string): Promise<void> => {
+    if (!state.armed || !LOCKED.test(path)) return;
+    state.denied.push(hook);
+    throw permissionDenied(path, syscall);
+  };
   const state: Lock = {
     armed: false,
+    denied: [],
     hooks: {
-      beforeStep: async (_site, paths) => {
-        const hit = paths.find((p) => LOCKED.test(p));
-        if (state.armed && hit !== undefined) throw permissionDenied(hit);
-      },
-      beforeListRead: async (p) => {
-        if (state.armed && LOCKED.test(p)) throw permissionDenied(p);
-      },
-      beforeReadDir: async (p) => {
-        if (state.armed && LOCKED.test(p)) throw permissionDenied(p, "scandir");
+      beforeRead: (p) => deny("read", p),
+      beforeListRead: (p) => deny("listRead", p),
+      beforeReadDir: (p) => deny("readDir", p, "scandir"),
+      beforeStep: async (site, paths) => {
+        for (const p of paths) await deny(`step:${site}`, p);
       },
     },
+    spawnGrepWorker: inProcessGrep({
+      beforeRead: (p) => deny("grepRead", p),
+      beforeReadDir: (p) => deny("grepReadDir", p, "scandir"),
+    }),
   };
   return state;
 }
@@ -107,50 +189,58 @@ function layout(root: string): void {
   writeFileSync(join(root, "lockeddir", "x.md"), "hidden\n");
 }
 
-type Operation = () => Promise<Answer>;
+interface Answer {
+  readonly status: number;
+  readonly failed: boolean;
+  readonly serverFault: boolean;
+  readonly code: string | undefined;
+  readonly message: string | undefined;
+  readonly requestId: unknown;
+  readonly text: string;
+}
+
+interface Operation {
+  readonly name: OpName;
+  readonly adapter: string;
+  readonly call: () => Promise<Answer>;
+}
+
+interface Seen {
+  readonly where: string;
+  readonly answer: Answer;
+  readonly hooks: readonly string[];
+  readonly expected: Outcome | undefined;
+}
 
 async function runEach(
   root: string,
   target: Target,
   locked: Lock,
   ops: readonly Operation[],
-): Promise<Answer[]> {
-  const answers: Answer[] = [];
+): Promise<Seen[]> {
+  const seen: Seen[] = [];
   for (const op of ops) {
+    const where = `${op.adapter} ${op.name} on ${target.label}`;
     locked.armed = false;
     layout(root);
-    expect({
-      target: target.label,
-      holds: target.holds(root) && isFile(join(root, "src.md")),
-    }).toEqual({
-      target: target.label,
+    expect({ where, holds: target.holds(root) && isFile(join(root, "src.md")) }).toEqual({
+      where,
       holds: true,
     });
-    locked.armed = !target.clientMistake;
-    answers.push(await op());
+    locked.armed = target.expect !== undefined;
+    locked.denied.length = 0;
+    const answer = await op.call();
+    locked.armed = false;
+    seen.push({ where, answer, hooks: [...locked.denied], expected: target.expect?.[op.name] });
   }
-  locked.armed = false;
-  return answers;
-}
-
-interface Answer {
-  readonly op: string;
-  readonly failed: boolean;
-  readonly serverFault: boolean;
-  readonly text: string;
+  return seen;
 }
 
 function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
-async function rest(
-  app: Hono,
-  op: string,
-  method: string,
-  url: string,
-  body?: unknown,
-): Promise<Answer> {
+async function rest(app: Hono, method: string, url: string, body?: unknown): Promise<Answer> {
   const headers: Record<string, string> = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
   const res = await app.request(url, {
@@ -159,7 +249,22 @@ async function rest(
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
   const text = await res.text();
-  return { op: `REST ${op}`, failed: res.status >= 400, serverFault: res.status >= 500, text };
+  const error = res.status >= 400 ? parseRestError(text) : undefined;
+  return {
+    status: res.status,
+    failed: res.status >= 400,
+    serverFault: res.status >= 500,
+    code: error?.code,
+    message: error?.message,
+    requestId: error?.details?.requestId,
+    text,
+  };
+}
+
+function parseRestError(
+  text: string,
+): { code: string; message: string; details?: { requestId?: unknown } } | undefined {
+  return (JSON.parse(text) as { error?: { code: string; message: string } }).error;
 }
 
 let rpcId = 1;
@@ -211,22 +316,37 @@ async function mcpTool(
   };
   const result = body.result;
   const failed = result?.isError === true;
-  const code = failed ? (JSON.parse(result?.content[0]?.text ?? "{}") as { code?: string }) : {};
-  const serverFault =
-    r.status >= 500 ||
-    result === undefined ||
-    code.code === "internal" ||
-    code.code === "embedder_failed";
-  return { op: `MCP ${name}`, failed, serverFault, text: r.text };
+  const payload = failed
+    ? (JSON.parse(result?.content[0]?.text ?? "{}") as { code?: string; message?: string })
+    : {};
+  return {
+    status: r.status,
+    failed,
+    serverFault:
+      r.status >= 500 ||
+      result === undefined ||
+      payload.code === "internal" ||
+      payload.code === "embedder_failed",
+    code: payload.code,
+    message: payload.message,
+    requestId: undefined,
+    text: r.text,
+  };
 }
 
 async function mcpResource(app: Hono, url: string, sid: string, path: string): Promise<Answer> {
   const r = await rpc(app, url, sid, "resources/read", { uri: `obvault://v/${path}` });
-  const body = JSON.parse(r.text) as { error?: { code: number } };
+  const body = JSON.parse(r.text) as {
+    error?: { code: number; message: string; data?: { code?: string } };
+  };
+  const error = body.error;
   return {
-    op: "MCP resources/read",
-    failed: body.error !== undefined,
-    serverFault: r.status >= 500 || body.error?.code === -32603,
+    status: r.status,
+    failed: error !== undefined,
+    serverFault: r.status >= 500 || error?.code === -32603,
+    code: error === undefined ? undefined : (error.data?.code ?? String(error.code)),
+    message: error?.message,
+    requestId: undefined,
     text: r.text,
   };
 }
@@ -235,84 +355,127 @@ function restOperations(app: Hono, p: string): Operation[] {
   const file = `/v1/vaults/v/files/${encodePath(p)}`;
   const paths = `/v1/vaults/v/paths/${encodePath(p)}`;
   const query = `prefix=${encodeURIComponent(p)}`;
+  const op = (name: OpName, call: () => Promise<Answer>): Operation => ({
+    name,
+    adapter: "REST",
+    call,
+  });
   return [
-    () => rest(app, "GET file", "GET", file),
-    () => rest(app, "PUT file", "PUT", file, { content: "x" }),
-    () => rest(app, "PATCH file", "PATCH", file, { edits: [{ old: "a", new: "b" }] }),
-    () => rest(app, ":append", "POST", `${file}:append`, { content: "x" }),
-    () => rest(app, "PUT folder", "PUT", `/v1/vaults/v/folders/${encodePath(p)}`),
-    () => rest(app, "GET paths", "GET", `/v1/vaults/v/paths?${query}`),
-    () => rest(app, "GET tags", "GET", `/v1/vaults/v/tags?${query}`),
-    () => rest(app, "grep", "POST", "/v1/vaults/v/grep", { pattern: "x", prefix: p }),
-    () =>
-      rest(app, "search", "POST", "/v1/vaults/v/search", {
-        query: "x",
-        filter: { pathPrefix: p },
-      }),
-    () => rest(app, ":copy from", "POST", `${paths}:copy`, { destination: "copied.md" }),
-    () => rest(app, ":copy onto", "POST", "/v1/vaults/v/paths/src.md:copy", { destination: p }),
-    () => rest(app, ":move from", "POST", `${paths}:move`, { destination: "moved/p" }),
-    () => rest(app, ":move onto", "POST", "/v1/vaults/v/paths/src.md:move", { destination: p }),
-    () => rest(app, "DELETE", "DELETE", paths),
+    op("read", () => rest(app, "GET", file)),
+    op("write", () => rest(app, "PUT", file, { content: "x" })),
+    op("patch", () => rest(app, "PATCH", file, { edits: [{ old: "a", new: "b" }] })),
+    op("append", () => rest(app, "POST", `${file}:append`, { content: "x" })),
+    op("mkdir", () => rest(app, "PUT", `/v1/vaults/v/folders/${encodePath(p)}`)),
+    op("list", () => rest(app, "GET", `/v1/vaults/v/paths?${query}`)),
+    op("tags", () => rest(app, "GET", `/v1/vaults/v/tags?${query}`)),
+    op("grep", () => rest(app, "POST", "/v1/vaults/v/grep", { pattern: "x", prefix: p })),
+    op("search", () =>
+      rest(app, "POST", "/v1/vaults/v/search", { query: "x", filter: { pathPrefix: p } }),
+    ),
+    op("copy from", () => rest(app, "POST", `${paths}:copy`, { destination: "copied.md" })),
+    op("copy onto", () => rest(app, "POST", "/v1/vaults/v/paths/src.md:copy", { destination: p })),
+    op("move from", () => rest(app, "POST", `${paths}:move`, { destination: "moved/p" })),
+    op("move onto", () => rest(app, "POST", "/v1/vaults/v/paths/src.md:move", { destination: p })),
+    op("delete", () => rest(app, "DELETE", paths)),
   ];
 }
 
 function mcpOperations(app: Hono, url: string, sid: string, p: string): Operation[] {
-  const tool = (name: string, args: Record<string, unknown>): Promise<Answer> =>
-    mcpTool(app, url, sid, name, args);
+  const tool =
+    (name: string, args: Record<string, unknown>): (() => Promise<Answer>) =>
+    () =>
+      mcpTool(app, url, sid, name, args);
+  const op = (name: OpName, call: () => Promise<Answer>): Operation => ({
+    name,
+    adapter: url === "/mcp" ? "MCP" : "scoped MCP",
+    call,
+  });
   return [
-    () => tool("read_file", { path: p }),
-    () => mcpResource(app, url, sid, p),
-    () => tool("write_file", { path: p, content: "x" }),
-    () => tool("patch_file", { path: p, edits: [{ old: "a", new: "b" }] }),
-    () => tool("append_file", { path: p, content: "x" }),
-    () => tool("create_folder", { path: p }),
-    () => tool("list", { prefix: p }),
-    () => tool("list_tags", { prefix: p }),
-    () => tool("grep", { pattern: "x", prefix: p }),
-    () => tool("search", { query: "x", filter: { pathPrefix: p } }),
-    () => tool("copy", { path: p, destination: "copied.md" }),
-    () => tool("copy", { path: "src.md", destination: p }),
-    () => tool("move", { path: p, destination: "moved/p" }),
-    () => tool("move", { path: "src.md", destination: p }),
-    () => tool("delete", { path: p }),
+    op("read", tool("read_file", { path: p })),
+    op("resource read", () => mcpResource(app, url, sid, p)),
+    op("write", tool("write_file", { path: p, content: "x" })),
+    op("patch", tool("patch_file", { path: p, edits: [{ old: "a", new: "b" }] })),
+    op("append", tool("append_file", { path: p, content: "x" })),
+    op("mkdir", tool("create_folder", { path: p })),
+    op("list", tool("list", { prefix: p })),
+    op("tags", tool("list_tags", { prefix: p })),
+    op("grep", tool("grep", { pattern: "x", prefix: p })),
+    op("search", tool("search", { query: "x", filter: { pathPrefix: p } })),
+    op("copy from", tool("copy", { path: p, destination: "copied.md" })),
+    op("copy onto", tool("copy", { path: "src.md", destination: p })),
+    op("move from", tool("move", { path: p, destination: "moved/p" })),
+    op("move onto", tool("move", { path: "src.md", destination: p })),
+    op("delete", tool("delete", { path: p })),
   ];
 }
 
-function check(fx: McpFixture, target: Target, answers: readonly Answer[], hidden: string[]): void {
-  for (const a of answers) {
-    const where = `${a.op} on ${target.label}`;
-    if (target.clientMistake)
-      expect({ where, serverFault: a.serverFault }).toEqual({ where, serverFault: false });
+function outcomeOf(s: Seen): Outcome | { kind: "unexpected"; detail: unknown } {
+  const a = s.answer;
+  const expected = s.expected;
+  if (expected?.kind === "denied" || expected?.kind === "skipped") {
+    const hook = s.hooks.includes(expected.hook) ? expected.hook : `none of ${s.hooks}`;
+    if (expected.kind === "skipped") return a.failed ? fault(a) : skipped(hook);
+    const rest = s.where.startsWith("REST");
+    const fixed =
+      a.serverFault &&
+      a.code === (s.where.includes("resource read") ? "-32603" : "internal") &&
+      (a.message ?? "").endsWith(FIXED) &&
+      (rest ? a.status === 500 && typeof a.requestId === "string" : true);
+    return fixed ? denied(hook) : fault(a);
+  }
+  if (s.hooks.length > 0) return { kind: "unexpected", detail: s.hooks };
+  if (!a.failed) return UNREAD;
+  return a.serverFault ? fault(a) : refused(a.code ?? "");
+}
+
+function fault(a: Answer): { kind: "unexpected"; detail: unknown } {
+  return { kind: "unexpected", detail: a.text.slice(0, 300) };
+}
+
+function check(fx: McpFixture, seen: readonly Seen[], hidden: string[]): void {
+  for (const s of seen) {
+    const where = s.where;
+    if (s.expected === undefined) {
+      expect({ where, serverFault: s.answer.serverFault }).toEqual({ where, serverFault: false });
+    } else {
+      expect({ where, outcome: outcomeOf(s) }).toEqual({ where, outcome: s.expected });
+    }
     for (const secret of [fx.dataDir, ...hidden]) {
-      expect({ where, leaks: a.text.includes(secret) }).toEqual({ where, leaks: false });
+      expect({ where, leaks: s.answer.text.includes(secret) }).toEqual({ where, leaks: false });
     }
   }
 }
 
-test("no client mistake is a 5xx and no error exposes the data directory, REST and MCP", async () => {
+async function lockedFixture(label: string): Promise<{ fx: McpFixture; locked: Lock }> {
   const locked = lock();
-  const fx = await makeParityFixture({ label: "p-error-contract", hooks: locked.hooks });
+  const fx = await makeParityFixture({
+    label,
+    hooks: locked.hooks,
+    spawnGrepWorker: locked.spawnGrepWorker,
+  });
   cleanup.push(fx.stop);
+  return { fx, locked };
+}
+
+test("no client mistake is a 5xx, every unreadable entry meets its denial, REST and MCP", async () => {
+  const { fx, locked } = await lockedFixture("p-error-contract");
   for (const target of TARGETS) {
     const sid = await openSession(fx.app, "/mcp");
     const restOps = restOperations(fx.app, target.path);
-    check(fx, target, await runEach(fx.vaultRoot, target, locked, restOps), []);
+    check(fx, await runEach(fx.vaultRoot, target, locked, restOps), []);
     const mcpOps = mcpOperations(fx.app, "/mcp", sid, target.path);
-    check(fx, target, await runEach(fx.vaultRoot, target, locked, mcpOps), []);
+    check(fx, await runEach(fx.vaultRoot, target, locked, mcpOps), []);
   }
 });
 
-test("a scoped session exposes neither the data directory nor its scope prefix", async () => {
-  const locked = lock();
-  const fx = await makeParityFixture({ label: "p-error-contract-scoped", hooks: locked.hooks });
-  cleanup.push(fx.stop);
+test("a scoped session meets the same denials and exposes neither data directory nor prefix", async () => {
+  const { fx, locked } = await lockedFixture("p-error-contract-scoped");
   const url = `/mcp/v/${SCOPE}`;
   const root = join(fx.vaultRoot, SCOPE);
   for (const target of TARGETS) {
     layout(root);
     const sid = await openSession(fx.app, url);
     const ops = mcpOperations(fx.app, url, sid, target.path);
-    check(fx, target, await runEach(root, target, locked, ops), [SCOPE]);
+    check(fx, await runEach(root, target, locked, ops), [SCOPE]);
   }
 });

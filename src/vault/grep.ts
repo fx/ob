@@ -190,7 +190,7 @@ export async function grep(
     }
     let handle: GrepWorkerHandle;
     try {
-      handle = (rt.spawn ?? spawnGrepWorker)();
+      handle = (rt.spawn ?? deps.spawnGrepWorker ?? spawnGrepWorker)();
     } catch (e) {
       release();
       throw e;

@@ -11,6 +11,7 @@ import {
   type VaultServiceDeps,
   monotonicNow,
 } from "../vault/files.ts";
+import type { GrepWorkerHandle } from "../vault/grep.ts";
 import { startingIndexerStatus } from "../vault/status.ts";
 import { mapErrorToHttp } from "./errors.ts";
 import { arrivalMiddleware } from "./middleware/arrival.ts";
@@ -34,6 +35,7 @@ export interface HttpAppDeps {
   readonly clock?: () => number;
   readonly mcpKeepAliveMs?: number;
   readonly hooks?: PathOpHooks;
+  readonly spawnGrepWorker?: () => GrepWorkerHandle;
 }
 
 export interface HttpService {
@@ -97,6 +99,7 @@ export function buildHttpService(deps: HttpAppDeps = {}): HttpService {
       logger,
       ...(deps.clock !== undefined && { clock: deps.clock }),
       ...(deps.hooks !== undefined && { hooks: deps.hooks }),
+      ...(deps.spawnGrepWorker !== undefined && { spawnGrepWorker: deps.spawnGrepWorker }),
     };
     const routeDeps: RouteDeps = { ...serviceDeps, supervisor, indexer };
     mountVaultRoutes(app, routeDeps);
