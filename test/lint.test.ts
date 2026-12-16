@@ -65,11 +65,11 @@ function oxlint(source: string): { code: number; out: string } {
   });
 }
 
-function biome(source: string): { code: number; out: string } {
+function biome(source: string | Record<string, string>): { code: number; out: string } {
   const dir = project("lint-biome", {
     "biome.json": readFileSync(join(ROOT, "biome.json"), "utf8"),
     "package.json": readFileSync(join(ROOT, "package.json"), "utf8"),
-    "src/vault/move.ts": source,
+    ...(typeof source === "string" ? { "src/vault/move.ts": source } : source),
   });
   return run([BIOME, "lint", "--vcs-enabled=false", "--colors=off", "src"], dir);
 }
@@ -155,4 +155,55 @@ test("a violation in a tracked file under a hidden or an ignored folder fails li
   const banned = sh(comments);
   expect(banned.out).toContain(".github/scripts/check.ts");
   expect(banned.code).not.toBe(0);
+});
+
+test("an import cycle fails lint even when every import in it is type-only", () => {
+  const chain = biome({
+    "src/vault/a.ts":
+      'import type { B } from "./b.ts";\n\nexport interface A {\n  readonly b?: B;\n}\n',
+    "src/vault/b.ts": "export interface B {\n  readonly n: number;\n}\n",
+  });
+  expect(chain.out).not.toContain("noImportCycles");
+  expect(chain.code).toBe(0);
+  const cycle = biome({
+    "src/vault/a.ts":
+      'import type { B } from "./b.ts";\n\nexport interface A {\n  readonly b?: B;\n}\n',
+    "src/vault/b.ts":
+      'import type { A } from "./a.ts";\n\nexport interface B {\n  readonly a?: A;\n}\n',
+  });
+  expect(cycle.out).toContain("src/vault/a.ts:1:");
+  expect(cycle.out).toContain("noImportCycles");
+  expect(cycle.code).not.toBe(0);
+});
+
+test("a core module importing an adapter fails lint, and the adapter importing the core passes", () => {
+  const files = {
+    "src/http/index.ts":
+      'import { moved } from "../vault/move.ts";\n\nexport const mounted = moved;\n',
+    "src/mcp/index.ts":
+      'import { moved } from "../vault/move.ts";\n\nexport const served = moved;\n',
+  };
+  const along = biome({ ...files, "src/vault/move.ts": "export const moved = 1;\n" });
+  expect(along.out).not.toContain("noRestrictedImports");
+  expect(along.code).toBe(0);
+  const against = biome({
+    ...files,
+    "src/vault/move.ts":
+      'import { served } from "../mcp/index.ts";\n\nexport const moved = served;\n',
+  });
+  expect(against.out).toContain("src/vault/move.ts:1:");
+  expect(against.out).toContain("never imports an adapter");
+  expect(against.code).not.toBe(0);
+});
+
+test("a tool input schema built in an MCP tool file fails lint, and the same schema under src/schemas passes", () => {
+  const schema =
+    'import { z } from "zod";\n\nexport const Input = z.object({ vault: z.string() });\n';
+  const shared = biome({ "src/schemas/move.ts": schema });
+  expect(shared.out).not.toContain("noRestrictedImports");
+  expect(shared.code).toBe(0);
+  const inline = biome({ "src/mcp/tools/move.ts": schema });
+  expect(inline.out).toContain("src/mcp/tools/move.ts:1:");
+  expect(inline.out).toContain("never imports the schema library");
+  expect(inline.code).not.toBe(0);
 });
