@@ -137,10 +137,11 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
         OPENAI_BASE_URL: `http://127.0.0.1:${embeddings.port}`,
         ...tmpHomeEnv(),
       },
-      stdout: "ignore",
+      stdout: "pipe",
       stderr: "ignore",
       stdin: "ignore",
     });
+    const output = new Response(proc.stdout).text();
     cleanup.push(async () => {
       if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
       await proc.exited;
@@ -165,6 +166,12 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
     expect(proc.signalCode).toBeNull();
     expect(proc.exitCode).toBe(0);
     for (const pid of ob.pids()) expect(processAlive(pid)).toBe(false);
+    const events = (await output)
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => (JSON.parse(line) as { msg?: string }).msg);
+    expect(events).toContain("stopped during startup");
+    expect(events).not.toContain("server listening");
     const connected = await fetch(`http://127.0.0.1:${port}/healthz`).then(
       () => true,
       () => false,
