@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
@@ -22,7 +21,9 @@ import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import type { WatcherEvent, WatcherHandle } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { nextMacrotask, waitFor } from "../helpers/wait.ts";
 
 function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
@@ -34,21 +35,8 @@ afterEach(async () => {
 });
 
 function tmpDir(label: string): string {
-  const dir = mkdtempSync(join(tmpdir(), `ob-bounded-${label}-`));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir(`bounded-${label}`);
   return dir;
-}
-
-function nextMacrotask(): Promise<void> {
-  return new Promise<void>((resolve) => setImmediate(resolve));
-}
-
-async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await predicate())) {
-    if (Date.now() > deadline) throw new Error("waitFor timeout");
-    await nextMacrotask();
-  }
 }
 
 interface Gate {
