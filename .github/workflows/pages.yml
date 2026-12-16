@@ -35,6 +35,7 @@ jobs:
         with:
           version: 2026.10.8
           install_args: bun
+          cache: false
       - name: Install root dependencies
         run: bun install --frozen-lockfile
       - name: Comment check
