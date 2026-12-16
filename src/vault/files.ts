@@ -15,9 +15,9 @@ import type { Indexer } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
 import type { GrepWorkerHandle } from "./grep.ts";
-import { type GuardSite, assertContained, atStep, guardContext, guardedRead } from "./guarded.ts";
+import { assertContained, atStep, type GuardSite, guardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
-import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
+import { safeJoin, type VaultPath, vaultPath } from "./path.ts";
 import { lstatDestination, publishFile, publishWithParents, warnTempLeft } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 

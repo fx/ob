@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { type NativeVerdict, main, nativeVerdict, scanNatives } from "./check-natives.ts";
+import { main, type NativeVerdict, nativeVerdict, scanNatives } from "./check-natives.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 interface ElfOptions {

@@ -1,5 +1,5 @@
 import { InvalidInputError } from "../errors.ts";
-import { type VaultServiceDeps, monotonicNow } from "./files.ts";
+import { monotonicNow, type VaultServiceDeps } from "./files.ts";
 import type { GrepMatch, ScanParams, WorkerMessage } from "./grepWorker.ts";
 import { guardContext } from "./guarded.ts";
 

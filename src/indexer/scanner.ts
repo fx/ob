@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Dirent, readdirSync } from "node:fs";
-import { constants } from "node:fs";
+import { constants, type Dirent, readdirSync } from "node:fs";
 import { lstat, open, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { assertSafeRelativePath } from "../errors.ts";

@@ -6,9 +6,9 @@ import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import { scanVault } from "../../src/indexer/scanner.ts";
 import {
+  openVaultStore,
   StoreDimensionMismatchError,
   type VaultStore,
-  openVaultStore,
 } from "../../src/indexer/store.ts";
 import { startWatcher } from "../../src/indexer/watcher.ts";
 import { createLogger } from "../../src/log.ts";

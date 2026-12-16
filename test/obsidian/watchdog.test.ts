@@ -1,22 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import {
   DEFAULT_MAX_TAIL_BYTES,
   DISABLED_SYNC_WATCHDOG,
   EMPTY_WATCHDOG_MEMORY,
+  startWatchdog,
   type WatchdogDeps,
   type WatchdogHandle,
-  startWatchdog,
   watchdogIsDisabled,
   watchdogSnapshot,
 } from "../../src/obsidian/watchdog.ts";
 import {
-  type FakeWatchdogFs,
-  type PollDriver,
   createFakeWatchdogFs,
   createPollDriver,
   errno,
+  type FakeWatchdogFs,
+  type PollDriver,
 } from "../helpers/fakeWatchdogFs.ts";
 
 const SYNC_DIR = "/cfg/obsidian-headless/sync";

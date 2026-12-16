@@ -1,10 +1,10 @@
 import type { Stats } from "node:fs";
 import { constants, promises as fs } from "node:fs";
 import { resolve, sep } from "node:path";
-import { DocNotFoundError, InvalidPathError, assertSafeRelativePath } from "../errors.ts";
-import { type PathOpHooks, type VaultServiceDeps, resolveVault } from "./files.ts";
+import { assertSafeRelativePath, DocNotFoundError, InvalidPathError } from "../errors.ts";
+import { type PathOpHooks, resolveVault, type VaultServiceDeps } from "./files.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
-import { type VaultPath, assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
+import { assertNotSymlinkEscape, safeJoin, type VaultPath, vaultPath } from "./path.ts";
 
 export class OversizeReadError extends Error {
   readonly path: string;

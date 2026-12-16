@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Schema } from "apache-arrow";
@@ -13,18 +13,18 @@ import {
 } from "../../src/indexer/index.ts";
 import {
   EmbeddingModelReadError,
-  PIPELINE_VERSION,
-  type StoreRow,
   embeddingModelPath,
   openVaultStore,
+  PIPELINE_VERSION,
   pipelineVersionPath,
   readEmbeddingModel,
   readPipelineVersion,
   reconcileStore,
+  type StoreRow,
   writeEmbeddingModel,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";

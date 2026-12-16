@@ -1,28 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../src/config/index.ts";
 import type { Indexer, IndexerStatus, SearchHit } from "../src/indexer/index.ts";
-import { type Logger, createLogger } from "../src/log.ts";
+import { createLogger, type Logger } from "../src/log.ts";
 import {
   AuthMissingError,
   type Supervisor,
-  type VaultStatus,
   startSupervisor,
+  type VaultStatus,
 } from "../src/obsidian/index.ts";
 import {
-  HTTP_IDLE_TIMEOUT_S,
-  SHUTDOWN_TIMEOUT_MS,
-  STARTUP_STOP_BUDGET_MS,
-  type ServeImpl,
   cliExit,
+  HTTP_IDLE_TIMEOUT_S,
   installSignalHandlers,
   main,
+  type ServeImpl,
+  SHUTDOWN_TIMEOUT_MS,
+  STARTUP_STOP_BUDGET_MS,
   startServer,
   withTimeout,
 } from "../src/server.ts";
 import { createFakeSpawner } from "./helpers/fakeSpawner.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
 import { tempDir } from "./helpers/tmp.ts";
-import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
+import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "./helpers/vaultStatus.ts";
 import { nextMacrotask, simulatedLatency, waitFor } from "./helpers/wait.ts";
 
 const TOKEN = "tk";

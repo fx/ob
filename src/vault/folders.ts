@@ -1,6 +1,6 @@
 import { promises as fs, type Stats } from "node:fs";
 import { InvalidPathError } from "../errors.ts";
-import { type VaultServiceDeps, resolveVault } from "./files.ts";
+import { resolveVault, type VaultServiceDeps } from "./files.ts";
 import { assertContained, guardContext, guarded } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { errnoOf } from "./parents.ts";

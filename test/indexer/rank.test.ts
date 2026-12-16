@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  applyMmr,
+  applyThreshold,
   DEFAULT_LAMBDA,
   DEFAULT_MAX_PER_PATH,
   DEFAULT_THRESHOLD,
-  applyMmr,
-  applyThreshold,
 } from "../../src/indexer/rank.ts";
 import type { SearchHit } from "../../src/indexer/store.ts";
 

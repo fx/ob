@@ -6,9 +6,9 @@ import { EmbedderError } from "../errors.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
 import {
-  type NoteRead,
   isIndexablePath,
   isNotIndexableRead,
+  type NoteRead,
   readIndexableNote,
   readRegularNote,
   wholeMs,

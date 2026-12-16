@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { SyncConfigEnv } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
 import {
-  SyncConfigPermanentError,
   applyVaultSyncConfig,
   buildSyncConfigArgs,
+  SyncConfigPermanentError,
 } from "../../src/obsidian/syncconfig.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 

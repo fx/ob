@@ -10,11 +10,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
-  type ScannerFile,
   isIndexablePath,
   isMarkdownFile,
   readIndexable,
   readIndexableNote,
+  type ScannerFile,
   scanVault,
   shouldIgnorePath,
   walkVault,

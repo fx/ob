@@ -10,7 +10,7 @@ import type { Logger } from "../../src/log.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 import { waitFor } from "../helpers/wait.ts";
 
 export { waitFor };

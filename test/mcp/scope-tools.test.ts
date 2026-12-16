@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   SCOPED_INSTRUCTIONS,
-  VAULT_WIDE_COUNTS_NOTE,
   scopeToolDefinition,
+  VAULT_WIDE_COUNTS_NOTE,
 } from "../../src/mcp/scope-tools.ts";
 import { type ToolCallExtra, type ToolDefinition, wrapSuccess } from "../../src/mcp/tool.ts";
 import { type McpFixture, makeMcpFixture } from "./helpers.ts";

@@ -50,9 +50,7 @@ export interface RunWithBackoffArgs {
 }
 
 export type RunWithBackoffResult =
-  | { ok: true }
-  | { ok: false; lastExit: number; lastError?: string }
-  | { ok: "cancelled" };
+  { ok: true } | { ok: false; lastExit: number; lastError?: string } | { ok: "cancelled" };
 
 export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithBackoffResult> {
   const { opName, vaultSlug, attempt, backoff, sleep, signal, secrets } = args;

@@ -13,21 +13,21 @@ import {
   type VaultState,
   type VaultStatus,
 } from "./child.ts";
-import { SetupPermanentError, ensureVaultSetup } from "./setup.ts";
-import { type Spawner, realSpawner } from "./spawn.ts";
-import { SyncConfigPermanentError, applyVaultSyncConfig } from "./syncconfig.ts";
-import { type WatchdogFs, defaultWatchdogFs } from "./watchdog.ts";
+import { ensureVaultSetup, SetupPermanentError } from "./setup.ts";
+import { realSpawner, type Spawner } from "./spawn.ts";
+import { applyVaultSyncConfig, SyncConfigPermanentError } from "./syncconfig.ts";
+import { defaultWatchdogFs, type WatchdogFs } from "./watchdog.ts";
 
+export { AuthMissingError } from "./bootstrap.ts";
 export type { VaultState, VaultStatus } from "./child.ts";
+export { SetupPermanentError, SetupTransientError } from "./setup.ts";
+export type { Spawner, SpawnHandle, SpawnOpts } from "./spawn.ts";
+export { SyncConfigPermanentError } from "./syncconfig.ts";
 export type {
   WatchdogFs,
   WatchdogState,
   WatchdogStatus,
 } from "./watchdog.ts";
-export type { SpawnHandle, SpawnOpts, Spawner } from "./spawn.ts";
-export { AuthMissingError } from "./bootstrap.ts";
-export { SetupPermanentError, SetupTransientError } from "./setup.ts";
-export { SyncConfigPermanentError } from "./syncconfig.ts";
 
 export interface Supervisor {
   list(): VaultStatus[];

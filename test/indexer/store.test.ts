@@ -3,17 +3,17 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import {
+  clearStoreDir,
   FTS_INDEX_THRESHOLD,
+  openVaultStore,
   PIPELINE_VERSION,
   PipelineVersionMismatchError,
-  StoreDimensionMismatchError,
-  type StoreRow,
-  VECTOR_INDEX_THRESHOLD,
-  clearStoreDir,
-  openVaultStore,
   pipelineVersionPath,
   readPipelineVersion,
   reconcileStore,
+  StoreDimensionMismatchError,
+  type StoreRow,
+  VECTOR_INDEX_THRESHOLD,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";

@@ -4,11 +4,11 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { Hono } from "hono";
 import type { Indexer, SearchHit } from "../../src/indexer/index.ts";
 import {
+  buildMcpRoutes,
   MCP_MAX_SESSIONS,
   MCP_SESSION_IDLE_MS,
   MCP_SESSION_SWEEP_MS,
   type McpRoutes,
-  buildMcpRoutes,
   unrefSweepScheduler,
 } from "../../src/mcp/index.ts";
 import { quietPeriod } from "../helpers/wait.ts";

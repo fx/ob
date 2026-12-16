@@ -5,7 +5,7 @@ import type { Indexer } from "../src/indexer/index.ts";
 import { createLogger } from "../src/log.ts";
 import type { Supervisor } from "../src/obsidian/index.ts";
 import { HTTP_MAX_REQUEST_BODY_SIZE, startServer } from "../src/server.ts";
-import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
+import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "./helpers/vaultStatus.ts";
 
 const BUN_DEFAULT_LIMIT = 128 * 1024 * 1024;
 const DECLARED = 300 * 1024 * 1024;

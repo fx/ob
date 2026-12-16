@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type FoundLink,
   buildFileIndex,
+  type FoundLink,
   findLinks,
   planRewrite,
   resolveLink,

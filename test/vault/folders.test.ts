@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { promises as fs, existsSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, promises as fs, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import { createFolder } from "../../src/vault/folders.ts";

@@ -1,4 +1,4 @@
-import type { SpawnHandle, SpawnOpts, Spawner } from "../../src/obsidian/spawn.ts";
+import type { Spawner, SpawnHandle, SpawnOpts } from "../../src/obsidian/spawn.ts";
 
 export interface RecordedCall {
   readonly cmd: string;

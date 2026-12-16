@@ -1,16 +1,16 @@
 import type { SyncWatchdogConfig } from "../config/index.ts";
 import type { Logger } from "../log.ts";
-import { OUTPUT_DRAIN_MS, forwardOutput } from "./output.ts";
+import { forwardOutput, OUTPUT_DRAIN_MS } from "./output.ts";
 import { redact, redactingLogger, secretsOf } from "./redact.ts";
-import type { SpawnHandle, Spawner } from "./spawn.ts";
+import type { Spawner, SpawnHandle } from "./spawn.ts";
 import {
   DISABLED_SYNC_WATCHDOG,
   EMPTY_WATCHDOG_MEMORY,
+  startWatchdog,
   type WatchdogFs,
   type WatchdogHandle,
   type WatchdogMemory,
   type WatchdogStatus,
-  startWatchdog,
   watchdogIsDisabled,
   watchdogSnapshot,
 } from "./watchdog.ts";

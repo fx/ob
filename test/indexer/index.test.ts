@@ -5,22 +5,22 @@ import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder, buildMapEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import {
+  compareCodePoints,
   DEFAULT_TAG_LIMIT,
   InvalidPathError,
   PipelineVersionMismatchError,
   StoreDimensionMismatchError,
-  VaultIndexUnavailableError,
-  compareCodePoints,
   startIndexer,
+  VaultIndexUnavailableError,
 } from "../../src/indexer/index.ts";
 import {
-  PIPELINE_VERSION,
   openVaultStore,
+  PIPELINE_VERSION,
   readPipelineVersion,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { startWatcher } from "../../src/indexer/watcher.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { writeFile as writeVaultFile } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { stopWhenSettled } from "../helpers/indexer.ts";

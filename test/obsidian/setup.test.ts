@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createLogger } from "../../src/log.ts";
 import {
+  backoffDelay,
   DEFAULT_BACKOFF,
+  ensureVaultSetup,
   SetupPermanentError,
   SetupTransientError,
-  backoffDelay,
-  ensureVaultSetup,
 } from "../../src/obsidian/setup.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { nextMacrotask } from "../helpers/wait.ts";

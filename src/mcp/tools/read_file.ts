@@ -7,7 +7,7 @@ import {
   isPdfPath,
   isTextMimeType,
 } from "../../vault/contentType.ts";
-import { type VaultServiceDeps, readFile } from "../../vault/files.ts";
+import { readFile, type VaultServiceDeps } from "../../vault/files.ts";
 import { extractPdfMarkdown } from "../../vault/pdfText.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 

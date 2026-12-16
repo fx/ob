@@ -1,28 +1,28 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Config, VaultConfig } from "../config/index.ts";
-import { type Embedder, buildEmbedder } from "../embeddings/index.ts";
-import { InvalidPathError, assertSafeRelativePath } from "../errors.ts";
+import { buildEmbedder, type Embedder } from "../embeddings/index.ts";
+import { assertSafeRelativePath, InvalidPathError } from "../errors.ts";
 import type { Logger } from "../log.ts";
 import type { VaultPath } from "../vault/path.ts";
-import { type DropOptions, type Pipeline, buildPipeline } from "./pipeline.ts";
+import { buildPipeline, type DropOptions, type Pipeline } from "./pipeline.ts";
 import {
+  applyMmr,
+  applyThreshold,
   DEFAULT_LAMBDA,
   DEFAULT_MAX_PER_PATH,
   DEFAULT_THRESHOLD,
-  applyMmr,
-  applyThreshold,
 } from "./rank.ts";
 import { isIndexablePath, scanVault } from "./scanner.ts";
 import {
+  openVaultStore,
+  reconcileStore,
   type SearchHit,
   type SearchMode,
   StoreDimensionMismatchError,
   type VaultStore,
-  openVaultStore,
-  reconcileStore,
 } from "./store.ts";
-import { type WatcherHandle, startWatcher } from "./watcher.ts";
+import { startWatcher, type WatcherHandle } from "./watcher.ts";
 
 export type IndexerState = "starting" | "scanning" | "ready" | "failed";
 
@@ -512,6 +512,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   return indexer;
 }
 
+export { InvalidPathError } from "../errors.ts";
 export type { DropOptions } from "./pipeline.ts";
 export type { SearchHit } from "./store.ts";
 export {
@@ -519,4 +520,3 @@ export {
   PipelineVersionMismatchError,
   StoreDimensionMismatchError,
 } from "./store.ts";
-export { InvalidPathError } from "../errors.ts";

@@ -3,12 +3,12 @@ import { remark } from "remark";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
-import { OBError, isClientError, reportFailure } from "../errors.ts";
-import { type LinkScope, type VaultServiceDeps, tryReindexResult } from "./files.ts";
-import { type GuardContext, atStep, guardedRead } from "./guarded.ts";
+import { isClientError, OBError, reportFailure } from "../errors.ts";
+import { type LinkScope, tryReindexResult, type VaultServiceDeps } from "./files.ts";
+import { atStep, type GuardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
-import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
+import { safeJoin, type VaultPath, vaultPath } from "./path.ts";
 import { publishFile, warnTempLeft } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 

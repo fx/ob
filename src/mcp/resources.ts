@@ -2,7 +2,7 @@ import { ErrorCode as JsonRpcCode, McpError } from "@modelcontextprotocol/sdk/ty
 import { isClientError } from "../errors.ts";
 import { isMarkdownPath } from "../vault/contentType.ts";
 import { type CursorContext, openCursor, sealCursor } from "../vault/cursor.ts";
-import { type VaultServiceDeps, readFile } from "../vault/files.ts";
+import { readFile, type VaultServiceDeps } from "../vault/files.ts";
 import { listPaths } from "../vault/paths.ts";
 import { resourceFailure } from "./errors.ts";
 

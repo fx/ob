@@ -6,20 +6,20 @@ import type { Logger } from "../log.ts";
 import type { Supervisor } from "../obsidian/index.ts";
 import type { VaultServiceDeps } from "../vault/files.ts";
 import type { StatusDeps } from "../vault/status.ts";
-import { type ResourceHandler, buildResourceHandler } from "./resources.ts";
-import { SCOPED_INSTRUCTIONS, VAULT_WIDE_COUNTS_NOTE, scopeToolDefinition } from "./scope-tools.ts";
+import { buildResourceHandler, type ResourceHandler } from "./resources.ts";
 import {
-  type McpScope,
   assertScopeRootSafe,
   guardResourceHandler,
   guardToolDefinition,
+  type McpScope,
   parseScope,
   scopeDeps,
   scopeKey,
   scopeRootPath,
   scopeStatusDeps,
 } from "./scope.ts";
-import { type ToolRegistry, buildMcpServer, createToolRegistry } from "./server.ts";
+import { SCOPED_INSTRUCTIONS, scopeToolDefinition, VAULT_WIDE_COUNTS_NOTE } from "./scope-tools.ts";
+import { buildMcpServer, createToolRegistry, type ToolRegistry } from "./server.ts";
 import type { ToolDefinition } from "./tool.ts";
 import { appendFileTool } from "./tools/append_file.ts";
 import { copyTool } from "./tools/copy.ts";

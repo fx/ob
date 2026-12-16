@@ -4,27 +4,27 @@ import { join } from "node:path";
 import { InvalidInputError, VaultNotFoundError } from "../../src/errors.ts";
 import type { VaultServiceDeps } from "../../src/vault/files.ts";
 import {
+  escapeLiteral,
   GREP_MAX_FILE_BYTES,
   type GrepResult,
   type GrepRuntime,
   type GrepWorkerHandle,
-  Semaphore,
-  escapeLiteral,
   grep,
   grepSlots,
+  Semaphore,
   spawnGrepWorker,
 } from "../../src/vault/grep.ts";
 import {
+  attach,
   type Checkpoint,
+  clipLine,
   type GrepMatch,
   type ScanHooks,
   type ScanParams,
-  type WorkerMessage,
-  type WorkerScope,
-  attach,
-  clipLine,
   scan,
   splitLines,
+  type WorkerMessage,
+  type WorkerScope,
   windowLine,
 } from "../../src/vault/grepWorker.ts";
 import { tempDir } from "../helpers/tmp.ts";

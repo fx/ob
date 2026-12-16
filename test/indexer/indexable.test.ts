@@ -6,21 +6,21 @@ import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import {
+  assertHiddenRowPath,
   type Indexer,
   InvalidPathError,
-  assertHiddenRowPath,
   startIndexer,
 } from "../../src/indexer/index.ts";
 import { buildPipeline } from "../../src/indexer/pipeline.ts";
 import { scanVault } from "../../src/indexer/scanner.ts";
 import {
+  openVaultStore,
   PIPELINE_VERSION,
   type VaultStore,
-  openVaultStore,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
-import { type WatcherEvent, type WatcherHandle, startWatcher } from "../../src/indexer/watcher.ts";
-import { type LogFields, type Logger, createLogger } from "../../src/log.ts";
+import { startWatcher, type WatcherEvent, type WatcherHandle } from "../../src/indexer/watcher.ts";
+import { createLogger, type LogFields, type Logger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";

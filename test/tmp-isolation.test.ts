@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { type StoreRow, openVaultStore } from "../src/indexer/store.ts";
+import { openVaultStore, type StoreRow } from "../src/indexer/store.ts";
 import { isolateTmpdir, nativeTmpdir, tempDir } from "./helpers/tmp.ts";
 
 function row(i: number): StoreRow {

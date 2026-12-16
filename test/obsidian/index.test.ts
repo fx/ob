@@ -5,15 +5,15 @@ import type { Config, SyncWatchdogConfig } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
 import {
   AuthMissingError,
-  SyncConfigPermanentError,
   isAllRunning,
+  SyncConfigPermanentError,
   startSupervisor,
   unhealthyVaults,
 } from "../../src/obsidian/index.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { createFakeWatchdogFs, createPollDriver } from "../helpers/fakeWatchdogFs.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 import { nextMacrotask } from "../helpers/wait.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });

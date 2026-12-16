@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { InvalidPathError, assertSafeRelativePath } from "../errors.ts";
+import { assertSafeRelativePath, InvalidPathError } from "../errors.ts";
 import type {
   Indexer,
   SearchHit,
@@ -9,12 +9,12 @@ import type {
 } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import type { VaultStatus } from "../obsidian/index.ts";
-import { type VaultPath, assertNotSymlinkEscape, vaultPath } from "../vault/path.ts";
+import { assertNotSymlinkEscape, type VaultPath, vaultPath } from "../vault/path.ts";
 import type { StatusDeps } from "../vault/status.ts";
 import { mapErrorToMcpResult, resourceFailure } from "./errors.ts";
 import type { McpRoutesDeps } from "./index.ts";
-import { URI_SCHEME, notFound } from "./resources.ts";
 import type { ResourceHandler } from "./resources.ts";
+import { notFound, URI_SCHEME } from "./resources.ts";
 import type { McpToolResult, ToolCallExtra, ToolDefinition } from "./tool.ts";
 
 export interface McpScope {
@@ -23,8 +23,7 @@ export interface McpScope {
 }
 
 export type ScopeRejection =
-  | { readonly kind: "invalid_prefix" }
-  | { readonly kind: "unknown_vault"; readonly slug: string };
+  { readonly kind: "invalid_prefix" } | { readonly kind: "unknown_vault"; readonly slug: string };
 
 export type ScopeParseResult =
   | { readonly ok: true; readonly scope: McpScope }

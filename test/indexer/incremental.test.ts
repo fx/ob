@@ -3,9 +3,9 @@ import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { EmbedderError } from "../../src/errors.ts";
 import { type Chunk, chunkMarkdown } from "../../src/indexer/chunker.ts";
-import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
-import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { buildPipeline, EmbedBatcher } from "../../src/indexer/pipeline.ts";
+import { openVaultStore, type VaultStore } from "../../src/indexer/store.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { tempDir } from "../helpers/tmp.ts";
 
 function silent(): Logger {

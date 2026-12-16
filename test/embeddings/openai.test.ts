@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
-  OPENAI_BACKOFF,
-  OPENAI_BATCH_LIMIT,
-  OPENAI_REQUEST_TIMEOUT_MS,
-  type OpenAIDeps,
   backoffDelay,
   batchInputs,
   buildOpenAIEmbedder,
   defaultSleep,
+  OPENAI_BACKOFF,
+  OPENAI_BATCH_LIMIT,
+  OPENAI_REQUEST_TIMEOUT_MS,
+  type OpenAIDeps,
 } from "../../src/embeddings/openai.ts";
 import { EmbedderError } from "../../src/errors.ts";
 import { withImmediateTimers } from "../helpers/wait.ts";

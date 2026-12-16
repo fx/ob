@@ -10,9 +10,9 @@ import { MCP_SSE_KEEP_ALIVE_MS } from "../src/mcp/index.ts";
 import type { Supervisor } from "../src/obsidian/index.ts";
 import {
   HTTP_IDLE_TIMEOUT_S,
-  SHUTDOWN_TIMEOUT_MS,
-  type ServeImpl,
   installSignalHandlers,
+  type ServeImpl,
+  SHUTDOWN_TIMEOUT_MS,
   startServer,
 } from "../src/server.ts";
 import { tempDir } from "./helpers/tmp.ts";

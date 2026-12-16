@@ -4,9 +4,9 @@ import {
   NEVER_ABORTED,
   ONE_SHOT_KILL_GRACE_MS,
   ONE_SHOT_TIMEOUT_MS,
+  runOneShot,
   STOPPED_EXIT,
   TIMED_OUT_EXIT,
-  runOneShot,
 } from "../../src/obsidian/oneshot.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { nextMacrotask } from "../helpers/wait.ts";
