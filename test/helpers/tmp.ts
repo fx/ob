@@ -1,3 +1,4 @@
+import { CString, FFIType, dlopen, ptr } from "bun:ffi";
 import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,24 +31,43 @@ export function removeTempDirs(): void {
   }
 }
 
-function entriesOf(dir: string): string[] {
-  try {
-    return readdirSync(dir);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw e;
-  }
+const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+  setenv: { args: [FFIType.ptr, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+  getenv: { args: [FFIType.ptr], returns: FFIType.ptr },
+});
+
+function cstring(value: string): Uint8Array {
+  return new TextEncoder().encode(`${value}\0`);
 }
 
-export function lanceScratchSweeper(): () => void {
-  const before = new Set(readdirSync(tmpdir()));
-  return (): void => {
-    for (const entry of readdirSync(tmpdir())) {
-      if (before.has(entry) || !entry.startsWith(".tmp")) continue;
-      const dir = join(tmpdir(), entry);
-      if (entriesOf(dir).some((f) => f.startsWith("shuffle_"))) {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    }
+function setTmpdir(dir: string): void {
+  if (libc.symbols.setenv(ptr(cstring("TMPDIR")), ptr(cstring(dir)), 1) !== 0) {
+    throw new Error(`setenv TMPDIR=${dir} failed`);
+  }
+  process.env.TMPDIR = dir;
+}
+
+export function nativeTmpdir(): string | null {
+  const value = libc.symbols.getenv(ptr(cstring("TMPDIR")));
+  return value === null ? null : new CString(value).toString();
+}
+
+export interface IsolatedTmpdir {
+  readonly dir: string;
+  readonly parent: string;
+  release(): void;
+}
+
+export function isolateTmpdir(): IsolatedTmpdir {
+  const parent = tmpdir();
+  const dir = mkdtempSync(join(parent, "ob-test-"));
+  setTmpdir(dir);
+  return {
+    dir,
+    parent,
+    release(): void {
+      setTmpdir(parent);
+      rmSync(dir, { recursive: true, force: true });
+    },
   };
 }

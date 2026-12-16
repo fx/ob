@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
@@ -17,13 +17,7 @@ import {
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";
-import { lanceScratchSweeper, tempDir } from "../helpers/tmp.ts";
-
-let sweepLanceScratch = (): void => undefined;
-beforeAll(() => {
-  sweepLanceScratch = lanceScratchSweeper();
-});
-afterAll(() => sweepLanceScratch());
+import { tempDir } from "../helpers/tmp.ts";
 
 function tmpDir(label: string): string {
   return tempDir(label);

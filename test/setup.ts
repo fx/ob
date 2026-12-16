@@ -1,8 +1,13 @@
 import { afterAll, beforeEach, expect } from "bun:test";
-import { removeTempDirs } from "./helpers/tmp.ts";
+import { isolateTmpdir, removeTempDirs } from "./helpers/tmp.ts";
+
+const isolated = isolateTmpdir();
 
 beforeEach(() => {
   expect.hasAssertions();
 });
 
-afterAll(removeTempDirs);
+afterAll(() => {
+  removeTempDirs();
+  isolated.release();
+});
