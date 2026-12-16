@@ -17,3 +17,7 @@ The vault containment and entry-type guarantees hold against every operation thi
 ## Gate Logic Comes From the Pull Request
 
 The logic a `pull_request` run executes, `.github/workflows/ci.yml` and `test/ci.ts` included, comes from the pull request itself by GitHub's design. Do not report that a pull request could alter it to bypass `gate`: that boundary is the ruleset's required workflow from the default branch and `gate` required from GitHub Actions (docs/specs/architecture/index.md › Image build and CI). Do report defects that let a non-malicious change pass `gate` wrongly, such as a misclassified path or a job left out that its rule requires.
+
+## Completed Change Documents Are History
+
+A change document in `docs/changes/` whose Status is `complete` records the change as it shipped, including the exact dependency versions its tasks named (for example "Declare `apache-arrow` 18.1.0"). A later PR that bumps such a dependency, a Dependabot update included, leaves the completed document as written; current versions belong in the living specs under `docs/specs/` and in `package.json`. Do not ask a PR to edit a completed change document's checked tasks or text to match a newer version.
