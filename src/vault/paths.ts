@@ -27,8 +27,14 @@ import {
 import { type LinksReport, type ReindexOutcome, buildFileIndex, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
-import { ParentVanishedError, ensureParents, errnoOf, removeCreatedParents } from "./parents.ts";
 import { assertNotSymlinkEscape, checkContainedDirectory, safeJoin } from "./path.ts";
+import {
+  PostPublicationError,
+  collision,
+  lstatDestination,
+  publishWithParents,
+  refusesHardLinks,
+} from "./publish.ts";
 
 export const DEFAULT_LIMIT = 100;
 export const MAX_LIMIT = 1000;
@@ -311,18 +317,6 @@ export interface MovePathResult {
   readonly links: LinksReport | null;
 }
 
-export class PostPublicationError extends Error {
-  constructor(message: string, cause: unknown) {
-    super(message, { cause });
-  }
-}
-
-const NO_HARD_LINK_CODES = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP"]);
-
-export function refusesHardLinks(e: unknown): boolean {
-  return NO_HARD_LINK_CODES.has(errnoOf(e) as string);
-}
-
 const warnedNoHardLinks = new Set<string>();
 
 export function warnNoHardLinks(deps: VaultServiceDeps, slug: string): void {
@@ -345,50 +339,6 @@ export async function lstatOrNull(abs: string): Promise<import("node:fs").Stats 
   } catch (e) {
     if (isGone(e)) return null;
     throw e;
-  }
-}
-
-export async function lstatDestination(
-  abs: string,
-  rel: string,
-): Promise<import("node:fs").Stats | null> {
-  try {
-    return await fs.lstat(abs);
-  } catch (e) {
-    if (errnoOf(e) === "ENOENT") return null;
-    if (errnoOf(e) === "ENOTDIR")
-      throw new InvalidPathError(rel, "a parent of the destination is a file");
-    throw e;
-  }
-}
-
-export function collision(e: unknown, dst: string, codes: readonly string[]): unknown {
-  return codes.includes(errnoOf(e) as string) ? new AlreadyExistsError(dst) : e;
-}
-
-export async function publishWithParents(
-  g: GuardContext,
-  dstAbs: string,
-  dst: string,
-  publish: () => Promise<void>,
-): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    let created: string[];
-    try {
-      created = await ensureParents(g, dstAbs, dst);
-    } catch (e) {
-      if (e instanceof ParentVanishedError && attempt === 1) continue;
-      throw e;
-    }
-    try {
-      await publish();
-      return;
-    } catch (e) {
-      if (e instanceof PostPublicationError) throw e;
-      await removeCreatedParents(g, created);
-      if (errnoOf(e) === "ENOENT" && attempt === 1) continue;
-      throw e;
-    }
   }
 }
 

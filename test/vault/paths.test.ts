@@ -20,10 +20,10 @@ import {
   deletePath,
   encodeCursor,
   listPaths,
-  lstatDestination,
   lstatOrNull,
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
+import { lstatDestination } from "../../src/vault/publish.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {

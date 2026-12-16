@@ -25,7 +25,8 @@ import {
 import { type VaultServiceDeps, patchFile, writeFile } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
-import { PostPublicationError, movePath } from "../../src/vault/paths.ts";
+import { movePath } from "../../src/vault/paths.ts";
+import { PostPublicationError } from "../../src/vault/publish.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
@@ -759,11 +760,11 @@ describe("movePath: links", () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md", "A");
     put(fx.root, "n.md", "[[a]]");
-    put(fx.root, ".n.md.fixed.tmp", "THEIRS");
+    put(fx.root, ".fixed.tmp", "THEIRS");
     const deps: VaultServiceDeps = { ...fx.deps, randomUUID: () => "fixed" };
     const res = await movePath(deps, fx.slug, "a.md", { destination: "b.md" });
     expect(res.links?.failed.map((f) => f.path)).toEqual(["n.md"]);
-    expect(read(fx.root, ".n.md.fixed.tmp")).toBe("THEIRS");
+    expect(read(fx.root, ".fixed.tmp")).toBe("THEIRS");
     expect(read(fx.root, "n.md")).toBe("[[a]]");
   });
 

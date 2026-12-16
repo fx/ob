@@ -62,13 +62,13 @@ describe("writeFile", () => {
   test("a failing existence probe other than ENOENT propagates and writes nothing", async () => {
     const fx = makeVaultFixture();
     const abs = join(fx.root, "n.md");
-    const realStat = fs.stat.bind(fs);
-    const stat = spyOn(fs, "stat").mockImplementation(((p: Parameters<typeof fs.stat>[0]) => {
+    const realStat = fs.lstat.bind(fs);
+    const stat = spyOn(fs, "lstat").mockImplementation(((p: Parameters<typeof fs.lstat>[0]) => {
       if (p === abs) {
         return Promise.reject(Object.assign(new Error("EIO: i/o error"), { code: "EIO" }));
       }
       return realStat(p);
-    }) as typeof fs.stat);
+    }) as typeof fs.lstat);
     try {
       await expect(
         writeFile(fx.deps, fx.slug, "n.md", { kind: "markdown", content: "x" }),

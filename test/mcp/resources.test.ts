@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { promises as fs, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { decodeCursor, parseObVaultUri } from "../../src/mcp/resources.ts";
@@ -254,13 +254,20 @@ describe("resources/read", () => {
   test("an untyped read failure propagates instead of becoming not_found", async () => {
     const fx = await makeMcpFixture({ label: "res-untyped" });
     cleanup.push(fx.stop);
+    writeFileSync(join(fx.vaultRoot, "eio.md"), "x");
+    const open = spyOn(fs, "open").mockImplementation((() =>
+      Promise.reject(
+        Object.assign(new Error("EIO: i/o error"), { code: "EIO" }),
+      )) as typeof fs.open);
     let err: unknown;
     try {
-      await fx.resources.read(`obvault://v/${"a".repeat(300)}.md`);
+      await fx.resources.read("obvault://v/eio.md");
     } catch (e) {
       err = e;
+    } finally {
+      open.mockRestore();
     }
     expect(err).not.toBeInstanceOf(McpError);
-    expect((err as NodeJS.ErrnoException).code).toBe("ENAMETOOLONG");
+    expect((err as NodeJS.ErrnoException).code).toBe("EIO");
   });
 });

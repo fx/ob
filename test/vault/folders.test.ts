@@ -83,6 +83,34 @@ describe("createFolder", () => {
     expect(await fs.readFile(join(fx.root, "notes"), "utf8")).toBe("i am a file");
   });
 
+  test("a folder created by someone else after the check is reported as existing", async () => {
+    const fx = makeVaultFixture();
+    const deps = {
+      ...fx.deps,
+      hooks: {
+        beforeStep: async (site: string, paths: readonly string[]) => {
+          if (site === "folder.mkdir") await fs.mkdir(paths[0] as string);
+        },
+      },
+    };
+    const result = await createFolder(deps, fx.slug, "late");
+    expect(result.created).toBe(false);
+  });
+
+  test("a file created by someone else after the check is invalid_path", async () => {
+    const fx = makeVaultFixture();
+    const deps = {
+      ...fx.deps,
+      hooks: {
+        beforeStep: async (site: string, paths: readonly string[]) => {
+          if (site === "folder.mkdir") writeFileSync(paths[0] as string, "x");
+        },
+      },
+    };
+    await expect(createFolder(deps, fx.slug, "late")).rejects.toBeInstanceOf(InvalidPathError);
+    expect(await fs.readFile(join(fx.root, "late"), "utf8")).toBe("x");
+  });
+
   test("non-ENOENT lstat error on the probe propagates", async () => {
     const fx = makeVaultFixture();
     await withLstatFailingOnSecondCall(join(fx.root, "probe"), async () => {

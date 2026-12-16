@@ -1,14 +1,14 @@
-import { promises as fs } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { remark } from "remark";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
 import { OBError } from "../errors.ts";
 import { type LinkScope, type VaultServiceDeps, tryReindexResult } from "./files.ts";
-import { type GuardContext, atStep, guarded, guardedRead } from "./guarded.ts";
+import { type GuardContext, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
+import { publishFile } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
 export interface FoundLink {
@@ -462,7 +462,7 @@ async function rewriteNote(
         `a link in "${local}" has no form that resolves to its target`,
       );
     }
-    await writeNote(g, abs, new TextEncoder().encode(plan.text), deps);
+    await writeNote(g, abs, local, new TextEncoder().encode(plan.text), deps);
     return { links: plan.links, reindex: await tryReindexResult(deps, slug, local) };
   });
 }
@@ -470,21 +470,10 @@ async function rewriteNote(
 async function writeNote(
   g: GuardContext,
   abs: string,
+  local: string,
   bytes: Uint8Array,
   deps: VaultServiceDeps,
 ): Promise<void> {
-  const uuid = (deps.randomUUID ?? crypto.randomUUID.bind(crypto))();
-  const tmp = join(dirname(abs), `.${basename(abs)}.${uuid}.tmp`);
-  const handle = await guarded(g, "rewrite.openTmp", [abs, tmp], () => fs.open(tmp, "wx"));
-  try {
-    try {
-      await guarded(g, "rewrite.writeTmp", [abs, tmp], () => handle.writeFile(bytes));
-    } finally {
-      await handle.close();
-    }
-    await guarded(g, "rewrite.rename", [tmp, abs], () => fs.rename(tmp, abs));
-  } catch (e) {
-    await guarded(g, "rewrite.unlinkTmp", [abs, tmp], () => fs.unlink(tmp)).catch(() => undefined);
-    throw e;
-  }
+  const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
+  await publishFile({ g, site: "rewrite", dstAbs: abs, dst: local, bytes, replace: true, uuid });
 }

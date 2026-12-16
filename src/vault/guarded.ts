@@ -19,6 +19,8 @@ export class OversizeReadError extends Error {
 
 const NOT_REACHED = "path traverses a symbolic link or non-directory";
 
+const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
 export interface GuardedReadOptions {
   readonly maxBytes?: number;
   readonly beforeOpen?: () => Promise<void>;
@@ -39,11 +41,12 @@ export async function guardedRead(
   opts: GuardedReadOptions = {},
 ): Promise<GuardedReadResult> {
   const abs = safeJoin(root, rel);
-  await assertNotSymlinkEscape(abs, root);
-  await opts.beforeOpen?.();
   let handle: fs.FileHandle;
   try {
-    handle = await fs.open(abs, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await guarded({ root }, "read.open", [abs], async () => {
+      await opts.beforeOpen?.();
+      return fs.open(abs, READ_FLAGS);
+    });
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") throw new DocNotFoundError(rel);
@@ -190,7 +193,14 @@ export async function dropIndexedUnder(
   return ok;
 }
 
+export type PublishSite = "write" | "copy" | "rewrite";
+
+export type PublishStep = "openTmp" | "writeTmp" | "statTmp" | "rename" | "link" | "unlinkTmp";
+
 export type GuardSite =
+  | "read.open"
+  | "folder.mkdir"
+  | "write.read"
   | "parents.mkdir"
   | "parents.rmdir"
   | "delete.remove"
@@ -200,20 +210,12 @@ export type GuardSite =
   | "move.unlinkSource"
   | "move.afterPublish"
   | "copy.read"
-  | "copy.openTmp"
-  | "copy.writeTmp"
-  | "copy.link"
-  | "copy.rename"
-  | "copy.unlinkTmp"
   | "copy.mkdirStaging"
   | "copy.entry"
   | "copy.renameStaging"
   | "copy.rmStaging"
   | "rewrite.read"
-  | "rewrite.openTmp"
-  | "rewrite.writeTmp"
-  | "rewrite.rename"
-  | "rewrite.unlinkTmp";
+  | `${PublishSite}.${PublishStep}`;
 
 export interface GuardContext {
   readonly root: string;

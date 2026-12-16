@@ -1,0 +1,241 @@
+id: vault-fs-unguarded-call
+language: TypeScript
+severity: error
+message: A mutating filesystem call in src/vault must be the operation of guarded or stagingInterior on a path the guard names. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        all:
+          - has:
+              field: object
+              regex: ^fs$
+          - has:
+              field: property
+              regex: ^(appendFile|chmod|chown|copyFile|cp|createWriteStream|lchmod|lchown|link|lutimes|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|write|writeFile|writev)$
+    - has:
+        field: arguments
+        has:
+          nthChild: 1
+          pattern: $P
+  not:
+    any:
+      - inside:
+          stopBy: end
+          any:
+            - kind: arrow_function
+            - kind: function_expression
+          nthChild: 4
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              all:
+                - has:
+                    field: function
+                    regex: ^guarded$
+                - has:
+                    field: arguments
+                    has:
+                      nthChild: 3
+                      kind: array
+                      has:
+                        pattern: $P
+      - inside:
+          stopBy: end
+          any:
+            - kind: arrow_function
+            - kind: function_expression
+          nthChild: 3
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              all:
+                - has:
+                    field: function
+                    regex: ^stagingInterior$
+                - has:
+                    field: arguments
+                    has:
+                      nthChild: 2
+                      pattern: $P
+---
+id: vault-fs-unguarded-second-path
+language: TypeScript
+severity: error
+message: A filesystem call that touches two paths in src/vault must be the operation of guarded with both paths named. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        all:
+          - has:
+              field: object
+              regex: ^fs$
+          - has:
+              field: property
+              regex: ^(copyFile|cp|link|rename|symlink)$
+    - has:
+        field: arguments
+        has:
+          nthChild: 2
+          pattern: $Q
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: arrow_function
+        - kind: function_expression
+      nthChild: 4
+      inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          all:
+            - has:
+                field: function
+                regex: ^guarded$
+            - has:
+                field: arguments
+                has:
+                  nthChild: 3
+                  kind: array
+                  has:
+                    pattern: $Q
+---
+id: vault-fs-unguarded-handle-write
+language: TypeScript
+severity: error
+message: A write through a file handle in src/vault must be the operation of guarded or stagingInterior. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: member_expression
+    all:
+      - has:
+          field: object
+          not:
+            regex: ^fs$
+      - has:
+          field: property
+          regex: ^(appendFile|chmod|chown|createWriteStream|datasync|sync|truncate|utimes|write|writeFile|writev)$
+  not:
+    inside:
+      stopBy: end
+      all:
+        - any:
+            - kind: arrow_function
+            - kind: function_expression
+        - any:
+            - nthChild: 4
+            - nthChild: 3
+      inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            regex: ^(guarded|stagingInterior)$
+---
+id: vault-fs-alias
+language: TypeScript
+severity: error
+message: fs in src/vault is used only as the object of a direct call, never aliased, passed, or indexed. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: identifier
+  regex: ^fs$
+  not:
+    any:
+      - inside:
+          kind: import_specifier
+      - inside:
+          kind: nested_type_identifier
+      - inside:
+          kind: member_expression
+          field: object
+          inside:
+            kind: call_expression
+            field: function
+---
+id: vault-fs-import
+language: TypeScript
+severity: error
+message: src/vault imports node:fs only as `promises as fs`, `constants`, and types. See docs/specs/rest-api/index.md#path-operations
+rule:
+  any:
+    - kind: import_statement
+      has:
+        field: source
+        regex: ^["'](node:)?fs/promises["']$
+    - kind: import_specifier
+      inside:
+        stopBy: end
+        kind: import_statement
+        all:
+          - has:
+              field: source
+              regex: ^["'](node:)?fs["']$
+          - not:
+              regex: ^import\s+type\b
+      not:
+        regex: ^(promises\s+as\s+fs|constants|type\s+[A-Za-z_$][\w$]*)$
+    - any:
+        - kind: namespace_import
+        - kind: identifier
+          inside:
+            kind: import_clause
+      inside:
+        stopBy: end
+        kind: import_statement
+        has:
+          field: source
+          regex: ^["'](node:)?fs["']$
+---
+id: vault-fs-sync
+language: TypeScript
+severity: error
+message: src/vault makes no synchronous filesystem call. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: Sync$
+---
+id: vault-fs-dynamic-load
+language: TypeScript
+severity: error
+message: src/vault loads no module with require or a dynamic import. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: call_expression
+  has:
+    field: function
+    any:
+      - regex: ^require$
+      - kind: import
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: type_annotation
+        - kind: type_arguments
+        - kind: type_alias_declaration
+---
+id: vault-fs-bun-file
+language: TypeScript
+severity: error
+message: src/vault reaches files only through node:fs, never through Bun's file or process API. See docs/specs/rest-api/index.md#path-operations
+rule:
+  kind: member_expression
+  all:
+    - has:
+        field: object
+        regex: ^Bun$
+    - has:
+        field: property
+        regex: ^(file|write|spawn|spawnSync|\$)$

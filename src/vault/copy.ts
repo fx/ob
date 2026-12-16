@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { AlreadyExistsError, DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { type VaultServiceDeps, resolveVault, tryReindexResult } from "./files.ts";
 import {
@@ -17,18 +17,21 @@ import { ParentVanishedError, ensureParents, errnoOf, removeCreatedParents } fro
 import {
   type PathType,
   REINDEX_CONCURRENCY,
-  collision,
   failListing,
-  lstatDestination,
   lstatSource,
   mapLimit,
-  publishWithParents,
-  refusesHardLinks,
   reindexLocked,
   validatePair,
   walkVaultEntries,
   warnNoHardLinks,
 } from "./paths.ts";
+import {
+  collision,
+  lstatDestination,
+  publishFile,
+  publishWithParents,
+  tempSibling,
+} from "./publish.ts";
 
 export interface CopyPathOptions {
   readonly destination: string;
@@ -101,42 +104,22 @@ async function copyFileLocked(
   const { bytes } = await guardedRead(g.root, src);
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
   await publishWithParents(g, dstAbs, dst, async () => {
-    const tmp = join(dirname(dstAbs), `.${basename(dstAbs)}.${uuid()}.tmp`);
-    const handle = await guarded(g, "copy.openTmp", [tmp], () => fs.open(tmp, "wx"));
-    try {
-      try {
-        await guarded(g, "copy.writeTmp", [tmp], () => handle.writeFile(bytes));
-      } finally {
-        await handle.close();
-      }
-      if (overwrite) {
-        await guarded(g, "copy.rename", [tmp, dstAbs], () => fs.rename(tmp, dstAbs)).catch((e) => {
-          throw collision(e, dst, ["EISDIR"]);
-        });
-        return;
-      }
-      try {
-        await guarded(g, "copy.link", [tmp, dstAbs], () => fs.link(tmp, dstAbs));
-      } catch (e) {
-        if (!refusesHardLinks(e)) throw collision(e, dst, ["EEXIST"]);
-        warnNoHardLinks(deps, slug);
-        if ((await lstatDestination(dstAbs, dst)) !== null) throw new AlreadyExistsError(dst);
-        await guarded(g, "copy.rename", [tmp, dstAbs], () => fs.rename(tmp, dstAbs));
-        return;
-      }
-    } catch (e) {
-      await removeOwnTemp(g, tmp);
-      throw e;
-    }
-    try {
-      await guarded(g, "copy.unlinkTmp", [tmp], () => fs.unlink(tmp));
-    } catch (e) {
-      deps.logger?.warn("copy published but could not remove its temp file", {
-        vault: slug,
-        path: dst,
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
+    await publishFile({
+      g,
+      site: "copy",
+      dstAbs,
+      dst,
+      bytes,
+      replace: overwrite,
+      uuid,
+      onNoHardLinks: () => warnNoHardLinks(deps, slug),
+      onTempLeft: (e) =>
+        deps.logger?.warn("copy published but could not remove its temp file", {
+          vault: slug,
+          path: dst,
+          error: e instanceof Error ? e.message : String(e),
+        }),
+    });
   });
   const dropOk = dstSt !== null ? await tryDrop(deps, slug, dst) : true;
   const r = await tryReindexResult(deps, slug, dst);
@@ -149,10 +132,6 @@ async function copyFileLocked(
     files: 1,
     skipped: 0,
   };
-}
-
-async function removeOwnTemp(g: GuardContext, tmp: string): Promise<void> {
-  await guarded(g, "copy.unlinkTmp", [tmp], () => fs.unlink(tmp)).catch(() => undefined);
 }
 
 async function createStaging(
@@ -188,7 +167,7 @@ async function copyFolder(
 ): Promise<CopyPathResult> {
   const { src, dst, dstAbs } = pair;
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
-  const stagingAbs = join(dirname(dstAbs), `.${basename(dstAbs)}.${uuid()}.copy`);
+  const stagingAbs = tempSibling(dstAbs, uuid(), "copy");
   let created: string[];
   try {
     created = await createStaging(g, pair, stagingAbs, createdParents);

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { promises as fs } from "node:fs";
-import { dirname } from "node:path";
+import type { Stats } from "node:fs";
 import {
   DocNotFoundError,
   InvalidBodyError,
   InvalidInputError,
+  InvalidPathError,
   PatchAmbiguousError,
   PatchNoMatchError,
   UnsupportedMediaTypeError,
@@ -14,9 +14,10 @@ import { serializeNote } from "../frontmatter.ts";
 import type { Indexer } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
-import type { GuardSite } from "./guarded.ts";
+import { type GuardContext, type GuardSite, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { lstatDestination, publishFile, publishWithParents } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
 export interface VaultDescriptor {
@@ -143,52 +144,19 @@ export async function readFile(
   path: string,
 ): Promise<ReadFileResult> {
   const v = resolveVault(deps, slug);
-  const abs = safeJoin(v.root, path);
-  await assertNotSymlinkEscape(abs, v.root);
-  let stat: import("node:fs").Stats;
-  let bytes: Buffer;
-  try {
-    stat = await fs.stat(abs);
-    bytes = await fs.readFile(abs);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new DocNotFoundError(path);
-    throw e;
-  }
-  const view = new Uint8Array(bytes.byteLength);
-  view.set(bytes);
+  const { bytes, stat } = await guardedRead(v.root, path);
   return {
     path,
     contentType: detectContentType(path),
-    bytes: view,
+    bytes,
     mtimeMs: stat.mtimeMs,
-    size: stat.size,
-    sha256: sha256(view),
+    size: bytes.byteLength,
+    sha256: sha256(bytes),
   };
 }
 
 function serializeMarkdown(content: string, frontmatter?: Record<string, unknown>): Uint8Array {
   return new TextEncoder().encode(serializeNote(content, frontmatter));
-}
-
-async function atomicWrite(
-  abs: string,
-  bytes: Uint8Array,
-  randomUUID: () => string,
-): Promise<void> {
-  await fs.mkdir(dirname(abs), { recursive: true });
-  const tmp = `${abs}.tmp.${randomUUID()}`;
-  await fs.writeFile(tmp, bytes);
-  await fs.rename(tmp, abs);
-}
-
-async function existed(abs: string): Promise<boolean> {
-  try {
-    await fs.stat(abs);
-    return true;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw e;
-  }
 }
 
 function markdownBytes(
@@ -200,6 +168,50 @@ function markdownBytes(
     throw new InvalidInputError("Markdown content is not UTF-8 text");
   }
   return serializeMarkdown(text, frontmatter);
+}
+
+interface Published {
+  readonly stat: Stats;
+  readonly existed: boolean;
+}
+
+export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext {
+  const root = deps.linkScope?.(slug)?.root ?? resolveVault(deps, slug).root;
+  return { root, hooks: deps.hooks };
+}
+
+async function publishLocked(
+  deps: VaultServiceDeps,
+  slug: string,
+  abs: string,
+  path: string,
+  bytes: Uint8Array,
+): Promise<Published> {
+  const g = guardContext(deps, slug);
+  await assertNotSymlinkEscape(abs, g.root);
+  const existing = await lstatDestination(abs, path);
+  if (existing?.isDirectory() === true) throw new InvalidPathError(path, FOLDER_IN_PLACE);
+  const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
+  let stat: Stats | undefined;
+  await publishWithParents(g, abs, path, async () => {
+    stat = await publishFile({
+      g,
+      site: "write",
+      dstAbs: abs,
+      dst: path,
+      bytes,
+      replace: true,
+      uuid,
+    });
+  });
+  return { stat: stat as Stats, existed: existing !== null };
+}
+
+const FOLDER_IN_PLACE = "is a folder, not a file";
+
+async function readLocked(deps: VaultServiceDeps, root: string, path: string): Promise<Uint8Array> {
+  await atStep({ root, hooks: deps.hooks }, "write.read", [safeJoin(root, path)]);
+  return (await guardedRead(root, path)).bytes;
 }
 
 export async function writeFile(
@@ -221,18 +233,15 @@ export async function writeFile(
   const bytes =
     body.kind === "markdown" ? markdownBytes(body.content, body.frontmatter) : body.bytes;
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const wasExisting = await existed(abs);
-    const randomUUID = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
-    await atomicWrite(abs, bytes, randomUUID);
+    const { stat, existed } = await publishLocked(deps, slug, abs, path, bytes);
     const indexed = await tryReindex(deps, slug, path);
-    const stat = await fs.stat(abs);
     return {
       path,
       mtimeMs: stat.mtimeMs,
       size: stat.size,
       sha256: sha256(bytes),
       contentType: detectContentType(path),
-      created: !wasExisting,
+      created: !existed,
       indexed,
     };
   });
@@ -281,26 +290,18 @@ export async function patchFile(
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    let raw: Buffer;
-    try {
-      raw = await fs.readFile(abs);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new DocNotFoundError(path);
-      throw e;
-    }
+    const raw = await readLocked(deps, v.root, path);
     if (raw.byteLength === 0) {
       throw new DocNotFoundError(path);
     }
-    const original = decodeUtf8(new Uint8Array(raw));
+    const original = decodeUtf8(raw);
     if (original === null) {
       throw new UnsupportedMediaTypeError(`patch not supported on "${path}": not UTF-8 text`, path);
     }
     const next = applyEdits(original, body.edits);
     const bytes = new TextEncoder().encode(next);
-    const randomUUID = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
-    await atomicWrite(abs, bytes, randomUUID);
+    const { stat } = await publishLocked(deps, slug, abs, path, bytes);
     const indexed = await tryReindex(deps, slug, path);
-    const stat = await fs.stat(abs);
     return {
       path,
       mtimeMs: stat.mtimeMs,
@@ -327,22 +328,12 @@ export async function appendFile(
     throw new UnsupportedMediaTypeError(`append not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    let original: Buffer;
-    try {
-      original = await fs.readFile(abs);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new DocNotFoundError(path);
-      throw e;
-    }
+    const original = await readLocked(deps, v.root, path);
     const combined = new Uint8Array(original.byteLength + bytes.byteLength);
-    const origView = new Uint8Array(original.byteLength);
-    origView.set(original);
-    combined.set(origView, 0);
+    combined.set(original, 0);
     combined.set(bytes, original.byteLength);
-    const randomUUID = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
-    await atomicWrite(abs, combined, randomUUID);
+    const { stat } = await publishLocked(deps, slug, abs, path, combined);
     const indexed = await tryReindex(deps, slug, path);
-    const stat = await fs.stat(abs);
     return {
       path,
       mtimeMs: stat.mtimeMs,
