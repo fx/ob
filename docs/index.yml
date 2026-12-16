@@ -328,4 +328,4 @@ changes:
     description: Tests compare environment variables, routes, tools, error codes and links in the documents with the code; README, CONTRIBUTING and .env.example corrected.
     spec: architecture
     status: draft
-    depends_on: ["0028", "0031"]
+    depends_on: ["0028", "0031", "0032"]

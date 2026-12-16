@@ -39,7 +39,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### What this change owns
 
-- **One PR, released on its own**, before every other change in this series.
+- **One PR, released on its own and as soon as it is ready**, because it closes code execution. Only the changes that list 0025 under **Depends On** wait for it; the others need none of its code and may land before or after it.
 - **No re-index.** `PIPELINE_VERSION` stays 2 so the fix costs nobody a re-embed. A note that was indexed as empty because of an unclosed fence stays so until it changes or until [0036](0036-chunker-completeness.md) rebuilds the index.
 - **`gray-matter` leaves `package.json`.**
 

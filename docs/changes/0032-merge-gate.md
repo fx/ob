@@ -47,18 +47,18 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-One `ci.yml` on every pull request, every push to `main`, and every `v*` tag:
+One `ci.yml` on every pull request, every push to `main`, and every `v*` tag. On a `v*` tag no job is left out, so every release builds, tests and publishes its image:
 
 | Job | Does | Left out when |
 |---|---|---|
 | `changes` | lists the changed files | never |
-| `static` | `bun run check:static`: lint, types, actionlint, zizmor, links, `bun audit` at level high | never |
+| `static` | `bun run check:static`: lint, types, actionlint, zizmor, `bun audit` at level high, and the documentation checks [0043](0043-docs-parity.md) adds to it | never |
 | `title` | pull request title against the Conventional Commits pattern | not a pull request |
 | `test` | `bun run test:cov` | only docs or site files changed |
 | `image` | builds, starts, smoke-tests; read-only token | only docs or site files changed |
 | `site` | builds the landing page | no site file changed |
 | `gate` | fails unless every job above succeeded or was left out by this table | never |
-| `publish` | pushes the tested image; the only job with `packages: write` | not `main` and not a tag, or `gate` failed |
+| `publish` | pushes the image `image` tested in the same run; the only job with `packages: write` | not `main` and not a tag, `gate` failed, or `image` was left out |
 
 `mise.toml` is the one place for tool versions and CI installs from it. hadolint, actionlint, shellcheck, zizmor and lychee join it, which also fixes `bun run lint` on a fresh clone. The Dockerfile keeps its own version arguments, held equal by a test.
 
