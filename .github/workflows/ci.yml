@@ -370,7 +370,7 @@ jobs:
             gh api --paginate "repos/$REPO/compare/$SHA...main?per_page=100" --jq '.commits[].sha' > "$RUNNER_TEMP/shas"
             while IFS= read -r commit; do
               gh api --paginate "repos/$REPO/commits/$commit?per_page=100" \
-                | jq -cs '{parents: (.[0].parents | length), files: [.[].files[]]}' >> "$RUNNER_TEMP/commits.jsonl"
+                | jq -cs --arg requested "$commit" '{requested: $requested, sha: .[0].sha, parents: (.[0].parents | length), files: [.[].files[]]}' >> "$RUNNER_TEMP/commits.jsonl"
             done < "$RUNNER_TEMP/shas"
           fi
 
@@ -484,20 +484,22 @@ jobs:
           gh api "repos/$REPO/compare/$SHA...main" > "$compare"
           decision=$(jq -r '
             try (
-              [
-                .files
-                | if type == "array" then . else error("stale") end
-                | if length < 300 then .[] else error("capped") end
-                | if type == "object" and (.filename | type) == "string" then . else error("stale") end
-                | .filename, (if has("previous_filename") then .previous_filename else empty end)
-                | if type == "string" then . else error("stale") end
-              ] as $paths
-              | if .status == "identical" and ($paths | length) == 0 then "current"
+              (if type == "object" then . else error("stale") end)
+              | [
+                  .files
+                  | if type == "array" then .[] else error("stale") end
+                  | if type == "object" and (.filename | type) == "string" then . else error("stale") end
+                  | .filename, (if has("previous_filename") then .previous_filename else empty end)
+                  | if type == "string" then . else error("stale") end
+                ] as $paths
+              | (.files | length) as $count
+              | if .status == "identical" and $count == 0 then "current"
                 elif .status != "ahead" then "stale"
+                elif $count >= 300 then "capped"
                 elif any($paths[]; startswith("site/") or . == ".github/workflows/ci.yml" or . == "mise.toml") then "stale"
                 else "current"
                 end
-            ) catch (if . == "capped" then "capped" else "stale" end)
+            ) catch "stale"
           ' "$compare")
           case "$decision" in
             current) echo "current=true" >> "$GITHUB_OUTPUT" ;;

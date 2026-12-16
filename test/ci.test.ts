@@ -433,66 +433,97 @@ describe("freshness from the compare API", () => {
 });
 
 describe("freshness from each commit, when the compare answer hits its cap", () => {
+  const sha = (n: number) => n.toString(16).padStart(40, "0");
   const atCap = {
     status: "ahead",
     total_commits: 2,
+    commits: [{ sha: sha(1) }],
     files: Array.from({ length: COMPARE_FILE_CAP }, (_, i) => ({ filename: `docs/${i}.md` })),
   };
-  const commit = (...files: unknown[]) => JSON.stringify({ parents: 1, files });
+  const commit = (n: number, ...files: unknown[]) =>
+    JSON.stringify({ requested: sha(n), sha: sha(n), parents: 1, files });
   const lines = (...commits: string[]) => `${commits.join("\n")}\n`;
+  const docs = commit(1, { filename: "docs/a.md" });
 
-  test("only an answer with a full file list counts as capped", () => {
+  test("only a well-formed ahead answer with a full file list counts as capped", () => {
     expect(capped(atCap)).toBe(true);
     expect(capped({ ...atCap, files: atCap.files.slice(1) })).toBe(false);
+    expect(capped({ ...atCap, status: "behind" })).toBe(false);
+    expect(capped({ ...atCap, status: "identical" })).toBe(false);
+    expect(capped({ ...atCap, status: undefined })).toBe(false);
+    expect(capped({ ...atCap, files: [...atCap.files.slice(1), { filename: 3 }] })).toBe(false);
+    expect(capped({ ...atCap, files: [...atCap.files.slice(1), null] })).toBe(false);
+    expect(capped({ ...atCap, files: [...atCap.files.slice(1), ["docs/x.md"]] })).toBe(false);
+    expect(
+      capped({
+        ...atCap,
+        files: [...atCap.files.slice(1), { filename: "a", previous_filename: 1 }],
+      }),
+    ).toBe(false);
     expect(capped({ status: "ahead" })).toBe(false);
     expect(capped(null)).toBe(false);
+    expect(capped([atCap])).toBe(false);
   });
 
   test("the union of every commit's files decides", () => {
-    const docs = commit({ filename: "docs/a.md" });
-    expect(freshFromCommits(atCap, lines(docs, commit({ filename: "README.md" })))).toEqual({
+    expect(freshFromCommits(atCap, lines(docs, commit(2, { filename: "README.md" })))).toEqual({
       image: true,
       site: true,
     });
-    expect(freshFromCommits(atCap, lines(docs, commit({ filename: "site/a.html" })))).toEqual({
+    expect(freshFromCommits(atCap, lines(docs, commit(2, { filename: "site/a.html" })))).toEqual({
       image: true,
       site: false,
     });
     expect(
       freshFromCommits(
         atCap,
-        lines(docs, commit({ filename: "docs/b.ts", previous_filename: "src/b.ts" })),
+        lines(docs, commit(2, { filename: "docs/b.ts", previous_filename: "src/b.ts" })),
       ),
     ).toEqual({ image: false, site: true });
   });
 
-  test("a missing, extra, merge, truncated or malformed commit is stale", () => {
-    const docs = commit({ filename: "docs/a.md" });
-    expect(freshFromCommits(atCap, lines(docs))).toEqual(STALE);
-    expect(freshFromCommits(atCap, lines(docs, docs, docs))).toEqual(STALE);
-    expect(
-      freshFromCommits(
-        atCap,
-        lines(docs, JSON.stringify({ parents: 2, files: [{ filename: "docs/b.md" }] })),
-      ),
-    ).toEqual(STALE);
+  test("a malformed capped answer is stale, whatever the commits say", () => {
+    const two = lines(docs, commit(2, { filename: "docs/b.md" }));
+    const bad = (answer: unknown) => expect(freshFromCommits(answer, two)).toEqual(STALE);
+    bad({ ...atCap, files: [...atCap.files.slice(1), { filename: 3 }] });
+    bad({ ...atCap, files: [...atCap.files.slice(1), null] });
+    bad({ ...atCap, files: atCap.files.slice(1) });
+    bad({ ...atCap, status: "diverged" });
+    bad({ ...atCap, status: "identical" });
+    bad({ ...atCap, total_commits: "2" });
+    bad({ ...atCap, total_commits: 0 });
+    bad({ ...atCap, total_commits: -2 });
+    bad({ ...atCap, total_commits: 2.5 });
+    bad({ ...atCap, total_commits: undefined });
+    bad({ ...atCap, commits: undefined });
+    bad({ ...atCap, commits: [{ sha: "short" }] });
+    bad({ ...atCap, commits: [{}] });
+    bad({ ...atCap, commits: [{ sha: sha(1) }, { sha: sha(2) }, { sha: sha(3) }] });
+    bad({ ...atCap, commits: [{ sha: sha(9) }] });
+    bad(null);
+    bad([atCap]);
+  });
+
+  test("a missing, extra, repeated, foreign, merge, truncated or malformed commit is stale", () => {
+    const bad = (text: string) => expect(freshFromCommits(atCap, text)).toEqual(STALE);
+    bad(lines(docs));
+    bad(lines(docs, commit(2), commit(3)));
+    bad(lines(docs, docs));
+    bad(lines(commit(2), commit(3)));
+    bad(lines(docs, JSON.stringify({ requested: sha(2), sha: sha(3), parents: 1, files: [] })));
+    bad(lines(docs, JSON.stringify({ sha: sha(2), parents: 1, files: [] })));
+    bad(lines(docs, JSON.stringify({ requested: "x", sha: "x", parents: 1, files: [] })));
+    bad(lines(docs, JSON.stringify({ requested: sha(2), sha: sha(2), parents: 2, files: [] })));
     const full = Array.from({ length: COMMIT_FILE_CAP }, (_, i) => ({ filename: `docs/${i}.md` }));
-    expect(freshFromCommits(atCap, lines(docs, commit(...full)))).toEqual(STALE);
-    expect(freshFromCommits(atCap, lines(docs, commit(...full.slice(1))))).toEqual({
+    bad(lines(docs, commit(2, ...full)));
+    expect(freshFromCommits(atCap, lines(docs, commit(2, ...full.slice(1))))).toEqual({
       image: true,
       site: true,
     });
-    expect(freshFromCommits(atCap, lines(docs, "{"))).toEqual(STALE);
-    expect(freshFromCommits(atCap, lines(docs, "null"))).toEqual(STALE);
-    expect(freshFromCommits(atCap, lines(docs, commit({ filename: 3 })))).toEqual(STALE);
-    expect(freshFromCommits(atCap, lines(docs, JSON.stringify({ parents: 1 })))).toEqual(STALE);
-  });
-
-  test("main no longer containing the commit, or an unknown count, is stale", () => {
-    const docs = commit({ filename: "docs/a.md" });
-    expect(freshFromCommits({ ...atCap, status: "diverged" }, lines(docs, docs))).toEqual(STALE);
-    expect(freshFromCommits({ ...atCap, total_commits: "2" }, lines(docs, docs))).toEqual(STALE);
-    expect(freshFromCommits(null, lines(docs, docs))).toEqual(STALE);
+    bad(lines(docs, "{"));
+    bad(lines(docs, "null"));
+    bad(lines(docs, commit(2, { filename: 3 })));
+    bad(lines(docs, JSON.stringify({ requested: sha(2), sha: sha(2), parents: 1 })));
   });
 });
 
@@ -738,7 +769,7 @@ describe("ci.yml", () => {
     );
     const each = fetch.indexOf('gh api --paginate "repos/$REPO/commits/$commit?per_page=100"');
     const shape = fetch.indexOf(
-      "jq -cs '{parents: (.[0].parents | length), files: [.[].files[]]}' >> \"$RUNNER_TEMP/commits.jsonl\"",
+      'jq -cs --arg requested "$commit" \'{requested: $requested, sha: .[0].sha, parents: (.[0].parents | length), files: [.[].files[]]}\' >> "$RUNNER_TEMP/commits.jsonl"',
     );
     expect(answer).toBeGreaterThan(-1);
     expect(empty).toBeGreaterThan(answer);
@@ -808,7 +839,7 @@ describe("ci.yml", () => {
     expect([...site.matchAll(/startswith\("([^"]*)"\)/g)].map((m) => m[1])).toEqual([SITE_PREFIX]);
     expect([...site.matchAll(/\. == "([^"]*)"/g)].map((m) => m[1])).toEqual([...SITE_INPUTS]);
     expect(site.replace(/startswith\("[^"]*"\)|\. == "[^"]*"| or /g, "")).toBe("");
-    expect(program).toContain(`length < ${COMPARE_FILE_CAP}`);
+    expect(program).toContain(`elif $count >= ${COMPARE_FILE_CAP} then "capped"`);
   });
 
   test("deploy-site's jq program decides as freshFromCompare does for the site, and reports the cap", () => {
@@ -846,6 +877,11 @@ describe("ci.yml", () => {
       [],
       "identical",
       ahead(...full),
+      ahead(...full.slice(1), { filename: 3 }),
+      ahead(...full.slice(1), null),
+      ahead(...full.slice(1), { filename: "site/a", previous_filename: null }),
+      { status: "identical", files: full },
+      { files: full },
       { status: "behind", files: full },
       ahead(...full.slice(1)),
     ];

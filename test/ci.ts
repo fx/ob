@@ -49,7 +49,7 @@ function changedPaths(files: unknown, cap: number): string[] | null {
   if (!Array.isArray(files) || files.length >= cap) return null;
   const paths: string[] = [];
   for (const entry of files as unknown[]) {
-    if (typeof entry !== "object" || entry === null) return null;
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
     const file = entry as { readonly filename?: unknown; readonly previous_filename?: unknown };
     if (typeof file.filename !== "string") return null;
     paths.push(file.filename);
@@ -61,47 +61,85 @@ function changedPaths(files: unknown, cap: number): string[] | null {
   return paths;
 }
 
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface Answer {
+  readonly status: unknown;
+  readonly count: number;
+  readonly paths: readonly string[];
+}
+
+function readAnswer(compare: unknown): Answer | null {
+  if (!isRecord(compare)) return null;
+  const paths = changedPaths(compare.files, Number.POSITIVE_INFINITY);
+  if (paths === null) return null;
+  return { status: compare.status, count: (compare.files as unknown[]).length, paths };
+}
+
 export function freshFromCompare(compare: unknown): Fresh {
-  if (typeof compare !== "object" || compare === null) return STALE;
-  const answer = compare as { readonly status?: unknown; readonly files?: unknown };
-  const paths = changedPaths(answer.files, COMPARE_FILE_CAP);
-  if (paths === null) return STALE;
-  if (answer.status === "identical") return paths.length === 0 ? fresh([]) : STALE;
+  const answer = readAnswer(compare);
+  if (answer === null || answer.count >= COMPARE_FILE_CAP) return STALE;
+  if (answer.status === "identical") return answer.count === 0 ? fresh([]) : STALE;
   if (answer.status !== "ahead") return STALE;
-  return fresh(paths);
+  return fresh(answer.paths);
 }
 
 export function capped(compare: unknown): boolean {
-  if (typeof compare !== "object" || compare === null) return false;
-  const files = (compare as { readonly files?: unknown }).files;
-  return Array.isArray(files) && files.length >= COMPARE_FILE_CAP;
+  const answer = readAnswer(compare);
+  return answer !== null && answer.status === "ahead" && answer.count >= COMPARE_FILE_CAP;
 }
 
-function commitPaths(line: string): string[] | null {
+const SHA = /^[0-9a-f]{40}$/;
+
+interface Commit {
+  readonly sha: string;
+  readonly paths: readonly string[];
+}
+
+function readCommit(line: string): Commit | null {
   let commit: unknown;
   try {
     commit = JSON.parse(line);
   } catch {
     return null;
   }
-  if (typeof commit !== "object" || commit === null) return null;
-  const { parents, files } = commit as { readonly parents?: unknown; readonly files?: unknown };
+  if (!isRecord(commit)) return null;
+  const { requested, sha, parents, files } = commit;
+  if (typeof sha !== "string" || !SHA.test(sha) || requested !== sha) return null;
   if (parents !== 1) return null;
-  return changedPaths(files, COMMIT_FILE_CAP);
+  const paths = changedPaths(files, COMMIT_FILE_CAP);
+  return paths === null ? null : { sha, paths };
+}
+
+function listedShas(commits: unknown): string[] | null {
+  if (!Array.isArray(commits)) return null;
+  const shas: string[] = [];
+  for (const commit of commits as unknown[]) {
+    if (!isRecord(commit) || typeof commit.sha !== "string" || !SHA.test(commit.sha)) return null;
+    shas.push(commit.sha);
+  }
+  return shas;
 }
 
 export function freshFromCommits(compare: unknown, commitLines: string): Fresh {
-  if (typeof compare !== "object" || compare === null) return STALE;
-  const answer = compare as { readonly status?: unknown; readonly total_commits?: unknown };
-  if (answer.status !== "ahead") return STALE;
+  if (!capped(compare) || !isRecord(compare)) return STALE;
+  const total = compare.total_commits;
+  if (typeof total !== "number" || !Number.isInteger(total) || total < 1) return STALE;
+  const listed = listedShas(compare.commits);
+  if (listed === null || listed.length > total) return STALE;
   const lines = commitLines.split("\n").filter((line) => line !== "");
-  if (lines.length !== answer.total_commits) return STALE;
+  if (lines.length !== total) return STALE;
+  const seen = new Set<string>();
   const paths: string[] = [];
   for (const line of lines) {
-    const changed = commitPaths(line);
-    if (changed === null) return STALE;
-    paths.push(...changed);
+    const commit = readCommit(line);
+    if (commit === null || seen.has(commit.sha)) return STALE;
+    seen.add(commit.sha);
+    paths.push(...commit.paths);
   }
+  if (!listed.every((sha) => seen.has(sha))) return STALE;
   return fresh(paths);
 }
 
