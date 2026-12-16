@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { callMcp, callRestJson, makeParityFixture, waitFor } from "./helpers.ts";
 
@@ -54,4 +54,25 @@ test("write_file binary parity (no indexer call from either)", async () => {
   expect((rest.body as { indexed: boolean }).indexed).toBe(false);
   expect(readFileSync(join(fx.vaultRoot, "mcp.bin"))).toEqual(Buffer.from(bytes));
   expect(readFileSync(join(fx.vaultRoot, "rest.bin"))).toEqual(Buffer.from(bytes));
+});
+
+test("write_file frontmatter on a non-Markdown path parity (unsupported_media_type)", async () => {
+  const fx = await makeParityFixture({ label: "p-wf-fm-txt" });
+  cleanup.push(fx.stop);
+  const mcp = await callMcp(fx, "write_file", {
+    vault: "v",
+    path: "mcp.txt",
+    content: "body",
+    frontmatter: { title: "hi" },
+  });
+  const rest = await callRestJson(fx, "PUT", "/v1/vaults/v/files/rest.txt", {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: "body", frontmatter: { title: "hi" } }),
+  });
+  expect(mcp.isError).toBe(true);
+  expect(rest.status).toBe(415);
+  expect((mcp.body as { code: string }).code).toBe("unsupported_media_type");
+  expect((rest.body as { code: string }).code).toBe("unsupported_media_type");
+  expect(existsSync(join(fx.vaultRoot, "mcp.txt"))).toBe(false);
+  expect(existsSync(join(fx.vaultRoot, "rest.txt"))).toBe(false);
 });
