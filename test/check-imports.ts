@@ -16,7 +16,8 @@ const ADAPTERS = new Set(["http", "mcp"]);
 const LEAVES = new Set(["schemas", "config"]);
 const FRONTMATTER_PACKAGES = new Set(["gray-matter", "js-yaml"]);
 const FRONTMATTER_FILE = "src/frontmatter.ts";
-const SOURCE = /\.(?:[cm]?[jt]s|tsx)$/;
+const SOURCE = /\.[cm]?[jt]sx?$/;
+const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".mts", ".cts", ".mjs", ".cjs", ".json"];
 const RELATIVE = /^\.{1,2}(?:\/[A-Za-z0-9._@-]+)*\/?$/;
 const PACKAGE =
   /^(?:(?:node|bun):)?(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[A-Za-z0-9._@-]+)*$/;
@@ -65,6 +66,102 @@ function isRequire(node: unknown): boolean {
     isNode(node.object) &&
     node.object.type === "Identifier" &&
     node.object.name === "require"
+  );
+}
+
+function isModuleUrlExpression(node: unknown): boolean {
+  if (!isNode(node)) return false;
+  if (
+    node.type === "MemberExpression" &&
+    isNode(node.property) &&
+    node.property.name === "href" &&
+    node.computed !== true
+  ) {
+    return isModuleUrlExpression(node.object);
+  }
+  if (node.type !== "NewExpression" || !isNode(node.callee) || node.callee.name !== "URL") {
+    return false;
+  }
+  const args = Array.isArray(node.arguments) ? node.arguments : [];
+  return args.length === 2 && stringLiteral(args[0]) !== null && isImportMetaUrl(args[1]);
+}
+
+function bindingNames(program: unknown): Map<string, number> {
+  const counts = new Map<string, number>();
+  const add = (name: unknown): void => {
+    if (typeof name === "string") counts.set(name, (counts.get(name) ?? 0) + 1);
+  };
+  const pattern = (node: unknown): void => {
+    if (!isNode(node)) return;
+    if (node.type === "Identifier") add(node.name);
+    else if (node.type === "AssignmentPattern") pattern(node.left);
+    else if (node.type === "RestElement") pattern(node.argument);
+    else if (node.type === "TSParameterProperty") pattern(node.parameter);
+    else if (node.type === "ArrayPattern" && Array.isArray(node.elements))
+      node.elements.forEach(pattern);
+    else if (node.type === "ObjectPattern" && Array.isArray(node.properties)) {
+      for (const prop of node.properties)
+        pattern(isNode(prop) && prop.type === "Property" ? prop.value : prop);
+    }
+  };
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (!isNode(value)) return;
+    if (value.type === "VariableDeclarator") pattern(value.id);
+    if (Array.isArray(value.params)) value.params.forEach(pattern);
+    if (value.type === "CatchClause") pattern(value.param);
+    if (
+      (value.type === "FunctionDeclaration" || value.type === "ClassDeclaration") &&
+      isNode(value.id)
+    ) {
+      add(value.id.name);
+    }
+    if (
+      value.type === "ImportSpecifier" ||
+      value.type === "ImportDefaultSpecifier" ||
+      value.type === "ImportNamespaceSpecifier"
+    ) {
+      pattern(value.local);
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== "parent") visit(child);
+    }
+  };
+  visit(program);
+  return counts;
+}
+
+function moduleUrlConsts(program: unknown): Set<string> {
+  const counts = bindingNames(program);
+  const out = new Set<string>();
+  const body = isNode(program) && Array.isArray(program.body) ? program.body : [];
+  for (const statement of body) {
+    const decl =
+      isNode(statement) && statement.type === "ExportNamedDeclaration"
+        ? statement.declaration
+        : statement;
+    if (!isNode(decl) || decl.type !== "VariableDeclaration" || decl.kind !== "const") continue;
+    for (const d of Array.isArray(decl.declarations) ? decl.declarations : []) {
+      if (!isNode(d) || !isNode(d.id) || d.id.type !== "Identifier") continue;
+      const name = d.id.name;
+      if (typeof name === "string" && counts.get(name) === 1 && isModuleUrlExpression(d.init)) {
+        out.add(name);
+      }
+    }
+  }
+  return out;
+}
+
+function moduleUrl(node: unknown, urls: ReadonlySet<string>): boolean {
+  if (isModuleUrlExpression(node)) return true;
+  return (
+    isNode(node) &&
+    node.type === "Identifier" &&
+    typeof node.name === "string" &&
+    urls.has(node.name)
   );
 }
 
@@ -130,10 +227,37 @@ function packageName(specifier: string): string {
   return bare.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? bare);
 }
 
-function resolvedPath(root: string, target: string): string {
+function kindOf(abs: string): "file" | "dir" | null {
+  try {
+    const st = statSync(abs);
+    return st.isDirectory() ? "dir" : "file";
+  } catch {
+    return null;
+  }
+}
+
+function resolvedPaths(root: string, target: string): string[] {
   const abs = join(root, target);
-  if (!existsSync(abs)) return target;
-  return relative(realpathSync(root), realpathSync(abs)).split(sep).join("/");
+  const found = [abs, ...EXTENSIONS.map((ext) => `${abs}${ext}`)].filter(
+    (p) => kindOf(p) === "file",
+  );
+  if (kindOf(abs) === "dir") {
+    found.push(
+      abs,
+      ...EXTENSIONS.map((ext) => join(abs, `index${ext}`)).filter((p) => kindOf(p) === "file"),
+    );
+  }
+  if (found.length === 0) return [target];
+  const real = realpathSync(root);
+  return found.map((p) => relative(real, realpathSync(p)).split(sep).join("/"));
+}
+
+function owningPackage(path: string): string | null {
+  const parts = path.split("/");
+  const at = parts.lastIndexOf("node_modules");
+  if (at === -1 || at + 1 >= parts.length) return null;
+  const first = parts[at + 1] ?? "";
+  return first.startsWith("@") ? `${first}/${parts[at + 2] ?? ""}` : first;
 }
 
 function folderOf(root: string, path: string): string | null {
@@ -175,13 +299,17 @@ function packageRule(file: string, name: string): string | null {
   return null;
 }
 
-function judge(root: string, file: string, ref: Reference): string | null {
+function judge(
+  root: string,
+  file: string,
+  ref: Reference,
+  urls: ReadonlySet<string>,
+): string | null {
   const specifier = stringLiteral(ref.node);
   const inSrc = file.startsWith("src/");
   if (ref.kind === "worker") {
-    const spelled = specifier !== null || (isNode(ref.node) && ref.node.type === "TemplateLiteral");
-    return inSrc && spelled
-      ? "a worker in src/ is started from a URL built with new URL(..., import.meta.url)"
+    return inSrc && !moduleUrl(ref.node, urls)
+      ? "a worker in src/ is started from new URL(..., import.meta.url), inline or through a module-level const bound to one"
       : null;
   }
   if (specifier === null) {
@@ -193,9 +321,18 @@ function judge(root: string, file: string, ref: Reference): string | null {
     if (!RELATIVE.test(spelled)) {
       return inSrc ? `module path "${specifier}" cannot be resolved statically` : null;
     }
-    if (!inSrc) return null;
-    const target = resolvedPath(root, posix.normalize(posix.join(posix.dirname(file), spelled)));
-    return layerRule(file, folderOf(root, target));
+    const lexical = posix.normalize(posix.join(posix.dirname(file), spelled));
+    for (const target of resolvedPaths(root, lexical)) {
+      const owner = owningPackage(target);
+      const message =
+        owner !== null
+          ? packageRule(file, owner)
+          : inSrc
+            ? layerRule(file, folderOf(root, target))
+            : null;
+      if (message !== null) return message;
+    }
+    return null;
   }
   if (!PACKAGE.test(specifier)) {
     return inSrc ? `module specifier "${specifier}" cannot be resolved statically` : null;
@@ -214,8 +351,9 @@ export function checkImports(root: string, file: string, text: string): ImportVi
   for (const error of parsed.errors) {
     out.push({ file, line: 1, column: 1, message: `cannot parse: ${error.message}` });
   }
+  const urls = moduleUrlConsts(parsed.program);
   for (const ref of references(parsed.program)) {
-    const message = judge(root, file, ref);
+    const message = judge(root, file, ref, urls);
     if (message !== null) out.push({ file, ...position(text, ref.at), message });
   }
   return out;

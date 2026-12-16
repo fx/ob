@@ -20,6 +20,10 @@ const TREE: Record<string, string> = {
   "src/schemas/index.ts": "export const s = 1;\n",
   "src/schemas/files.ts": "export const s = 1;\n",
   "src/config/index.ts": "export const c = 1;\n",
+  "src/http/plain/index.ts": "export const p = 1;\n",
+  "node_modules/zod/index.js": "export const z = 1;\n",
+  "node_modules/js-yaml/lib/loader.js": "export const y = 1;\n",
+  "node_modules/.store/gray-matter@4/node_modules/gray-matter/index.js": "export const g = 1;\n",
 };
 
 function tree(): string {
@@ -29,6 +33,20 @@ function tree(): string {
     writeFileSync(join(root, rel), text);
   }
   symlinkSync(join(root, "src", "mcp"), join(root, "src", "vault", "linked"));
+  symlinkSync(join(root, "src", "mcp", "index.ts"), join(root, "src", "vault", "alias.ts"));
+  mkdirSync(join(root, "src", "vault", "indexed"));
+  symlinkSync(
+    join(root, "src", "http", "index.ts"),
+    join(root, "src", "vault", "indexed", "index.ts"),
+  );
+  symlinkSync(
+    join(root, "node_modules", ".store", "gray-matter@4", "node_modules", "gray-matter"),
+    join(root, "node_modules", "gray-matter"),
+  );
+  symlinkSync(
+    join(root, "node_modules", "js-yaml", "lib", "loader.js"),
+    join(root, "src", "vault", "yaml.js"),
+  );
   return root;
 }
 
@@ -45,7 +63,7 @@ const ZOD = "src/mcp/tools/ never imports zod";
 const FRONTMATTER = "is used only in src/frontmatter.ts";
 const LITERAL = "must be a plain string literal";
 const STATIC = "cannot be resolved statically";
-const WORKER = "a worker in src/ is started from a URL";
+const WORKER = "a worker in src/ is started from new URL(..., import.meta.url)";
 const VAULT = "src/vault/move.ts";
 const TOOL = "src/mcp/tools/move.ts";
 
@@ -105,6 +123,54 @@ const REJECTED: readonly (readonly [string, string, string, string])[] = [
     LITERAL,
   ],
   ["worker from a string", VAULT, 'export const w = new Worker("./grepWorker.ts");', WORKER],
+  ["worker from a parameter", VAULT, "export const spawn = (p: string) => new Worker(p);", WORKER],
+  [
+    "worker from a concatenation",
+    VAULT,
+    'const base = "./";\nexport const w = new Worker(base + "grepWorker.ts");',
+    WORKER,
+  ],
+  [
+    "worker from a let",
+    VAULT,
+    'let u = new URL("./grepWorker.ts", import.meta.url).href;\nu = "../mcp/index.ts";\nexport const w = new Worker(u);',
+    WORKER,
+  ],
+  [
+    "worker from a shadowed const",
+    VAULT,
+    'const u = new URL("./grepWorker.ts", import.meta.url).href;\nexport const spawn = (u: string) => new Worker(u);',
+    WORKER,
+  ],
+  ["extensionless symlink to an adapter file", VAULT, 'import { m } from "./alias";', CORE],
+  ["folder whose index is a symlink", VAULT, 'import { h } from "./indexed";', CORE],
+  ["adapter folder index without extension", VAULT, 'import { p } from "../http/plain";', CORE],
+  [
+    "tool reaching zod through node_modules",
+    TOOL,
+    'import { z } from "../../../node_modules/zod/index.js";',
+    ZOD,
+  ],
+  ["tool reaching the zod folder", TOOL, 'import { z } from "../../../node_modules/zod";', ZOD],
+  [
+    "core reaching js-yaml through node_modules",
+    VAULT,
+    'import y from "../../node_modules/js-yaml/lib/loader.js";',
+    FRONTMATTER,
+  ],
+  [
+    "core reaching gray-matter through a linked store",
+    VAULT,
+    'import m from "../../node_modules/gray-matter/index.js";',
+    FRONTMATTER,
+  ],
+  ["core reaching js-yaml through a symlink in src", VAULT, 'import y from "./yaml";', FRONTMATTER],
+  [
+    "test reaching js-yaml through node_modules",
+    "test/move.test.ts",
+    'import y from "../node_modules/js-yaml/lib/loader.js";',
+    FRONTMATTER,
+  ],
   ["symlinked folder", VAULT, 'import { m } from "./linked/index.ts";', CORE],
   ["mcp importing http", "src/mcp/index.ts", 'import { h } from "../http/index.ts";', MCP],
   ["tool importing http root", TOOL, 'import { h } from "../../http";', MCP],
@@ -139,6 +205,26 @@ const REJECTED: readonly (readonly [string, string, string, string])[] = [
 ];
 
 const ALLOWED: readonly (readonly [string, string, string])[] = [
+  [
+    "worker from an inline module URL",
+    VAULT,
+    'export const w = new Worker(new URL("./grepWorker.ts", import.meta.url).href);',
+  ],
+  [
+    "worker from a module-level const, as the grep worker starts",
+    VAULT,
+    'const GREP_WORKER_URL = new URL("./grepWorker.ts", import.meta.url).href;\nexport function spawn(): Worker {\n  return new Worker(GREP_WORKER_URL);\n}',
+  ],
+  [
+    "core reaching zod through node_modules",
+    VAULT,
+    'import { z } from "../../node_modules/zod/index.js";',
+  ],
+  [
+    "test reaching zod through node_modules",
+    "test/move.test.ts",
+    'import { z } from "../node_modules/zod/index.js";',
+  ],
   ["root file", VAULT, 'import { e } from "../errors.ts";'],
   ["own folder", VAULT, 'import { v } from "./files.ts";'],
   ["escaped own folder", VAULT, 'import { v } from "\\x2e/files.ts";'],
@@ -207,6 +293,14 @@ test("the script checks tracked files under src and test and names the line", ()
     "src/vault/move.ts": 'import { v } from "./files.ts";\n\nexport const m = v;\n',
     "src/vault/files.ts": "export const v = 1;\n",
     "site/src/vault/x.ts": 'import { m } from "../mcp/index.ts";\n',
+    "src/vault/view.jsx":
+      'import { v } from "./files.ts";\n\nexport const View = () => <p>{v}</p>;\n',
+    "src/vault/load.mjs": 'import { v } from "./files.ts";\n\nexport const w = v;\n',
+    "src/vault/load.cjs": 'const { v } = require("./files.ts");\n\nmodule.exports = v;\n',
+    "src/vault/load.mts": 'import { v } from "./files.ts";\n\nexport const w = v;\n',
+    "src/vault/load.cts": 'import { v } from "./files.ts";\n\nexport const w = v;\n',
+    "src/vault/view.tsx":
+      'import { v } from "./files.ts";\n\nexport const View = () => <p>{v}</p>;\n',
   };
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(join(root, rel, ".."), { recursive: true });
@@ -234,4 +328,14 @@ test("the script checks tracked files under src and test and names the line", ()
   expect(dirty.out).toContain("src/vault/move.ts:1:17");
   expect(dirty.out).toContain(CORE);
   expect(dirty.code).not.toBe(0);
+  for (const name of ["view.jsx", "load.mjs", "load.cjs", "load.mts", "load.cts", "view.tsx"]) {
+    const text = files[`src/vault/${name}`] ?? "";
+    writeFileSync(join(root, "src/vault", name), text.replace("./files.ts", "../mcp/index.ts"));
+  }
+  const kinds = run();
+  for (const name of ["view.jsx", "load.mjs", "load.cjs", "load.mts", "load.cts", "view.tsx"]) {
+    expect(kinds.out).toContain(`src/vault/${name}:1:`);
+  }
+  expect(kinds.out).not.toContain("site/");
+  expect(kinds.code).not.toBe(0);
 });
