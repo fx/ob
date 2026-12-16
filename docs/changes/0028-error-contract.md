@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-- `src/http/errors.ts` maps through one table typed as a record over `ErrorCode`, so a code without a status does not compile. `EmbedderError` and `PdfExtractionError` join the core error classes and need no special branch.
+- `src/http/errors.ts` maps through one table typed as a record over `ErrorCode`, so a code without a status does not compile. The one exception in the spec's table, `406` for a refused JSON read, is set by that route, not by the table. `EmbedderError` and `PdfExtractionError` join the core error classes and need no special branch.
 - One function turns any unexpected error into the fixed message and the log entry; both adapters and the resource handler use it.
 - The REST limit is enforced by middleware that also counts bodies without a declared length. The runtime's own limit is set above it.
 - The scoped status wrapper in `src/mcp/scope.ts` clears `logPath`.

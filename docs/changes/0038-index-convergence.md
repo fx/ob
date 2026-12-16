@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Design
 
 - The vault folder is created, mode `0700`, before its watcher starts.
-- The modification-time check after embedding goes. Both times are compared in whole milliseconds, and the time is taken from the open file before its content is read, so a write in between always looks newer.
+- The modification-time check after embedding goes. Both times are compared in whole milliseconds, and the time is taken from the open file before its content is read. A write in between that moves the time leaves the stored time older than the file's, so the next scan rereads it; one that keeps the old time is the [initial scan](../specs/vault-indexer/index.md#initial-scan)'s stated limit. While the server runs, the watcher event for that write reindexes the note by content either way.
 - Failed paths go to one set per vault. One timer with backoff puts them through the ordinary reindex. A batch that fails is tried again note by note before any of them counts as failed.
 - Store errors at open, in the sweep, and while counting rows make the vault `failed` instead of being dropped.
 

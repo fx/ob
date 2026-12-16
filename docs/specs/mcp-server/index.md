@@ -16,7 +16,7 @@ The MCP server exposes the same multi-vault CRUD and search surface as the REST 
 
 - The MCP server MUST be mounted at `/mcp` on the existing Hono app (plus the scoped variants in [Session scoping](#session-scoping)), handling three methods:
   - `POST /mcp` — client → server JSON-RPC. The response MUST be `Content-Type: application/json` for a single response, or `Content-Type: text/event-stream` when the server needs to stream notifications/responses related to that request.
-  - `GET /mcp` — opens a long-lived server → client SSE stream for messages not tied to an in-flight request (server-initiated notifications, late tool results). MAY return `405 Method Not Allowed` if the server has nothing to push, but the implementation SHOULD support it. The stream MUST stay open for as long as the client holds it, however long the server has nothing to send. (**Planned:** [Change 0029](../../changes/0029-mcp-connection-lifecycle.md). Today it is cut after about 12 seconds.)
+  - `GET /mcp` — opens a long-lived server → client SSE stream for messages not tied to an in-flight request (server-initiated notifications, late tool results). The server supports it and does not answer it with `405`. The stream MUST stay open for as long as the client holds it, however long the server has nothing to send. (**Planned:** [Change 0029](../../changes/0029-mcp-connection-lifecycle.md). Today it is cut after about 12 seconds.)
   - `DELETE /mcp` — explicit session termination by the client.
 - The server MUST issue a session id in the `Mcp-Session-Id` response header on the first request of a session and MUST require that header on every subsequent request for the session.
 - The server MUST NOT bind a separate port; it shares `HTTP_PORT`.

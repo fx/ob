@@ -690,7 +690,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 - Every error response MUST be JSON `{ error: { code: string, message: string, details?: unknown } }`.
 - `code` MUST come from a closed set: `vault_not_found`, `not_found`, `invalid_input`, `invalid_path`, `invalid_body`, `invalid_query`, `unsupported_media_type`, `patch_no_match`, `patch_ambiguous`, `folder_not_empty`, `already_exists`, `payload_too_large`, `extraction_failed`, `embedder_failed`, `internal`. `invalid_input` is the canonical code for any Zod schema-validation failure and is shared with the MCP adapter; `invalid_body` and `invalid_query` are HTTP-specific codes for malformed request envelopes (e.g. unparseable JSON body or unknown query string); `folder_not_empty` is the 409 response from `DELETE /v1/vaults/:slug/paths/*path` without `?recursive=true` against a non-empty folder; `already_exists` is the 409 response when a move or copy would replace or merge into an existing path it is not allowed to (see [Path operations](#path-operations)); `extraction_failed` is the 422 response when a PDF requested as text cannot be parsed (corrupt or password-protected).
-- Each code has one status:
+- Each code has one status, with one exception: a refused JSON read of a file that has no JSON form answers `unsupported_media_type` with `406`, as [the read route](#get-v1vaultsslugfilespath) says.
 
   | Status | `code` |
   |---|---|

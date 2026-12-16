@@ -190,7 +190,7 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 
 - A source file that no test loads MUST fail the coverage check. Files that hold only types have nothing to load and are the one exception.
 - Every test MUST make at least one assertion, and no test is committed skipped, focused, or as a to-do. The opt-in tests listed above are the only conditional ones.
-- Tests MUST pass in any order and in parallel, and MUST NOT depend on the network, on a developer's `.env`, or on tools on the `PATH`.
+- Tests MUST pass in any order and in parallel, and MUST NOT depend on the network, on a developer's `.env`, or on tools on the `PATH`. The opt-in tests listed above are the one exception, and only when opted in.
 - A test waits for a condition, never for a fixed time, and removes the temporary files it created.
 - Supervisor fixtures keep a finite crash ceiling. Unlimited restarts with a sleep that returns at once are a microtask loop, which hangs the whole test file.
 - One test MUST compare every REST route with every MCP tool and fail when either side has no counterpart and no recorded reason, and when a capability has no parity test.
