@@ -5,7 +5,7 @@
 Make starting, restarting and stopping `ob` children dependable: no hung command blocks other vaults or shutdown, no child is left behind, and one killed child no longer marks the server unhealthy.
 
 **Spec:** [Obsidian Sync](../specs/obsidian-sync/), [Architecture](../specs/architecture/), [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0029
 
 ## Motivation
@@ -68,17 +68,17 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Stop and limits: the abort signal, the one-shot runner, early signal handlers, the indexer's stop.
-  - [ ] Scripted `ob` in `test/helpers/` with modes: hang, ignore SIGTERM, write to stderr, hold a lock, keep a grandchild, exit with a code.
-  - [ ] `sync-status` hangs for the second of three vaults: the third starts after the limit (shortened), and stop during the hang ends every child inside its budget.
-  - [ ] SIGTERM while the embedder loads: exit code 0, no child left, no port opened.
-  - [ ] `stop()` before the watcher is ready resolves at once and closes the store.
-- [ ] Restarts and output: the lock delay, elapsed time, exit and output errors, forwarded setup output, and one warning instead of one per poll for several matching sync directories.
-  - [ ] A child killed with SIGKILL while the script holds a lock like the CLI's leaves `consecutiveFailures` at 1 and `/healthz` at 200.
-  - [ ] The wall clock jumps an hour both ways: no kill.
-  - [ ] A setup that writes a reason to stderr and exits 2: the reason is in the log with the vault's name, and a password passed to it is not.
-  - [ ] ast-grep rule: no `Date.now` in `src/obsidian/` outside the status timestamps (1 hit today, real).
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Stop and limits: the abort signal, the one-shot runner, early signal handlers, the indexer's stop.
+  - [x] Scripted `ob` in `test/helpers/` with modes: hang, ignore SIGTERM, write to stderr, hold a lock, keep a grandchild, exit with a code.
+  - [x] `sync-status` hangs for the second of three vaults: the third starts after the limit (shortened), and stop during the hang ends every child inside its budget.
+  - [x] SIGTERM while the embedder loads: exit code 0, no child left, no port opened.
+  - [x] `stop()` before the watcher is ready resolves at once and closes the store.
+- [x] Restarts and output: the lock delay, elapsed time, exit and output errors, forwarded setup output, and one warning instead of one per poll for several matching sync directories.
+  - [x] A child killed with SIGKILL while the script holds a lock like the CLI's leaves `consecutiveFailures` at 1 and `/healthz` at 200.
+  - [x] The wall clock jumps an hour both ways: no kill.
+  - [x] A setup that writes a reason to stderr and exits 2: the reason is in the log with the vault's name, and a password passed to it is not.
+  - [x] ast-grep rule: no `Date.now` in `src/obsidian/` outside the status timestamps (1 hit today, real).
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

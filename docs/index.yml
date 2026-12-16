@@ -285,7 +285,7 @@ changes:
     path: changes/0037-process-lifecycle.md
     description: Hung setup commands are ended, shutdown reaches every ob child also during startup, restarts wait for the upstream lock after a SIGKILL, and setup output is logged.
     spec: obsidian-sync
-    status: draft
+    status: complete
     depends_on: ["0029"]
   - id: "0038"
     name: index-convergence

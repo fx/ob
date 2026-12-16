@@ -42,8 +42,6 @@ This spec covers project-level concerns only: runtime, layout, build, container 
 
 #### Scenario: SIGTERM during startup
 
-> **Planned:** [Change 0037](../../changes/0037-process-lifecycle.md). Not implemented yet.
-
 - **GIVEN** a process that has started its `ob` children and is still loading the embedding model
 - **WHEN** it receives SIGTERM
 - **THEN** it ends every child, opens no port, and exits with code 0 within 10s
@@ -135,6 +133,7 @@ literal-replacement.yml  # ast-grep rule: replace/replaceAll take a string liter
 no-undefined-cast.yml  # ast-grep rule: no undefined cast through unknown (see Testing & Lint)
 vault-fs.yml      # ast-grep rules: src/vault reaches the filesystem only through its guard (see Testing & Lint)
 fetch-signal.yml  # ast-grep rule: every fetch in src/ passes a signal (see Testing & Lint)
+no-wall-clock.yml  # ast-grep rule: no Date.now in src/obsidian/ (see Testing & Lint)
 tsconfig.json
 package.json
 .env.example
@@ -196,6 +195,8 @@ The undefined cast rule (`no-undefined-cast.yml`, run by `bun run lint:casts` ov
 The vault filesystem rule (`vault-fs.yml`, run by `bun run lint:vault` over `src/vault/`) enforces the [containment precondition](../rest-api/index.md#path-operations): a mutating filesystem call is the whole operation of `guarded` on a path the guard names, both paths for a rename or a link, or of `stagingInterior` on its target, meaning the operation is an arrow function whose body is that one call with no `await` in its arguments, so no earlier step or await can come between the check and the call; a write through a file handle is the whole operation of one of them too; `fs` is imported only as `promises as fs`, besides `constants` and types, and is used only as the object of a direct call, never aliased, passed or indexed; and nothing calls a synchronous function, `require`, a dynamic import, or Bun's file and process API. A read is not a mutating call, except that opening a file is, so `guardedRead` opens through `guarded` too.
 
 The fetch signal rule (`fetch-signal.yml`, run by `bun run lint:fetch` over `src/`) rejects a call whose callee is named `fetch`, or starts with `fetch` such as an injected `fetchImpl`, unless its second argument is an object literal with a `signal` property. The name is taken from the identifier of a plain call, the property of a member or optional member call (`deps.fetch`, `getDeps().fetch`, `deps?.fetch`, `deps.fetchImpl?.()`), or the string index of a subscript call (`globalThis["fetch"]`). A request without a signal has no time limit and cannot be stopped, so one connection that never answers holds whatever waits on it for good ([Vault Indexer › Embedding providers](../vault-indexer/index.md#embedding-providers)). Options passed in a variable are rejected too, because the rule cannot see inside them.
+
+The wall clock rule (`no-wall-clock.yml`, run by `bun run lint:clock` over every tracked file outside `docs/`) rejects `Date.now` in TypeScript under `src/obsidian/`. The supervisor measures elapsed time on a monotonic clock, so a suspend or a time correction never reads as a stalled child ([Obsidian Sync › Supervision](../obsidian-sync/index.md#supervision)).
 
 `complexity/noUselessConstructor` is off because Bun's coverage counts a synthesised constructor as an uncovered function, so a class whose constructor only calls `super` declares it explicitly to stay at 100%.
 
@@ -397,7 +398,7 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 ```
 
-The sketch leaves out failure handling. Startup runs in that order, and the supervisor writes the credential before it touches any vault. An invalid configuration, a missing credential, or an embedding-dimension mismatch exits 78; any other startup failure exits 1, after stopping whatever already started within the same 10-second budget as shutdown. Shutdown ends the MCP sessions and then drains the listener, letting requests in flight finish; the supervisor stops alongside, since no request depends on it. The indexer stops once the listener has drained, because stopping it marks its pipeline stopped and a REST write still reindexing its note would answer `indexed: false`. It also stops when the drain fails, or when half the budget has passed without it, so one failing or stuck stop never keeps the others from draining their `ob` children or watchers. It exits 0, or 1 when any stop fails or the 10 seconds run out. A failed shutdown is not remembered: a second signal tries again.
+The sketch leaves out failure handling. Startup runs in that order, and the supervisor writes the credential before it touches any vault. An invalid configuration, a missing credential, or an embedding-dimension mismatch exits 78; any other startup failure exits 1, after stopping whatever already started within the same 10-second budget as shutdown. The signal handlers are installed before the supervisor starts: a SIGTERM or SIGINT during startup aborts it and takes the same cleanup path, opens no port, and exits 0. An indexer still loading when the signal comes is not waited for; it is stopped if it finishes loading before the supervisor has stopped. Shutdown ends the MCP sessions and then drains the listener, letting requests in flight finish; the supervisor stops alongside, since no request depends on it. The indexer stops once the listener has drained, because stopping it marks its pipeline stopped and a REST write still reindexing its note would answer `indexed: false`. It also stops when the drain fails, or when half the budget has passed without it, so one failing or stuck stop never keeps the others from draining their `ob` children or watchers. It exits 0, or 1 when any stop fails or the 10 seconds run out. A failed shutdown is not remembered: a second signal tries again.
 
 ### Image build and CI
 
@@ -457,3 +458,4 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 | 2026-12-16 | Testing & Lint gains the vault filesystem rule: ast-grep's `vault-fs.yml`, run by `bun run lint`, keeps every mutating filesystem call in `src/vault/` inside its guard. It replaces a test that read four named files. Project Layout lists the rule file. | [0027](../../changes/0027-single-write-path.md) |
 | 2026-12-16 | Testing & Lint states that coverage is measured for `src/` only: `bunfig.toml` leaves files under `test/` out of the report, so test support code no longer reaches Codecov's patch check. | [0035](../../changes/0035-move-link-scan.md) |
 | 2026-12-16 | Testing & Lint gains the fetch signal rule: ast-grep's `fetch-signal.yml`, run by `bun run lint`, requires every `fetch` in `src/` to pass a signal. Project Layout lists the rule file. | [0040](../../changes/0040-bounded-embedding.md) |
+| 2026-12-16 | Landed: a signal during startup stops what already started, opens no port and exits 0; Design › Entry point shape records that the handlers are installed before the supervisor starts. Testing & Lint gains the wall clock rule: ast-grep's `no-wall-clock.yml`, run by `bun run lint`, rejects `Date.now` under `src/obsidian/`. Project Layout lists the rule file. | [0037](../../changes/0037-process-lifecycle.md) |
