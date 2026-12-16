@@ -1,19 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createScriptedOb, obWrapper } from "../helpers/scriptedOb.ts";
-
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+import { tempDir } from "../helpers/tmp.ts";
 
 function quotedRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), "ob-it's-"));
-  roots.push(root);
-  return root;
+  return tempDir("it's");
 }
 
 describe("scripted ob wrapper", () => {
