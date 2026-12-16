@@ -257,7 +257,7 @@ changes:
     path: changes/0033-image-contents.md
     description: Native packages selected by the lockfile instead of a stale delete list, with a build check for foreign binaries.
     spec: architecture
-    status: draft
+    status: complete
     depends_on: []
   - id: "0034"
     name: site-gates

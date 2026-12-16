@@ -5,7 +5,7 @@
 Install only the native libraries the image can run, selected by the lockfile, and fail the build when a foreign one is found.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -58,10 +58,10 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] `libc` fields in `bun.lock`, without moving any version; replace the list in the Dockerfile; add the foreign-native check; add `.dockerignore` (everything but the files the Dockerfile copies).
-  - [ ] Test for the check: a planted macOS library and a planted musl library fail it.
-  - [ ] Before merging, start the built image, write a note and find it by search with the real model. Record the size before and after in the pull request.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] `libc` fields in `bun.lock`, without moving any version; replace the list in the Dockerfile; add the foreign-native check; add `.dockerignore` (everything but the files the Dockerfile copies).
+  - [x] Test for the check: a planted macOS library and a planted musl library fail it.
+  - [x] Before merging, start the built image, write a note and find it by search with the real model. Record the size before and after in the pull request.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 
