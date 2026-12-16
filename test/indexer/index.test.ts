@@ -141,6 +141,52 @@ describe("Indexer.tags", () => {
   }, 20_000);
 });
 
+describe("Indexer.search embeds only for a vector arm", () => {
+  async function breakableFixture(label: string) {
+    const dataDir = tmpDataDir(label);
+    const root = join(dataDir, "vaults", "v");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "coffee.md"), "# Coffee\n\npour over brewing #drinks [[tea]]");
+    writeFileSync(join(root, "tea.md"), "# Tea\n\nsteeping times");
+    const inner = buildHashEmbedder(4);
+    const state = { broken: false, calls: 0 };
+    const embedder: Embedder = {
+      dim: 4,
+      embed: async (texts) => {
+        state.calls++;
+        if (state.broken) throw new Error("embedder down");
+        return inner.embed(texts);
+      },
+    };
+    const indexer = await startIndexer(makeConfig({ dataDir }), { logger: silent(), embedder });
+    cleanup.push(async () => indexer.stop());
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    state.broken = true;
+    state.calls = 0;
+    return { indexer, state };
+  }
+
+  test("fts answers while the embedder throws, and never calls it", async () => {
+    const { indexer, state } = await breakableFixture("fts-down");
+    const hits = await indexer.search("v", "brewing", { mode: "fts", limit: 5 });
+    expect(hits.map((h) => h.path)).toEqual(["coffee.md"]);
+    expect(hits[0]?.headingPath).toEqual(["Coffee"]);
+    expect(hits[0]?.tags).toEqual(["drinks"]);
+    expect(hits[0]?.links).toEqual(["tea"]);
+    expect(await indexer.search("v", "->", { mode: "fts" })).toEqual([]);
+    expect(state.calls).toBe(0);
+  }, 20_000);
+
+  test("hybrid and vector still need the embedder", async () => {
+    const { indexer, state } = await breakableFixture("vec-down");
+    await expect(indexer.search("v", "brewing", { mode: "vector" })).rejects.toThrow(
+      "embedder down",
+    );
+    await expect(indexer.search("v", "brewing")).rejects.toThrow("embedder down");
+    expect(state.calls).toBe(2);
+  }, 20_000);
+});
+
 describe("compareCodePoints", () => {
   test("orders by code point, not UTF-16 code unit", () => {
     expect(compareCodePoints("\uFF01", "\u{1F600}")).toBeLessThan(0);

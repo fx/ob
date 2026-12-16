@@ -90,15 +90,19 @@ export interface IndexerDeps {
   readonly stopTimeoutMs?: number;
 }
 
-interface VaultRuntime {
-  readonly slug: string;
+interface VaultProgress {
   state: IndexerState;
   pending: number;
+}
+
+interface VaultRuntime {
+  readonly slug: string;
+  readonly progress: VaultProgress;
   readonly store: VaultStore;
   readonly pipeline: Pipeline;
   readonly watcher: WatcherHandle;
   readonly inFlight: Set<Promise<unknown>>;
-  readyPromise: Promise<void>;
+  readonly readyPromise: Promise<void>;
 }
 
 const WARMUP_TEXT = "ob:embedder-dim-warmup";
@@ -217,36 +221,26 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         return settled;
       };
 
-      const runtime: VaultRuntime = {
-        slug: vault.slug,
-        state: "starting",
-        pending: 0,
-        store,
-        pipeline,
-        watcher: undefined as unknown as WatcherHandle,
-        inFlight,
-        readyPromise: undefined as unknown as Promise<void>,
-      };
+      const progress: VaultProgress = { state: "starting", pending: 0 };
 
       const watcher = startWatcherImpl(
         root,
         (ev) => {
-          runtime.pending++;
+          progress.pending++;
           const task = pipeline.upsert(ev.absPath, ev.relPath);
           trackInFlight(task.catch(() => undefined)).finally(() => {
-            runtime.pending = Math.max(0, runtime.pending - 1);
+            progress.pending = Math.max(0, progress.pending - 1);
           });
         },
         { logger: log },
       );
-      (runtime as { watcher: WatcherHandle }).watcher = watcher;
 
       await pipeline.hydrateCounters();
 
-      runtime.readyPromise = (async (): Promise<void> => {
+      const readyPromise = (async (): Promise<void> => {
         try {
-          await runtime.watcher.ready();
-          runtime.state = "scanning";
+          await watcher.ready();
+          progress.state = "scanning";
           await sweepUnindexable(root, store, pipeline, trackInFlight, log, vault.slug);
           await scanVaultImpl(
             root,
@@ -259,15 +253,24 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
               lookupFingerprint: (relPath) => store.fingerprint(relPath),
             },
           );
-          runtime.state = "ready";
+          progress.state = "ready";
         } catch (e) {
-          runtime.state = "failed";
+          progress.state = "failed";
           log.error("indexer: scan failed", {
             vault: vault.slug,
             error: e instanceof Error ? e.message : String(e),
           });
         }
       })();
+      const runtime: VaultRuntime = {
+        slug: vault.slug,
+        progress,
+        store,
+        pipeline,
+        watcher,
+        inFlight,
+        readyPromise,
+      };
       runtimes.set(vault.slug, runtime);
       started.push(runtime);
     }
@@ -279,11 +282,11 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   function snapshot(rt: VaultRuntime): IndexerStatus {
     return {
       slug: rt.slug,
-      state: rt.state,
+      state: rt.progress.state,
       documents: rt.pipeline.counters.documents.size,
       chunks: rt.pipeline.counters.chunks,
       lastIndexedAt: rt.pipeline.counters.lastIndexedAt,
-      pending: rt.pending,
+      pending: rt.progress.pending,
       errors: rt.pipeline.counters.errors,
     };
   }
@@ -307,10 +310,14 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     async search(slug: string, query: string, opts: SearchOptions = {}): Promise<SearchHit[]> {
       const rt = runtimes.get(slug);
       if (rt === undefined) return [];
-      const [vec] = await embedder.embed([query]);
-      if (vec === undefined) return [];
-      const limit = opts.limit ?? 20;
       const mode = opts.mode ?? "hybrid";
+      let vec: Float32Array | null = null;
+      if (mode !== "fts") {
+        const [embedded] = await embedder.embed([query]);
+        if (embedded === undefined) return [];
+        vec = embedded;
+      }
+      const limit = opts.limit ?? 20;
       const lambda = opts.mmrLambda ?? DEFAULT_LAMBDA;
       const maxPerPath = opts.maxPerPath ?? DEFAULT_MAX_PER_PATH;
       const threshold = opts.threshold ?? DEFAULT_THRESHOLD;

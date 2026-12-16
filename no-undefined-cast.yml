@@ -1,0 +1,17 @@
+id: no-undefined-cast-typescript
+language: TypeScript
+severity: error
+message: Do not cast undefined to another type through unknown. See docs/specs/architecture/index.md#testing--lint
+rule:
+  any:
+    - pattern: undefined as unknown as $TYPE
+    - pattern: (undefined as unknown) as $TYPE
+---
+id: no-undefined-cast-tsx
+language: Tsx
+severity: error
+message: Do not cast undefined to another type through unknown. See docs/specs/architecture/index.md#testing--lint
+rule:
+  any:
+    - pattern: undefined as unknown as $TYPE
+    - pattern: (undefined as unknown) as $TYPE

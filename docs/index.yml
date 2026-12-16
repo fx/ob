@@ -313,7 +313,7 @@ changes:
     path: changes/0041-search-results.md
     description: Hits carry their stored heading path, links and tags; queries of punctuation return results instead of failing; fts works without the embedder.
     spec: vault-indexer
-    status: draft
+    status: complete
     depends_on: []
   - id: "0042"
     name: config-strictness

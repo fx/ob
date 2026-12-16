@@ -76,7 +76,7 @@ export interface VaultStore {
   indexedPaths(prefix: string): Promise<string[]>;
   search(queryVector: Float32Array, opts?: SearchOpts): Promise<SearchHit[]>;
   searchHybrid(
-    queryVector: Float32Array,
+    queryVector: Float32Array | null,
     queryText: string,
     opts?: SearchHybridOpts,
   ): Promise<SearchHit[]>;
@@ -152,44 +152,57 @@ function rowToInsert(slug: string, row: StoreRow): Record<string, unknown> {
   };
 }
 
-function hitFromRow(row: Record<string, unknown>): SearchHit {
-  const distRaw = row._distance;
-  const distance = typeof distRaw === "number" ? distRaw : 0;
-  const score = vectorDistanceToScore(distance);
-  let frontmatter: Record<string, unknown> = {};
-  if (typeof row.frontmatter === "string" && row.frontmatter.length > 0) {
-    try {
-      frontmatter = JSON.parse(row.frontmatter) as Record<string, unknown>;
-    } catch {
-      frontmatter = {};
-    }
-  }
-  return {
-    path: typeof row.path === "string" ? row.path : "",
-    chunkIndex: typeof row.chunk_index === "number" ? row.chunk_index : 0,
-    headingPath: Array.isArray(row.heading_path) ? (row.heading_path as string[]) : [],
-    text: typeof row.text === "string" ? row.text : "",
-    score,
-    frontmatter,
-    links: Array.isArray(row.links) ? (row.links as string[]) : [],
-    tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
-  };
-}
+type StoredChunk = Omit<SearchHit, "score">;
 
 function stringList(v: unknown): string[] {
-  return Array.from((v ?? []) as Iterable<unknown>).filter(
-    (x): x is string => typeof x === "string",
-  );
+  if (typeof v !== "object" || v === null || !(Symbol.iterator in v)) return [];
+  return Array.from(v as Iterable<unknown>).filter((x): x is string => typeof x === "string");
+}
+
+function decodeFrontmatter(v: unknown): Record<string, unknown> {
+  if (typeof v !== "string" || v.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(v);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function decodeChunk(row: Record<string, unknown>): StoredChunk {
+  return {
+    path: typeof row.path === "string" ? row.path : "",
+    chunkIndex: asNumber(row.chunk_index) ?? 0,
+    headingPath: stringList(row.heading_path),
+    text: typeof row.text === "string" ? row.text : "",
+    frontmatter: decodeFrontmatter(row.frontmatter),
+    links: stringList(row.links),
+    tags: stringList(row.tags),
+  };
 }
 
 function sqlString(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
 }
 
-interface RankedHit {
+interface Candidate {
   readonly rowId: string;
+  readonly id: string;
+  readonly distance: unknown;
+  readonly ftsScore: unknown;
+  readonly chunk: StoredChunk;
+}
+
+interface RankedHit extends Candidate {
   readonly rank: number;
-  readonly row: Record<string, unknown>;
+}
+
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+function hasSearchableWord(query: string): boolean {
+  return WORD_CHARACTER.test(query);
 }
 
 function rowIdOf(r: Record<string, unknown>): string {
@@ -199,11 +212,23 @@ function rowIdOf(r: Record<string, unknown>): string {
   return String(v);
 }
 
-function stableIdOf(r: Record<string, unknown> | undefined): string {
-  if (r === undefined) return "";
-  const path = typeof r.path === "string" ? r.path : "";
-  const idx = typeof r.chunk_index === "number" ? r.chunk_index : 0;
-  return `${path}#${idx}`;
+function decodeCandidate(row: Record<string, unknown>): Candidate {
+  const chunk = decodeChunk(row);
+  return {
+    rowId: rowIdOf(row),
+    id: `${chunk.path}#${chunk.chunkIndex}`,
+    distance: row._distance,
+    ftsScore: row._score,
+    chunk,
+  };
+}
+
+function distanceOf(c: Candidate): number {
+  return typeof c.distance === "number" ? c.distance : 0;
+}
+
+function ranked(candidates: Candidate[]): RankedHit[] {
+  return candidates.map((c, i) => ({ ...c, rank: i + 1 }));
 }
 
 function numOr(v: unknown, fallback: number): number {
@@ -236,9 +261,8 @@ function ftsScoreToNormalized(score: unknown): number | null {
   return score / (1 + score);
 }
 
-function hitFromRowWithScore(row: Record<string, unknown>, score: number): SearchHit {
-  const base = hitFromRow(row);
-  return { ...base, score };
+function hitOf(chunk: StoredChunk, score: number): SearchHit {
+  return { ...chunk, score };
 }
 
 function toVector(v: unknown): Float32Array | undefined {
@@ -364,10 +388,13 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
       const where = buildFilterClause(searchOpts?.filter);
       if (where !== undefined) q = q.where(where);
       const rows = (await q.toArray()) as Record<string, unknown>[];
-      return rows.map(hitFromRow);
+      return rows.map((r) => {
+        const c = decodeCandidate(r);
+        return hitOf(c.chunk, vectorDistanceToScore(distanceOf(c)));
+      });
     },
     async searchHybrid(
-      queryVector: Float32Array,
+      queryVector: Float32Array | null,
       queryText: string,
       hybridOpts: SearchHybridOpts = {},
     ): Promise<SearchHit[]> {
@@ -379,31 +406,34 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
 
       const runVector = async (): Promise<RankedHit[]> => {
         hybridOpts.hooks?.onVectorSearch?.();
+        if (queryVector === null) throw new Error(`${mode} search needs a query vector`);
         let q = table.vectorSearch(queryVector).limit(perArm).withRowId();
         if (filterClause !== undefined) q = q.where(filterClause);
         const rows = (await q.toArray()) as Record<string, unknown>[];
-        rows.sort(
+        const candidates = rows.map(decodeCandidate);
+        candidates.sort(
           (a, b) =>
-            numOr(a._distance, Number.POSITIVE_INFINITY) -
-              numOr(b._distance, Number.POSITIVE_INFINITY) ||
-            compareIds(stableIdOf(a), stableIdOf(b)),
+            numOr(a.distance, Number.POSITIVE_INFINITY) -
+              numOr(b.distance, Number.POSITIVE_INFINITY) || compareIds(a.id, b.id),
         );
-        return rows.map((r, i) => ({ rowId: rowIdOf(r), rank: i + 1, row: r }));
+        return ranked(candidates);
       };
       const runFts = async (): Promise<RankedHit[]> => {
         hybridOpts.hooks?.onFtsSearch?.();
+        if (!hasSearchableWord(queryText)) return [];
         let q = table
           .search(queryText, "fts", "embed_text")
           .limit(perArm)
           .withRowId() as ReturnType<typeof table.query>;
         if (filterClause !== undefined) q = q.where(filterClause);
         const rows = (await q.toArray()) as Record<string, unknown>[];
-        rows.sort(
+        const candidates = rows.map(decodeCandidate);
+        candidates.sort(
           (a, b) =>
-            numOr(b._score, Number.NEGATIVE_INFINITY) - numOr(a._score, Number.NEGATIVE_INFINITY) ||
-            compareIds(stableIdOf(a), stableIdOf(b)),
+            numOr(b.ftsScore, Number.NEGATIVE_INFINITY) -
+              numOr(a.ftsScore, Number.NEGATIVE_INFINITY) || compareIds(a.id, b.id),
         );
-        return rows.map((r, i) => ({ rowId: rowIdOf(r), rank: i + 1, row: r }));
+        return ranked(candidates);
       };
 
       let arms: RankedHit[][];
@@ -415,10 +445,10 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
         arms = await Promise.all([runVector(), runFts()]);
       }
 
-      const rowMap = new Map<string, Record<string, unknown>>();
+      const byRowId = new Map<string, RankedHit>();
       for (const arm of arms) {
         for (const hit of arm) {
-          if (!rowMap.has(hit.rowId)) rowMap.set(hit.rowId, hit.row);
+          if (!byRowId.has(hit.rowId)) byRowId.set(hit.rowId, hit);
         }
       }
 
@@ -440,13 +470,11 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
         const arm = arms[0] ?? [];
         scored = [];
         for (const hit of arm) {
-          const row = hit.row;
           let score: number;
           if (mode === "vector") {
-            const d = row._distance;
-            score = vectorDistanceToScore(typeof d === "number" ? d : 0);
+            score = vectorDistanceToScore(distanceOf(hit));
           } else {
-            const fromScore = ftsScoreToNormalized(row._score);
+            const fromScore = ftsScoreToNormalized(hit.ftsScore);
             if (fromScore !== null) {
               score = fromScore;
             } else {
@@ -458,16 +486,13 @@ export async function openVaultStore(opts: OpenVaultStoreOptions): Promise<Vault
         }
       }
 
-      scored.sort(
-        (a, b) =>
-          b.score - a.score ||
-          compareIds(stableIdOf(rowMap.get(a.rowId)), stableIdOf(rowMap.get(b.rowId))),
-      );
+      const idOf = (rowId: string): string => byRowId.get(rowId)?.id ?? "";
+      scored.sort((a, b) => b.score - a.score || compareIds(idOf(a.rowId), idOf(b.rowId)));
       const hits: SearchHit[] = [];
       for (const s of scored) {
-        const row = rowMap.get(s.rowId);
-        if (row === undefined) continue;
-        hits.push(hitFromRowWithScore(row, s.score));
+        const hit = byRowId.get(s.rowId);
+        if (hit === undefined) continue;
+        hits.push(hitOf(hit.chunk, s.score));
       }
       return hits;
     },

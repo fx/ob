@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1072,6 +1072,168 @@ describe("searchHybrid (change 0008)", () => {
   });
 });
 
+describe("search hits carry every stored field", () => {
+  const full = row({
+    path: "notes/full.md",
+    chunkIndex: 3,
+    headingPath: ["Top", "Sub"],
+    text: "kettle descaling routine",
+    embedText: "notes/full.md\nTop > Sub\n\nkettle descaling routine",
+    frontmatter: { title: "Full", n: 2, nested: { list: [1, "x"] } },
+    links: ["other.md", "folder/target"],
+    tags: ["home", "chores/kitchen"],
+  });
+  const expected = {
+    path: full.path,
+    chunkIndex: full.chunkIndex,
+    headingPath: ["Top", "Sub"],
+    text: full.text,
+    frontmatter: full.frontmatter,
+    links: ["other.md", "folder/target"],
+    tags: ["home", "chores/kitchen"],
+  };
+
+  async function seeded(label: string) {
+    const store = await openVaultStore({ dataDir: tmpDir(label), slug: "v", dim: 4 });
+    await store.upsert(full.path, [full]);
+    await store.upsert("other.md", [
+      row({ path: "other.md", text: "unrelated", vector: Float32Array.from([0, 1, 0, 0]) }),
+    ]);
+    return store;
+  }
+
+  for (const mode of ["hybrid", "vector", "fts"] as const) {
+    test(`${mode} mode returns the stored row unchanged`, async () => {
+      const store = await seeded(`store-full-${mode}`);
+      const hits = await store.searchHybrid(Float32Array.from([1, 0, 0, 0]), "kettle descaling", {
+        mode,
+        limit: 5,
+      });
+      const hit = hits.find((h) => h.path === full.path);
+      expect(hit).toBeDefined();
+      const { score, ...fields } = hit as NonNullable<typeof hit>;
+      expect(score).toBeGreaterThan(0);
+      expect(fields).toEqual(expected);
+      expect(Array.isArray(fields.headingPath)).toBe(true);
+      expect(Array.isArray(fields.links)).toBe(true);
+      expect(Array.isArray(fields.tags)).toBe(true);
+      store.close();
+    });
+  }
+
+  test("plain vector search returns the stored row unchanged", async () => {
+    const store = await seeded("store-full-plain");
+    const [hit] = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 1 });
+    const { score, ...fields } = hit as NonNullable<typeof hit>;
+    expect(score).toBe(1);
+    expect(fields).toEqual(expected);
+    store.close();
+  });
+
+  test("a vector arm without a query vector rejects", async () => {
+    const store = await seeded("store-full-novec");
+    for (const mode of ["hybrid", "vector"] as const) {
+      await expect(store.searchHybrid(null, "kettle", { mode })).rejects.toThrow(
+        `${mode} search needs a query vector`,
+      );
+    }
+    const hits = await store.searchHybrid(null, "kettle", { mode: "fts" });
+    expect(hits.map((h) => h.path)).toEqual([full.path]);
+    store.close();
+  });
+});
+
+describe("queries without a word", () => {
+  const WORDLESS = ["*", "->", "", "   ", '"', "🙂", "( ~ +"];
+  const sizes = [
+    { label: "below", rows: 3 },
+    { label: "above", rows: FTS_INDEX_THRESHOLD + 4 },
+  ] as const;
+  const stores = new Map<string, ReturnType<typeof openVaultStore>>();
+  afterAll(async () => {
+    for (const s of stores.values()) (await s).close();
+  });
+
+  function storeFor(label: string, rows: number): ReturnType<typeof openVaultStore> {
+    const existing = stores.get(label);
+    if (existing !== undefined) return existing;
+    const made = (async () => {
+      const store = await openVaultStore({
+        dataDir: tmpDir(`store-words-${label}`),
+        slug: "v",
+        dim: 4,
+      });
+      const filler: StoreRow[] = [];
+      for (let i = 0; i < rows - 2; i++) {
+        filler.push(
+          row({
+            path: "filler.md",
+            chunkIndex: i,
+            text: `filler ${i}`,
+            embedText: `filler.md\n\nfiller words ${i}`,
+            vector: Float32Array.from([0, 0, 1, i / rows]),
+          }),
+        );
+      }
+      await store.upsert("filler.md", filler);
+      await store.upsert("coffee.md", [
+        row({
+          path: "coffee.md",
+          text: "coffee beans",
+          embedText: "coffee.md\n\ncoffee beans",
+          vector: Float32Array.from([1, 0, 0, 0]),
+        }),
+      ]);
+      await store.upsert("tokyo.md", [
+        row({
+          path: "tokyo.md",
+          text: "東京 タワー",
+          embedText: "tokyo.md\n\n東京 タワー",
+          vector: Float32Array.from([0, 1, 0, 0]),
+        }),
+      ]);
+      expect(await store.chunkCount()).toBe(rows);
+      return store;
+    })();
+    stores.set(label, made);
+    return made;
+  }
+
+  const vec = Float32Array.from([1, 0, 0, 0]);
+
+  for (const { label, rows } of sizes) {
+    for (const query of WORDLESS) {
+      test(`${label} ${FTS_INDEX_THRESHOLD} rows: ${JSON.stringify(query)} gives fts nothing and hybrid the vector arm`, async () => {
+        const store = await storeFor(label, rows);
+        expect(await store.searchHybrid(vec, query, { mode: "fts", limit: 5 })).toEqual([]);
+        const vector = await store.searchHybrid(vec, query, { mode: "vector", limit: 5 });
+        const hybrid = await store.searchHybrid(vec, query, { mode: "hybrid", limit: 5 });
+        expect(vector.length).toBeGreaterThan(0);
+        expect(vector[0]?.path).toBe("coffee.md");
+        expect(hybrid.map((h) => `${h.path}#${h.chunkIndex}`)).toEqual(
+          vector.map((h) => `${h.path}#${h.chunkIndex}`),
+        );
+      }, 120_000);
+    }
+
+    for (const [query, path] of [
+      ["東京", "tokyo.md"],
+      ['"coffee', "coffee.md"],
+      ['coffee"', "coffee.md"],
+    ] as const) {
+      test(`${label} ${FTS_INDEX_THRESHOLD} rows: ${JSON.stringify(query)} is searched in every mode`, async () => {
+        const store = await storeFor(label, rows);
+        const fts = await store.searchHybrid(vec, query, { mode: "fts", limit: 5 });
+        expect(fts.map((h) => h.path)).toContain(path);
+        const hybrid = await store.searchHybrid(vec, query, { mode: "hybrid", limit: 5 });
+        expect(hybrid.map((h) => h.path)).toContain(path);
+        const vector = await store.searchHybrid(vec, query, { mode: "vector", limit: 5 });
+        expect(vector[0]?.path).toBe("coffee.md");
+      }, 120_000);
+    }
+  }
+});
+
 describe("defensive handling of rows read back from LanceDB", () => {
   async function openRewriting(label: string, rewrite: (row: Row, index: number) => void) {
     return openVaultStore({
@@ -1090,6 +1252,32 @@ describe("defensive handling of rows read back from LanceDB", () => {
     const hits = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 5 });
     expect(hits.length).toBe(1);
     expect(hits[0]?.frontmatter).toEqual({});
+    store.close();
+  });
+
+  for (const stored of ["[1]", "null", "3", ""]) {
+    test(`frontmatter stored as ${JSON.stringify(stored)} maps to an empty object`, async () => {
+      const store = await openRewriting("store-nonobject-fm", (r) => {
+        if ("frontmatter" in r) r.frontmatter = stored;
+      });
+      await store.upsert("a.md", [row({ frontmatter: { k: "v" } })]);
+      const hits = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 5 });
+      expect(hits.map((h) => h.frontmatter)).toEqual([{}]);
+      store.close();
+    });
+  }
+
+  test("list columns that are missing or not iterable decode as empty lists", async () => {
+    const store = await openRewriting("store-bad-lists", (r) => {
+      if ("heading_path" in r) r.heading_path = null;
+      if ("links" in r) r.links = 7;
+      if ("tags" in r) r.tags = undefined;
+    });
+    await store.upsert("a.md", [row({ links: ["x"], tags: ["t"] })]);
+    const [hit] = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 5 });
+    expect(hit?.headingPath).toEqual([]);
+    expect(hit?.links).toEqual([]);
+    expect(hit?.tags).toEqual([]);
     store.close();
   });
 
