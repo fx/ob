@@ -5,7 +5,7 @@
 Compact the index while the server runs, so writes do not get slower and the disk does not fill with old versions.
 
 **Spec:** [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -61,12 +61,12 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Upkeep in `src/indexer/store.ts`, with its interval and retention as constants.
-  - [ ] Growth test: 200 rewrites of one note stay under a fixed number of files and versions (605 files today), with retention shortened; and a burst of rewrites faster than the retention shrinks once the run after the last commit has gone.
-  - [ ] Searches and writes running during upkeep all succeed and return full results.
-  - [ ] A failing upkeep run is logged, fails no write, and is tried again after the next 50 commits.
-  - [ ] After the initial scan of 600 rows, no row is outside the indexes.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Upkeep in `src/indexer/store.ts`, with its interval and retention as constants.
+  - [x] Growth test: 200 rewrites of one note stay under a fixed number of files and versions (605 files today), with retention shortened; and a burst of rewrites faster than the retention shrinks once the run after the last commit has gone.
+  - [x] Searches and writes running during upkeep all succeed and return full results.
+  - [x] A failing upkeep run is logged, fails no write, and is tried again after the next 50 commits.
+  - [x] After the initial scan of 600 rows, no row is outside the indexes.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

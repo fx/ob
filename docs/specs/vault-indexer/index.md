@@ -426,7 +426,7 @@ src/indexer/
   watcher.ts      # chokidar wrapper, debounce, ignore rules
   scanner.ts      # initial directory walk + sha256 diff
   chunker.ts      # markdown → chunks
-  store.ts        # LanceDB open, schema, upsert, delete, search
+  store.ts        # LanceDB open, schema, upsert, delete, search, upkeep
   pipeline.ts    # path → chunks → vectors → upsert
 src/embeddings/
   index.ts        # provider selection from env
@@ -468,11 +468,24 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 
 #### Upkeep
 
-> **Planned:** [Change 0039](../../changes/0039-store-maintenance.md). Not implemented yet.
-
 - The store MUST be compacted while the server runs, so that its size on disk and the time one write takes follow the amount of indexed text and not the number of writes ever made.
 - Rows added after an index was built MUST be brought into it by the same upkeep, so a growing vault does not slowly turn into an unindexed one.
 - Upkeep MUST NOT make a search or a write fail, and a failed upkeep run is logged and tried again later without failing anything else. The one exception is a search still reading a table 10 minutes after a later commit to it, whose version upkeep may already have removed.
+
+Upkeep runs after every 50 commits to a table, once after the initial scan (the vault reports `ready` first), and once 10 minutes after the last commit to a table. An idle vault gets none. It runs in the queue the index builds use, and calls LanceDB's `optimize` twice on the store's own table handle:
+
+- The first call compacts and brings new rows into the indexes, with a cleanup cutoff at the epoch, which prunes nothing. `optimize` is never called without a cutoff, because its default prunes every version created more than 7 days ago, even one a commit has only just superseded.
+- The second call prunes. A version is removed once the commit that superseded it is more than 10 minutes old, so a search that started on it has 10 minutes from that commit however old the version itself is. LanceDB's cutoff is on creation time, so upkeep lists the table's versions and passes the creation time of the oldest version superseded less than 10 minutes ago, or, when none was, the creation time of the current version. The commits upkeep itself makes count: the version a compaction supersedes is kept for 10 minutes like any other.
+- LanceDB 0.27.2 turns the cutoff into a duration when the call starts and prunes after that call's own compaction, so the cutoff moves forward by the call's run time. The cutoff passed is one minute earlier than the one chosen, to cover it.
+- The run 10 minutes after the last commit removes the versions that aged out after it, so a burst of writes followed by quiet still shrinks.
+- Versions are kept for 10 minutes rather than removed at once because removing all of them through a second handle broke the first one in a test ("Not found" on a data file).
+
+The interval, the retention and the one-minute margin are constants in `store.ts`. A failed run is logged as `indexer: store upkeep failed` and runs again after the next 50 commits, or with the run 10 minutes after the last commit. Closing a store waits for a running upkeep, because closing a LanceDB table while `optimize` runs on it crashed the process (Bun 1.4.4); shutdown therefore waits for it within its 10 s bound.
+
+Known limits:
+
+- A compaction that a concurrent rewrite of rows in the same fragments commits first fails as a commit conflict. The write succeeds and the upkeep run is logged as failed, so a vault rewritten without pause compacts mostly at the run after the last commit.
+- Each run that finds rows outside the vector index adds a delta to that index instead of merging it, and LanceDB 0.27.2 offers no option to merge them from `optimize`. Searches read every delta.
 
 ##### Scenario: One note rewritten many times
 
@@ -529,6 +542,7 @@ Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight 
 | 2026-11-09 | Startup reconciliation: before a vault is ready, rows whose path fails `isIndexablePath` (gone, symlinked, hidden, `node_modules`) are dropped, clearing rows indexed through symlinks by earlier versions and rows orphaned while ob was stopped. | [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-12-16 | Landed: hits carry their stored `headingPath`, `links` and `tags`; a query without a letter or digit gives the full-text arm no hits instead of failing; `fts` makes no embedding call. | [0041](../../changes/0041-search-results.md) |
 | 2026-12-16 | Planned: new Convergence section (content alone decides a reindex, failed paths are retried and counted, a damaged table fails its vault only), store upkeep, time and size limits on embedding calls, one concurrency limit for scan and watcher, complete hit fields, and `fts` without the embedder. | [0038](../../changes/0038-index-convergence.md), [0039](../../changes/0039-store-maintenance.md), [0040](../../changes/0040-bounded-embedding.md), [0041](../../changes/0041-search-results.md) |
+| 2026-12-16 | Store upkeep implemented: compaction and pruning after every 50 commits, after the initial scan and 10 minutes after the last commit, keeping 10 minutes of superseded versions; Design records how the cutoff is chosen, why closing waits for upkeep, and its known limits. | [0039](../../changes/0039-store-maintenance.md) |
 | 2026-12-16 | Planned: no text of a note is left out of its chunks, heading-paths follow heading levels, a split never cuts a character, and stopping during startup is prompt. | [0036](../../changes/0036-chunker-completeness.md), [0037](../../changes/0037-process-lifecycle.md) |
 | 2026-12-15 | Stale text corrected against the code: rows are replaced in one commit, not deleted then inserted; a failed write rejects after three attempts and never fails the vault; hits come in MMR order; no per-arm scores; no phrase queries; the scan does not wait for sync setup; writes await their reindex; the `Indexer` interface lists `dropHidden`. | — |
 | 2026-12-15 | Planned: only canonical paths are indexable, and frontmatter follows the one definition in the REST API spec. | [0025](../../changes/0025-frontmatter-safety.md), [0027](../../changes/0027-single-write-path.md) |

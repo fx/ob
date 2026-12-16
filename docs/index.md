@@ -53,7 +53,7 @@
 | 0036 | [chunker-completeness](changes/0036-chunker-completeness.md) | [vault-indexer](specs/vault-indexer/) | complete | 0025 |
 | 0037 | [process-lifecycle](changes/0037-process-lifecycle.md) | [obsidian-sync](specs/obsidian-sync/) | draft | 0029 |
 | 0038 | [index-convergence](changes/0038-index-convergence.md) | [vault-indexer](specs/vault-indexer/) | draft | 0025 |
-| 0039 | [store-maintenance](changes/0039-store-maintenance.md) | [vault-indexer](specs/vault-indexer/) | draft | — |
+| 0039 | [store-maintenance](changes/0039-store-maintenance.md) | [vault-indexer](specs/vault-indexer/) | complete | — |
 | 0040 | [bounded-embedding](changes/0040-bounded-embedding.md) | [vault-indexer](specs/vault-indexer/) | draft | 0038 |
 | 0041 | [search-results](changes/0041-search-results.md) | [vault-indexer](specs/vault-indexer/) | complete | — |
 | 0042 | [config-strictness](changes/0042-config-strictness.md) | [architecture](specs/architecture/) | complete | — |
