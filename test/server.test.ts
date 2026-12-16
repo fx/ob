@@ -1210,3 +1210,179 @@ describe("cliExit", () => {
     expect(captured).toBe(42);
   });
 });
+
+describe("main — a signal during startup", () => {
+  function startupEnv(): Record<string, string | undefined> {
+    return {
+      OBSIDIAN_AUTH_TOKEN: TOKEN,
+      VAULTS_JSON: VAULTS,
+      HTTP_PORT: "0",
+      HTTP_HOST: "127.0.0.1",
+      LOG_LEVEL: "error",
+      ...tmpEnv(),
+    };
+  }
+
+  function exitWithin(ms: number): {
+    exit: (code: number) => void;
+    code: Promise<number | "none">;
+  } {
+    let exit!: (code: number) => void;
+    const code = new Promise<number | "none">((resolve) => {
+      exit = resolve;
+      setTimeout(() => resolve("none"), ms);
+    });
+    return { exit, code };
+  }
+
+  const refuseToServe: ServeImpl = () => {
+    throw new Error("no port may be opened");
+  };
+
+  test("SIGTERM while the indexer loads stops the supervisor, opens no port and exits 0", async () => {
+    const { exit, code } = exitWithin(5_000);
+    let supervisorStops = 0;
+    let indexerStarted!: () => void;
+    const loading = new Promise<void>((r) => {
+      indexerStarted = r;
+    });
+    const result = main(
+      startupEnv(),
+      exit,
+      silentLogger(),
+      refuseToServe,
+      async () =>
+        fakeSupervisor([], async () => {
+          supervisorStops++;
+        }),
+      () => {
+        indexerStarted();
+        return new Promise<Indexer>(() => undefined);
+      },
+    );
+    await loading;
+    process.emit("SIGTERM");
+    expect(await code).toBe(0);
+    expect(await result).toBeUndefined();
+    expect(supervisorStops).toBe(1);
+  });
+
+  test("an indexer that finishes loading during the stop is stopped too", async () => {
+    const { exit, code } = exitWithin(5_000);
+    let finishLoading!: (idx: Indexer) => void;
+    let indexerStarted!: () => void;
+    const loading = new Promise<void>((r) => {
+      indexerStarted = r;
+    });
+    let releaseSupervisor!: () => void;
+    let indexerStops = 0;
+    const result = main(
+      startupEnv(),
+      exit,
+      silentLogger(),
+      refuseToServe,
+      async () =>
+        fakeSupervisor(
+          [],
+          () =>
+            new Promise<void>((r) => {
+              releaseSupervisor = r;
+            }),
+        ),
+      () => {
+        indexerStarted();
+        return new Promise<Indexer>((r) => {
+          finishLoading = r;
+        });
+      },
+    );
+    await loading;
+    process.emit("SIGINT");
+    await Bun.sleep(1);
+    finishLoading(
+      fakeIndexer([], async () => {
+        indexerStops++;
+      }),
+    );
+    await Bun.sleep(1);
+    releaseSupervisor();
+    expect(await code).toBe(0);
+    expect(await result).toBeUndefined();
+    expect(indexerStops).toBe(1);
+  });
+
+  test("SIGTERM while the supervisor starts stops it once started and never starts the indexer", async () => {
+    const { exit, code } = exitWithin(5_000);
+    let supervisorStops = 0;
+    let indexerStarts = 0;
+    let started!: () => void;
+    const starting = new Promise<void>((r) => {
+      started = r;
+    });
+    let finishStart!: (sup: Supervisor) => void;
+    const result = main(
+      startupEnv(),
+      exit,
+      silentLogger(),
+      refuseToServe,
+      () => {
+        started();
+        return new Promise<Supervisor>((r) => {
+          finishStart = r;
+        });
+      },
+      async () => {
+        indexerStarts++;
+        return readyIndexer();
+      },
+    );
+    await starting;
+    process.emit("SIGTERM");
+    finishStart(
+      fakeSupervisor([], async () => {
+        supervisorStops++;
+      }),
+    );
+    expect(await code).toBe(0);
+    expect(await result).toBeUndefined();
+    expect(supervisorStops).toBe(1);
+    expect(indexerStarts).toBe(0);
+  });
+
+  test("a start that fails after the signal still exits 0", async () => {
+    const { exit, code } = exitWithin(5_000);
+    let started!: () => void;
+    const starting = new Promise<void>((r) => {
+      started = r;
+    });
+    let failStart!: (e: Error) => void;
+    const result = main(startupEnv(), exit, silentLogger(), refuseToServe, () => {
+      started();
+      return new Promise<Supervisor>((_, reject) => {
+        failStart = reject;
+      });
+    });
+    await starting;
+    process.emit("SIGTERM");
+    failStart(new Error("bootstrap failed"));
+    expect(await code).toBe(0);
+    expect(await result).toBeUndefined();
+  });
+
+  test("a failed start removes the signal handlers it installed", async () => {
+    const before = process.listenerCount("SIGTERM");
+    let exitCode: number | undefined;
+    await main(
+      startupEnv(),
+      (c) => {
+        exitCode = c;
+      },
+      silentLogger(),
+      refuseToServe,
+      async () => fakeSupervisor(),
+      async () => readyIndexer(),
+    );
+    expect(exitCode).toBe(1);
+    expect(process.listenerCount("SIGTERM")).toBe(before);
+  });
+});

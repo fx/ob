@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
 
 const SERVER_ENTRY = resolve(import.meta.dir, "..", "src", "server.ts");
 
@@ -97,4 +98,70 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
     await proc.exited;
     expect(proc.exitCode).toBe(78);
   }, 15_000);
+
+  test("SIGTERM while the embedder loads ends every ob child, opens no port and exits 0", async () => {
+    const ob = createScriptedOb();
+    cleanup.push(async () => ob.cleanup());
+    let requested!: () => void;
+    const embedRequested = new Promise<void>((r) => {
+      requested = r;
+    });
+    const embeddings = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => {
+        requested();
+        return new Promise<Response>(() => undefined);
+      },
+    });
+    cleanup.push(async () => {
+      embeddings.stop(true);
+    });
+    const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+    const port = probe.port;
+    probe.stop(true);
+
+    const proc = Bun.spawn(["bun", SERVER_ENTRY], {
+      env: {
+        ...process.env,
+        PATH: `${ob.dir}:${process.env.PATH ?? ""}`,
+        OBSIDIAN_AUTH_TOKEN: "tk",
+        VAULTS_JSON: '[{"name":"entry"}]',
+        HTTP_PORT: String(port),
+        HTTP_HOST: "127.0.0.1",
+        LOG_LEVEL: "info",
+        EMBEDDING_PROVIDER: "openai",
+        EMBEDDING_MODEL: "m",
+        OPENAI_API_KEY: "k",
+        OPENAI_BASE_URL: `http://127.0.0.1:${embeddings.port}`,
+        ...tmpHomeEnv(),
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+      stdin: "ignore",
+    });
+    cleanup.push(async () => {
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+      await proc.exited;
+    });
+    await embedRequested;
+    const deadline = performance.now() + 10_000;
+    while (!ob.invocations().some((i) => i.command === "sync")) {
+      if (performance.now() > deadline) throw new Error("ob sync never started");
+      await Bun.sleep(20);
+    }
+
+    const began = performance.now();
+    proc.kill("SIGTERM");
+    await proc.exited;
+    expect(performance.now() - began).toBeLessThan(10_000);
+    expect(proc.signalCode).toBeNull();
+    expect(proc.exitCode).toBe(0);
+    for (const pid of ob.pids()) expect(processAlive(pid)).toBe(false);
+    const connected = await fetch(`http://127.0.0.1:${port}/healthz`).then(
+      () => true,
+      () => false,
+    );
+    expect(connected).toBe(false);
+  }, 30_000);
 });

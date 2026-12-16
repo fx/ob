@@ -194,6 +194,38 @@ export async function main(
     logger.warn("unknown environment variable ignored", { variable });
   }
 
+  const startup = new AbortController();
+  let running: RunningServer | undefined;
+  let stoppedDuringStartup!: () => void;
+  const startupStopped = new Promise<void>((resolve) => {
+    stoppedDuringStartup = resolve;
+  });
+  const disposeSignals = installSignalHandlers((): Promise<void> => {
+    if (running !== undefined) return running.shutdown();
+    startup.abort();
+    return startupStopped;
+  }, exit);
+  const aborted = new Promise<"aborted">((resolve) => {
+    startup.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+  });
+  const fail = (code: number): undefined => {
+    if (startup.signal.aborted) {
+      logger.info("stopped during startup");
+      stoppedDuringStartup();
+      return undefined;
+    }
+    disposeSignals();
+    exit(code);
+    return undefined;
+  };
+  const cleanup = async (stops: Promise<unknown>[]): Promise<void> => {
+    await withTimeout(
+      Promise.allSettled(stops),
+      cleanupTimeoutMs,
+      "startup cleanup did not resolve within timeout",
+    ).catch(() => undefined);
+  };
+
   let supervisor: Supervisor;
   try {
     const supDeps: Parameters<typeof startSupervisor>[1] = { logger };
@@ -207,47 +239,54 @@ export async function main(
   } catch (e) {
     if (e instanceof AuthMissingError) {
       logger.error("auth bootstrap failed", { error: e.message });
-      exit(e.exitCode);
-      return undefined;
+      return fail(e.exitCode);
     }
     logger.error("supervisor failed to start", {
       error: e instanceof Error ? e.message : String(e),
     });
-    exit(1);
-    return undefined;
+    return fail(1);
   }
 
-  let indexer: Indexer;
-  try {
-    indexer = await startIndexerImpl(cfg, { logger });
-  } catch (e) {
+  if (startup.signal.aborted) {
+    await cleanup([supervisor.stop()]);
+    return fail(0);
+  }
+
+  const indexerStart = startIndexerImpl(cfg, { logger });
+  const started = await Promise.race([
+    indexerStart.then(
+      (indexer) => ({ indexer }),
+      (error: unknown) => ({ error }),
+    ),
+    aborted,
+  ]);
+  if (started === "aborted") {
+    const supervisorStopped = supervisor.stop();
+    await cleanup([
+      supervisorStopped,
+      Promise.race([indexerStart.then((idx) => idx.stop()), supervisorStopped]),
+    ]);
+    return fail(0);
+  }
+  if ("error" in started) {
+    const e = started.error;
     if (e instanceof StoreDimensionMismatchError) {
       logger.error("indexer dimension mismatch", {
         error: e.message,
         tableDim: e.tableDim,
         providerDim: e.providerDim,
       });
-      await withTimeout(
-        supervisor.stop().catch(() => undefined),
-        cleanupTimeoutMs,
-        "supervisor.stop did not resolve within timeout",
-      ).catch(() => undefined);
-      exit(78);
-      return undefined;
+      await cleanup([supervisor.stop()]);
+      return fail(78);
     }
     logger.error("indexer failed to start", {
       error: e instanceof Error ? e.message : String(e),
     });
-    await withTimeout(
-      supervisor.stop().catch(() => undefined),
-      cleanupTimeoutMs,
-      "supervisor.stop did not resolve within timeout",
-    ).catch(() => undefined);
-    exit(1);
-    return undefined;
+    await cleanup([supervisor.stop()]);
+    return fail(1);
   }
+  const indexer = started.indexer;
 
-  let running: RunningServer;
   try {
     const startOpts: StartOptions =
       serveImpl !== undefined
@@ -258,15 +297,9 @@ export async function main(
     logger.error("failed to start http listener", {
       error: e instanceof Error ? e.message : String(e),
     });
-    await withTimeout(
-      Promise.allSettled([supervisor.stop(), indexer.stop()]),
-      cleanupTimeoutMs,
-      "startup cleanup did not resolve within timeout",
-    ).catch(() => undefined);
-    exit(1);
-    return undefined;
+    await cleanup([supervisor.stop(), indexer.stop()]);
+    return fail(1);
   }
-  installSignalHandlers(running.shutdown, exit);
   return running;
 }
 
