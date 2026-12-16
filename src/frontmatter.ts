@@ -108,7 +108,13 @@ function loadMapping(yaml: string): Record<string, unknown> | null {
   if (yaml.split("\n").every((line) => BLANK_OR_COMMENT.test(line))) return {};
   try {
     const doc: unknown = safeLoad(yaml, { listener: aliasCounter() });
-    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
+    if (
+      doc === null ||
+      typeof doc !== "object" ||
+      Object.getPrototypeOf(doc) !== Object.prototype
+    ) {
+      return null;
+    }
     return normalize(doc, new Set()) as Record<string, unknown>;
   } catch {
     return null;
