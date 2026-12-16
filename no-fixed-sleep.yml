@@ -3,43 +3,106 @@ language: TypeScript
 severity: error
 message: A test waits for a condition, not for a time. Use waitFor, nextMacrotask, simulatedLatency, quietPeriod or heartbeat from test/helpers/wait.ts. See docs/specs/architecture/index.md#test-trustworthiness
 utils:
-  zero-delay-call:
+  timer-zero-delay-call:
+    all:
+      - kind: call_expression
+      - has:
+          field: arguments
+          any:
+            - not:
+                has:
+                  nthChild: 2
+            - has:
+                nthChild: 2
+                regex: ^0$
+  bun-zero-delay-call:
+    all:
+      - kind: call_expression
+      - has:
+          field: arguments
+          all:
+            - has:
+                nthChild: 1
+                regex: ^0$
+            - not:
+                has:
+                  nthChild: 2
+  timer-callee-of-zero-delay:
     any:
-      - pattern: setTimeout($CB)
-      - pattern: setTimeout($CB, 0)
-      - pattern: setTimeout($CB, 0, $$$REST)
-      - pattern: setInterval($CB)
-      - pattern: setInterval($CB, 0)
-      - pattern: setInterval($CB, 0, $$$REST)
-      - pattern: $OBJ.setTimeout($CB)
-      - pattern: $OBJ.setTimeout($CB, 0)
-      - pattern: $OBJ.setTimeout($CB, 0, $$$REST)
-      - pattern: $OBJ.setInterval($CB)
-      - pattern: $OBJ.setInterval($CB, 0)
-      - pattern: $OBJ.setInterval($CB, 0, $$$REST)
+      - inside:
+          field: function
+          matches: timer-zero-delay-call
+      - inside:
+          kind: member_expression
+          field: property
+          inside:
+            field: function
+            matches: timer-zero-delay-call
+      - inside:
+          kind: subscript_expression
+          field: index
+          inside:
+            field: function
+            matches: timer-zero-delay-call
+  readable-literal:
+    any:
+      - all:
+          - kind: string
+          - not:
+              has:
+                kind: escape_sequence
+      - all:
+          - kind: template_string
+          - not:
+              has:
+                any:
+                  - kind: template_substitution
+                  - kind: escape_sequence
   unreadable-key:
     any:
       - all:
           - kind: computed_property_name
           - not:
               has:
-                any:
-                  - all:
-                      - kind: string
-                      - not:
-                          has:
-                            kind: escape_sequence
-                  - all:
-                      - kind: template_string
-                      - not:
-                          has:
-                            any:
-                              - kind: template_substitution
-                              - kind: escape_sequence
+                matches: readable-literal
       - all:
           - kind: string
           - has:
               kind: escape_sequence
+  timer-name-literal:
+    all:
+      - matches: readable-literal
+      - regex: ^["'`](setTimeout|setInterval)["'`]$
+  sleep-name-literal:
+    all:
+      - matches: readable-literal
+      - regex: ^["'`](sleep|sleepSync)["'`]$
+  timers-module:
+    regex: ^["'`](node:)?timers(/promises)?["'`]$
+  bun-source:
+    any:
+      - inside:
+          kind: variable_declarator
+          has:
+            field: value
+            regex: ^Bun$
+      - inside:
+          kind: assignment_expression
+          has:
+            field: right
+            regex: ^Bun$
+  global-source:
+    any:
+      - inside:
+          kind: variable_declarator
+          has:
+            field: value
+            regex: ^(globalThis|global|window|self)$
+      - inside:
+          kind: assignment_expression
+          has:
+            field: right
+            regex: ^(globalThis|global|window|self)$
 rule:
   any:
     - all:
@@ -48,41 +111,78 @@ rule:
             - kind: property_identifier
             - kind: shorthand_property_identifier
             - kind: shorthand_property_identifier_pattern
-            - kind: string_fragment
         - regex: ^(setTimeout|setInterval)$
         - not:
             any:
-              - inside:
-                  matches: zero-delay-call
-              - inside:
-                  kind: member_expression
-                  inside:
-                    matches: zero-delay-call
+              - matches: timer-callee-of-zero-delay
               - inside:
                   kind: type_query
                   stopBy: end
     - all:
+        - matches: timer-name-literal
         - any:
-            - pattern: Bun.sleep
-            - pattern: Bun.sleepSync
-            - pattern: Bun["sleep"]
-            - pattern: Bun["sleepSync"]
+            - inside:
+                kind: subscript_expression
+                field: index
+            - inside:
+                kind: pair_pattern
+                field: key
+            - inside:
+                kind: computed_property_name
+                inside:
+                  kind: pair_pattern
+                  field: key
+            - inside:
+                kind: import_specifier
+            - inside:
+                kind: export_specifier
+        - not:
+            matches: timer-callee-of-zero-delay
+    - all:
+        - kind: subscript_expression
+        - not:
+            has:
+              field: index
+              matches: readable-literal
+        - any:
+            - all:
+                - has:
+                    field: object
+                    regex: ^Bun$
+                - not:
+                    inside:
+                      field: function
+                      matches: bun-zero-delay-call
+            - all:
+                - has:
+                    field: object
+                    regex: ^(globalThis|global|window|self)$
+                - not:
+                    inside:
+                      field: function
+                      matches: timer-zero-delay-call
+    - all:
+        - any:
+            - all:
+                - kind: member_expression
+                - has:
+                    field: property
+                    regex: ^(sleep|sleepSync)$
+            - all:
+                - kind: subscript_expression
+                - has:
+                    field: index
+                    matches: sleep-name-literal
+        - has:
+            field: object
+            regex: ^Bun$
         - not:
             inside:
-              pattern: $F(0)
+              field: function
+              matches: bun-zero-delay-call
     - all:
         - kind: object_pattern
-        - any:
-            - inside:
-                kind: variable_declarator
-                has:
-                  field: value
-                  regex: ^Bun$
-            - inside:
-                kind: assignment_expression
-                has:
-                  field: right
-                  regex: ^Bun$
+        - matches: bun-source
         - has:
             any:
               - kind: shorthand_property_identifier_pattern
@@ -95,22 +195,15 @@ rule:
                 has:
                   field: key
                   any:
-                    - regex: ^\[?\s*["'`]?(sleep|sleepSync)["'`]?\s*\]?$
+                    - regex: ^(sleep|sleepSync)$
+                    - matches: sleep-name-literal
+                    - has:
+                        matches: sleep-name-literal
                     - matches: unreadable-key
               - kind: rest_pattern
     - all:
         - kind: object_pattern
-        - any:
-            - inside:
-                kind: variable_declarator
-                has:
-                  field: value
-                  regex: ^(globalThis|global|window|self)$
-            - inside:
-                kind: assignment_expression
-                has:
-                  field: right
-                  regex: ^(globalThis|global|window|self)$
+        - matches: global-source
         - has:
             kind: pair_pattern
             has:
@@ -120,7 +213,7 @@ rule:
         - kind: import_statement
         - has:
             field: source
-            regex: ^["'](node:)?timers(/promises)?["']$
+            matches: timers-module
         - has:
             kind: import_clause
             has:
@@ -139,12 +232,27 @@ rule:
         - kind: export_statement
         - has:
             field: source
-            regex: ^["'](node:)?timers(/promises)?["']$
-    - pattern: import("node:timers")
-    - pattern: import("timers")
-    - pattern: import("node:timers/promises")
-    - pattern: import("timers/promises")
-    - pattern: require("node:timers")
-    - pattern: require("timers")
-    - pattern: require("node:timers/promises")
-    - pattern: require("timers/promises")
+            matches: timers-module
+        - any:
+            - not:
+                has:
+                  kind: export_clause
+            - has:
+                kind: export_clause
+                has:
+                  kind: export_specifier
+                  has:
+                    field: name
+                    any:
+                      - regex: ^["']?(scheduler|promises)["']?$
+                      - matches: unreadable-key
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            regex: ^(require|import)$
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              matches: timers-module
