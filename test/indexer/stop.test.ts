@@ -137,10 +137,12 @@ test("a start that fails on a later vault rolls back the others without starting
       openStore: async (c, vault, dim) => {
         if (vault.slug === "w") throw new StoreDimensionMismatchError(8, 4);
         const store = await open(c, vault, dim);
+        let listings = 0;
         return {
           ...store,
           fingerprints: async () => {
-            events.push("sweep");
+            listings++;
+            events.push(listings === 1 ? "hydrate" : "sweep");
             await Bun.sleep(20);
             return store.fingerprints();
           },
@@ -161,7 +163,7 @@ test("a start that fails on a later vault rolls back the others without starting
   expect(await failure).toBe(new StoreDimensionMismatchError(8, 4).message);
   await Bun.sleep(50);
   expect(scans).toBe(0);
-  expect(events).toEqual(["sweep", "close"]);
+  expect(events).toEqual(["hydrate", "close"]);
 }, 20_000);
 
 test("rollback waits for a vault's startup work before closing its store", async () => {
@@ -190,13 +192,16 @@ test("rollback waits for a vault's startup work before closing its store", async
           throw new StoreDimensionMismatchError(8, 4);
         }
         const store = await open(c, vault, dim);
+        let listings = 0;
         return {
           ...store,
           fingerprints: async () => {
-            events.push("sweep");
-            sweeping();
+            listings++;
+            const step = listings === 1 ? "hydrate" : "sweep";
+            events.push(step);
+            if (step === "sweep") sweeping();
             await Bun.sleep(50);
-            events.push("sweep done");
+            events.push(`${step} done`);
             return store.fingerprints();
           },
           close: async (): Promise<void> => {
@@ -209,7 +214,7 @@ test("rollback waits for a vault's startup work before closing its store", async
     }),
   );
   expect(await failure).toBe(new StoreDimensionMismatchError(8, 4).message);
-  expect(events).toEqual(["sweep", "sweep done", "sweep", "sweep done", "close"]);
+  expect(events).toEqual(["hydrate", "hydrate done", "sweep", "sweep done", "close"]);
 }, 20_000);
 
 async function indexerFailure(start: Promise<unknown>): Promise<string> {
