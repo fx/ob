@@ -248,6 +248,34 @@ describe("reconcileStore", () => {
     expect(await rowCount(dataDir, "v")).toBe(1);
   });
 
+  test("a configured table whose schema cannot be read is left to its vault's open", async () => {
+    const dataDir = tmpDataDir("schema-unreadable");
+    await reconcileStore({ ...base, slugs: ["v", "w"], dataDir });
+    await seedTable(dataDir, "v", 4);
+    await seedTable(dataDir, "w", 4);
+    const connect = (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () => db.tableNames(),
+        dropTable: (name: string) => db.dropTable(name),
+        close: () => db.close(),
+        openTable: async (name: string) => {
+          const table = await db.openTable(name);
+          if (name !== "v") return table;
+          return {
+            schema: () => Promise.reject(new Error("schema unreadable")),
+            close: () => table.close(),
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+    await reconcileStore({ ...base, slugs: ["v", "w"], dataDir, connect });
+    expect(await tableNames(dataDir)).toEqual(["v", "w"]);
+    await expect(
+      reconcileStore({ ...base, dim: 8, slugs: ["v", "w"], dataDir, connect }),
+    ).rejects.toBeInstanceOf(StoreDimensionMismatchError);
+  });
+
   test("a missing record checks a table with no vector column as a mismatch", async () => {
     const dataDir = tmpDataDir("adopt-novector");
     const db = await lancedb.connect(join(dataDir, "lancedb"));

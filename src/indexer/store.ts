@@ -785,12 +785,15 @@ async function assertTableDim(db: lancedb.Connection, slug: string, dim: number)
   } catch {
     return;
   }
+  let tableDim: number | null;
   try {
-    const tableDim = getTableDim(await table.schema());
-    if (tableDim !== dim) throw new StoreDimensionMismatchError(tableDim ?? 0, dim);
+    tableDim = getTableDim(await table.schema());
+  } catch {
+    return;
   } finally {
     table.close();
   }
+  if (tableDim !== dim) throw new StoreDimensionMismatchError(tableDim ?? 0, dim);
 }
 
 export async function reconcileStore(opts: ReconcileStoreOptions): Promise<void> {
