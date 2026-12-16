@@ -3,13 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
-import type { Indexer, SearchHit } from "../src/indexer/index.ts";
+import { buildHashEmbedder } from "../src/embeddings/fake.ts";
+import type { Embedder } from "../src/embeddings/index.ts";
+import { type Indexer, type SearchHit, startIndexer } from "../src/indexer/index.ts";
 import { createLogger } from "../src/log.ts";
 import { MCP_SSE_KEEP_ALIVE_MS } from "../src/mcp/index.ts";
 import type { Supervisor } from "../src/obsidian/index.ts";
 import {
   HTTP_IDLE_TIMEOUT_S,
   SHUTDOWN_TIMEOUT_MS,
+  type ServeImpl,
   installSignalHandlers,
   startServer,
 } from "../src/server.ts";
@@ -177,5 +180,128 @@ describe("listener lifecycle", () => {
     expect(((await res.json()) as { indexed: boolean }).indexed).toBe(true);
     await shutdown;
     expect(shutdownDone).toBe(true);
+  });
+
+  test("shutdown with a REST write still embedding its note lets the reindex finish", async () => {
+    const cfg = config();
+    const hash = buildHashEmbedder(8);
+    let held = false;
+    let entered = (): void => undefined;
+    let release = (): void => undefined;
+    const embedding = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const embedder: Embedder = {
+      dim: hash.dim,
+      embed: async (texts: string[]): Promise<Float32Array[]> => {
+        if (held) {
+          entered();
+          await gate;
+        }
+        return hash.embed(texts);
+      },
+    };
+    const realIndexer = await startIndexer(cfg, { logger, embedder });
+    held = true;
+    const running = startServer({ config: cfg, supervisor, indexer: realIndexer, logger });
+    const write = fetch(`http://127.0.0.1:${running.server.port}/v1/vaults/v/files/note.md`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: "# Title\n\nbody text" }),
+    });
+    await embedding;
+    const shutdown = running.shutdown();
+    release();
+    const res = await write;
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { indexed: boolean }).indexed).toBe(true);
+    await shutdown;
+  });
+
+  function stubServe(stop: () => Promise<void>): ServeImpl {
+    return () => ({ port: 1, hostname: "stub", stop }) as unknown as ReturnType<typeof Bun.serve>;
+  }
+
+  test("the indexer stops only after the listener has drained; the supervisor does not wait", async () => {
+    let drain = (): void => undefined;
+    const draining = new Promise<void>((resolve) => {
+      drain = resolve;
+    });
+    const stopped: string[] = [];
+    const running = startServer({
+      config: config(),
+      supervisor: {
+        ...supervisor,
+        stop: async (): Promise<void> => {
+          stopped.push("supervisor");
+        },
+      },
+      indexer: {
+        ...indexer(),
+        stop: async (): Promise<void> => {
+          stopped.push("indexer");
+        },
+      },
+      logger,
+      serveImpl: stubServe(() => draining),
+    });
+    const shutdown = running.shutdown();
+    await Bun.sleep(0);
+    expect(stopped).toEqual(["supervisor"]);
+    drain();
+    await shutdown;
+    expect(stopped).toEqual(["supervisor", "indexer"]);
+  });
+
+  test("the indexer still stops when the listener never drains, and shutdown keeps its budget", async () => {
+    let indexerStopped = false;
+    const running = startServer({
+      config: config(),
+      supervisor,
+      indexer: {
+        ...indexer(),
+        stop: async (): Promise<void> => {
+          indexerStopped = true;
+        },
+      },
+      logger,
+      serveImpl: stubServe(() => new Promise<void>(() => undefined)),
+      shutdownTimeoutMs: 100,
+    });
+    let error: unknown;
+    try {
+      await running.shutdown();
+    } catch (e) {
+      error = e;
+    }
+    expect((error as Error).message).toBe("shutdown did not resolve within timeout");
+    expect(indexerStopped).toBe(true);
+  });
+
+  test("the indexer still stops when the listener fails to drain", async () => {
+    let indexerStopped = false;
+    const running = startServer({
+      config: config(),
+      supervisor,
+      indexer: {
+        ...indexer(),
+        stop: async (): Promise<void> => {
+          indexerStopped = true;
+        },
+      },
+      logger,
+      serveImpl: stubServe(() => Promise.reject(new Error("drain failed"))),
+    });
+    let error: unknown;
+    try {
+      await running.shutdown();
+    } catch (e) {
+      error = e;
+    }
+    expect((error as Error).message).toBe("drain failed");
+    expect(indexerStopped).toBe(true);
   });
 });

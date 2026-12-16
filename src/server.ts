@@ -37,6 +37,7 @@ export interface StartOptions {
   readonly serveImpl?: ServeImpl;
   readonly idleTimeoutS?: number;
   readonly mcpKeepAliveMs?: number;
+  readonly shutdownTimeoutMs?: number;
 }
 
 export function startServer(opts: StartOptions): RunningServer {
@@ -63,16 +64,26 @@ export function startServer(opts: StartOptions): RunningServer {
   });
 
   let shutdownPromise: Promise<void> | undefined;
+  const shutdownTimeoutMs = opts.shutdownTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
 
   const shutdown = (): Promise<void> => {
     if (shutdownPromise !== undefined) return shutdownPromise;
     log.info("server shutting down");
     const attempt = withTimeout(
       (async (): Promise<void> => {
+        const drained = http.close().then(() => server.stop());
+        const drainedOrLate = withTimeout(
+          drained,
+          shutdownTimeoutMs / 2,
+          "listener did not drain within half the shutdown timeout",
+        ).then(
+          () => undefined,
+          () => undefined,
+        );
         const results = await Promise.allSettled([
-          http.close().then(() => server.stop()),
+          drained,
           opts.supervisor.stop(),
-          opts.indexer.stop(),
+          drainedOrLate.then(() => opts.indexer.stop()),
         ]);
         const errors: unknown[] = [];
         for (const r of results) {
@@ -83,7 +94,7 @@ export function startServer(opts: StartOptions): RunningServer {
           throw new AggregateError(errors as Error[], "shutdown failures");
         }
       })(),
-      SHUTDOWN_TIMEOUT_MS,
+      shutdownTimeoutMs,
       "shutdown did not resolve within timeout",
     ).then(
       () => {
