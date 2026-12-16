@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, posix, relative, sep } from "node:path";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { parseSync } from "oxc-parser";
 
 export interface ImportViolation {
@@ -33,28 +33,48 @@ function stringLiteral(node: unknown): string | null {
   return null;
 }
 
-function isImportMetaUrl(node: unknown): boolean {
+function isImportMeta(node: unknown): boolean {
   return (
     isNode(node) &&
-    node.type === "MemberExpression" &&
-    isNode(node.object) &&
-    node.object.type === "MetaProperty" &&
-    isNode(node.object.meta) &&
-    node.object.meta.name === "import" &&
+    node.type === "MetaProperty" &&
+    isNode(node.meta) &&
+    node.meta.name === "import" &&
     isNode(node.property) &&
-    node.property.name === "url"
+    node.property.name === "meta"
   );
 }
 
-function isImportMetaResolve(node: unknown): boolean {
+function staticKey(member: Node): string | null {
+  const key = member.property;
+  if (!isNode(key)) return null;
+  if (member.computed !== true) return typeof key.name === "string" ? key.name : null;
+  const literal = stringLiteral(key);
+  if (literal !== null) return literal;
+  if (
+    key.type === "TemplateLiteral" &&
+    Array.isArray(key.expressions) &&
+    key.expressions.length === 0 &&
+    Array.isArray(key.quasis) &&
+    key.quasis.length === 1
+  ) {
+    const quasi: unknown = key.quasis[0];
+    const value = isNode(quasi) && isNode(quasi.value) ? quasi.value.cooked : null;
+    return typeof value === "string" ? value : null;
+  }
+  return null;
+}
+
+function isImportMetaMember(node: unknown, name: string): boolean {
   return (
     isNode(node) &&
     node.type === "MemberExpression" &&
-    isNode(node.object) &&
-    node.object.type === "MetaProperty" &&
-    isNode(node.property) &&
-    node.property.name === "resolve"
+    isImportMeta(node.object) &&
+    staticKey(node) === name
   );
+}
+
+function isImportMetaUrl(node: unknown): boolean {
+  return isImportMetaMember(node, "url");
 }
 
 function isRequire(node: unknown): boolean {
@@ -167,11 +187,12 @@ function moduleUrl(node: unknown, urls: ReadonlySet<string>): boolean {
 interface Reference {
   readonly node: unknown;
   readonly at: number;
-  readonly kind: "module" | "url" | "worker";
+  readonly kind: "module" | "url" | "worker" | "meta";
 }
 
 function references(program: unknown): Reference[] {
   const found: Reference[] = [];
+  const placed = new Set<Node>();
   const at = (n: Node): number => (typeof n.start === "number" ? n.start : 0);
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -194,9 +215,20 @@ function references(program: unknown): Reference[] {
       case "TSExternalModuleReference":
         found.push({ node: value.expression, at: at(value), kind: "module" });
         break;
+      case "MemberExpression":
+        if (isImportMeta(value.object)) {
+          if (isNode(value.object)) placed.add(value.object);
+          if (staticKey(value) === null) found.push({ node: value, at: at(value), kind: "meta" });
+        }
+        break;
+      case "MetaProperty":
+        if (isImportMeta(value) && !placed.has(value)) {
+          found.push({ node: value, at: at(value), kind: "meta" });
+        }
+        break;
       case "CallExpression": {
         const args = Array.isArray(value.arguments) ? value.arguments : [];
-        if (isRequire(value.callee) || isImportMetaResolve(value.callee)) {
+        if (isRequire(value.callee) || isImportMetaMember(value.callee, "resolve")) {
           found.push({ node: args[0], at: at(value), kind: "module" });
         }
         break;
@@ -255,8 +287,15 @@ function resolveUrl(root: string, file: string, spelled: string): string | null 
   return existsSync(abs) ? abs : null;
 }
 
+export function isResolvedFile(
+  resolved: string,
+  paths: { isAbsolute(path: string): boolean } = { isAbsolute },
+): boolean {
+  return paths.isAbsolute(resolved);
+}
+
 function classify(root: string, file: string, resolved: string): string | null {
-  if (!resolved.startsWith("/")) return null;
+  if (!isResolvedFile(resolved)) return null;
   const real = relative(realpathSync(root), realpathSync(resolved)).split(sep).join("/");
   const owner = owningPackage(real);
   if (owner !== null) return packageRule(file, owner);
@@ -300,6 +339,11 @@ function judge(
 ): string | null {
   const specifier = stringLiteral(ref.node);
   const inSrc = file.startsWith("src/");
+  if (ref.kind === "meta") {
+    return inSrc
+      ? "import.meta in src/ is read only through a static property, such as import.meta.url"
+      : null;
+  }
   if (ref.kind === "worker") {
     return inSrc && !moduleUrl(ref.node, urls)
       ? "a worker in src/ is started from new URL(..., import.meta.url), inline or through a module-level const bound to one"

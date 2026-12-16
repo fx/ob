@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { checkImports } from "./check-imports.ts";
+import { join, posix, resolve, win32 } from "node:path";
+import { checkImports, isResolvedFile } from "./check-imports.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const SCRIPT = resolve(import.meta.dir, "check-imports.ts");
@@ -90,6 +90,7 @@ const FRONTMATTER = "is used only in src/frontmatter.ts";
 const LITERAL = "must be a plain string literal";
 const STATIC = "cannot be resolved statically";
 const WORKER = "a worker in src/ is started from new URL(..., import.meta.url)";
+const META = "import.meta in src/ is read only through a static property";
 const VAULT = "src/vault/move.ts";
 const TOOL = "src/mcp/tools/move.ts";
 
@@ -128,6 +129,48 @@ const REJECTED: readonly (readonly [string, string, string, string])[] = [
   ["import equals require", VAULT, 'import m = require("../mcp");\nexport const n = m;', CORE],
   ["require", VAULT, 'export const m = require("../mcp/index.ts");', CORE],
   ["import.meta.resolve", VAULT, 'export const m = import.meta.resolve("../mcp/index.ts");', CORE],
+  [
+    "import.meta resolve by a string key",
+    VAULT,
+    'export const m = import.meta["resolve"]("../mcp/index.ts");',
+    CORE,
+  ],
+  [
+    "import.meta resolve by a template key",
+    VAULT,
+    'export const m = import.meta[`resolve`]("../mcp/index.ts");',
+    CORE,
+  ],
+  [
+    "module URL from import.meta by a string key",
+    VAULT,
+    'export const u = new URL("../mcp/index.ts", import.meta["url"]);',
+    CORE,
+  ],
+  [
+    "module URL from import.meta by a template key",
+    VAULT,
+    'export const u = new URL("../mcp/index.ts", import.meta[`url`]);',
+    CORE,
+  ],
+  [
+    "import.meta by a variable key",
+    VAULT,
+    'const k = "resolve";\nexport const m = import.meta[k]("../mcp/index.ts");',
+    META,
+  ],
+  [
+    "import.meta by a template key with a value",
+    VAULT,
+    'const k = "solve";\nexport const m = import.meta[`re${k}`]("../mcp/index.ts");',
+    META,
+  ],
+  [
+    "import.meta held in a variable",
+    VAULT,
+    'const meta = import.meta;\nexport const m = meta.resolve("../mcp/index.ts");',
+    META,
+  ],
   ["module URL", VAULT, 'export const u = new URL("../mcp/index.ts", import.meta.url);', CORE],
   ["module URL to a folder", VAULT, 'export const u = new URL("../http", import.meta.url);', CORE],
   [
@@ -245,6 +288,28 @@ const REJECTED: readonly (readonly [string, string, string, string])[] = [
 ];
 
 const ALLOWED: readonly (readonly [string, string, string])[] = [
+  [
+    "new.target.resolve is no module reference",
+    VAULT,
+    'export function F(this: unknown): unknown {\n  return new.target.resolve("../mcp/index.ts");\n}',
+  ],
+  ["import.meta.main", VAULT, "export const main = import.meta.main;"],
+  ["import.meta by a string key", VAULT, 'export const dir = import.meta["dir"];'],
+  [
+    "import.meta resolve by a string key in its own folder",
+    VAULT,
+    'export const f = import.meta["resolve"]("./files.ts");',
+  ],
+  [
+    "worker from a module URL keyed by a string",
+    VAULT,
+    'export const w = new Worker(new URL("./grepWorker.ts", import.meta["url"]));',
+  ],
+  [
+    "import.meta held in a variable in a test",
+    "test/move.test.ts",
+    "export const meta = import.meta;",
+  ],
   [".js naming a .ts file in its own folder", VAULT, 'import { v } from "./files.js";'],
   ["folder whose package.json main stays in it", VAULT, 'import { o } from "./own";'],
   ["package whose exports entry is its own file", VAULT, 'import { p } from "plain-entry";'],
@@ -326,6 +391,15 @@ describe("check-imports allows what the rules permit", () => {
       expect(check(file, source)).toEqual([]);
     });
   }
+});
+
+test("a resolved file is told from a builtin on POSIX and Windows paths", () => {
+  expect(isResolvedFile("/repo/src/mcp/index.ts", posix)).toBe(true);
+  expect(isResolvedFile("node:fs", posix)).toBe(false);
+  expect(isResolvedFile("C:\\repo\\src\\mcp\\index.ts", win32)).toBe(true);
+  expect(isResolvedFile("\\\\server\\share\\src\\mcp\\index.ts", win32)).toBe(true);
+  expect(isResolvedFile("node:fs", win32)).toBe(false);
+  expect(isResolvedFile("bun:test", win32)).toBe(false);
 });
 
 test("a parse error is reported rather than passed", () => {
