@@ -25,6 +25,7 @@ interface Scoped {
   readonly fx: VaultFixture;
   readonly out: string;
   readonly swap: () => void;
+  readonly swapped: () => boolean;
   readonly deps: (site?: GuardSite) => VaultServiceDeps;
 }
 
@@ -63,7 +64,7 @@ function scoped(): Scoped {
       },
     },
   });
-  return { fx, out, swap, deps };
+  return { fx, out, swap, swapped: () => swapped, deps };
 }
 
 async function refused(run: () => Promise<unknown>): Promise<unknown> {
@@ -119,9 +120,10 @@ describe("a scoped operation checks every ancestor up to the vault root, not the
   ];
   for (const [name, site, op] of mutating) {
     test(`${name}: an ancestor swapped after the scope check is refused and nothing outside changes`, async () => {
-      const { fx, out, deps } = scoped();
+      const { fx, out, deps, swapped } = scoped();
       const before = tree(out);
       const err = await refused(() => op(deps(site), fx.slug));
+      expect({ name, swapped: swapped() }).toEqual({ name, swapped: true });
       expect({ name, refused: causeOf(err) instanceof InvalidPathError }).toEqual({
         name,
         refused: true,
@@ -150,7 +152,13 @@ describe("a scoped operation checks every ancestor up to the vault root, not the
     const { fx, swap, deps } = scoped();
     swap();
     const r = await grep(deps(), fx.slug, { pattern: "OUTSIDE" });
-    expect(r).toMatchObject({ matches: [], filesScanned: 0, filesSkipped: 0 });
+    expect(r).toEqual({
+      matches: [],
+      truncated: false,
+      reason: null,
+      filesScanned: 0,
+      filesSkipped: 0,
+    });
   });
 
   test("a walk stops descending once an ancestor above the scope is swapped", async () => {
