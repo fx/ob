@@ -733,3 +733,29 @@ function gateOpened(): { readonly wait: Promise<void>; open(): void } {
   });
   return { wait, open };
 }
+
+describe("values a vector or a limit cannot take", () => {
+  test("a component too large for a 32-bit float is an EmbedderError", async () => {
+    const e = buildOpenAIEmbedder(
+      { apiKey: "k", model: "m" },
+      { fetch: async () => jsonOk([[1e39, 0.5]]), sleep: async () => undefined },
+    );
+    const error = await failure(e.embed(["x"]));
+    expect(error).toBeInstanceOf(EmbedderError);
+    expect(error.message).toBe(
+      "OpenAI embeddings response had a vector component that is not a finite 32-bit float",
+    );
+    expect(e.dim).toBe(0);
+  });
+
+  test("a time limit that is not a positive number is refused before any request", () => {
+    for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        buildOpenAIEmbedder(
+          { apiKey: "k", model: "m" },
+          { timeoutMs, fetch: async () => jsonOk([]) },
+        ),
+      ).toThrow(RangeError);
+    }
+  });
+});

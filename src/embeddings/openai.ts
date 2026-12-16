@@ -101,6 +101,11 @@ export function parseEmbeddingReply(body: string, inputs: number, dim: number): 
       `OpenAI embeddings response had vectors of lengths ${Array.from(new Set(out.map((v) => v.length))).join(", ")}, expected ${expected === 0 ? "a positive length" : expected}`,
     );
   }
+  if (out.some((v) => v.some((x) => !Number.isFinite(x)))) {
+    throw new EmbedderError(
+      "OpenAI embeddings response had a vector component that is not a finite 32-bit float",
+    );
+  }
   return out;
 }
 
@@ -112,6 +117,9 @@ export function buildOpenAIEmbedder(input: OpenAIEmbedderInput, deps: OpenAIDeps
   const fetchImpl = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? defaultSleep;
   const timeoutMs = deps.timeoutMs ?? OPENAI_REQUEST_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError(`OpenAI request time limit must be a positive number, got ${timeoutMs}`);
+  }
   const baseUrl = (input.baseUrl ?? "https://api.openai.com").replace(/\/+$/, "");
   const url = `${baseUrl}/v1/embeddings`;
 
