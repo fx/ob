@@ -1,6 +1,6 @@
-import grayMatter from "gray-matter";
 import type { Context, Hono } from "hono";
 import { InvalidBodyError, UnsupportedMediaTypeError } from "../../errors.ts";
+import { parseNote } from "../../frontmatter.ts";
 import { AppendBody, PatchFileBody, PutMarkdownBody } from "../../schemas/index.ts";
 import { isMarkdownPath, isPdfPath } from "../../vault/contentType.ts";
 import { appendFile, patchFile, readFile, writeFile } from "../../vault/files.ts";
@@ -17,15 +17,6 @@ async function readBodyBytes(c: Context): Promise<Uint8Array> {
 function isJsonContentType(c: Context): boolean {
   const ct = c.req.header("content-type") ?? "";
   return ct.toLowerCase().includes("application/json");
-}
-
-function frontmatterToObject(fm: unknown): Record<string, unknown> {
-  if (fm === null || typeof fm !== "object" || Array.isArray(fm)) return {};
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(fm as Record<string, unknown>)) {
-    out[k] = v instanceof Date ? v.toISOString() : v;
-  }
-  return out;
 }
 
 export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
@@ -60,11 +51,11 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
     if (wantsJson) {
       if (isMarkdownPath(path)) {
         const text = new TextDecoder().decode(result.bytes);
-        const parsed = grayMatter(text);
+        const parsed = parseNote(text);
         return c.json({
           path: result.path,
           content: parsed.content,
-          frontmatter: frontmatterToObject(parsed.data),
+          frontmatter: parsed.frontmatter,
           mtimeMs: result.mtimeMs,
           size: result.size,
           sha256: result.sha256,

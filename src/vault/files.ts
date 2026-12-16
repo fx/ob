@@ -9,6 +9,7 @@ import {
   UnsupportedMediaTypeError,
   VaultNotFoundError,
 } from "../errors.ts";
+import { serializeNote } from "../frontmatter.ts";
 import type { Indexer } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
@@ -164,16 +165,7 @@ export async function readFile(
 }
 
 function serializeMarkdown(content: string, frontmatter?: Record<string, unknown>): Uint8Array {
-  if (frontmatter === undefined || Object.keys(frontmatter).length === 0) {
-    return new TextEncoder().encode(content);
-  }
-  const lines: string[] = ["---"];
-  for (const [k, raw] of Object.entries(frontmatter)) {
-    const v = raw instanceof Date ? raw.toISOString() : raw;
-    lines.push(`${k}: ${JSON.stringify(v)}`);
-  }
-  lines.push("---", "", content);
-  return new TextEncoder().encode(lines.join("\n"));
+  return new TextEncoder().encode(serializeNote(content, frontmatter));
 }
 
 async function atomicWrite(

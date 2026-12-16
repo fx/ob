@@ -22,7 +22,6 @@
     "@lancedb/lancedb": "0.27.2",
     "@modelcontextprotocol/sdk": "1.32.2",
     "chokidar": "5.0.0",
-    "gray-matter": "4.0.3",
     "hono": "4.13.16",
     "js-yaml": "3.15.3",
     "remark": "15.0.1",

@@ -1,5 +1,5 @@
-import grayMatter from "gray-matter";
 import { z } from "zod";
+import { parseNote } from "../../frontmatter.ts";
 import {
   detectContentType,
   isMarkdownPath,
@@ -17,15 +17,6 @@ const Input = z
     format: z.enum(["text", "binary"]).default("text"),
   })
   .strict();
-
-function frontmatterToObject(fm: unknown): Record<string, unknown> {
-  if (fm === null || typeof fm !== "object" || Array.isArray(fm)) return {};
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(fm as Record<string, unknown>)) {
-    out[k] = v instanceof Date ? v.toISOString() : v;
-  }
-  return out;
-}
 
 export function readFileTool(deps: VaultServiceDeps): ToolDefinition {
   return tool(
@@ -61,13 +52,13 @@ export function readFileTool(deps: VaultServiceDeps): ToolDefinition {
       if (wantsText && isTextMimeType(contentType)) {
         const text = new TextDecoder().decode(result.bytes);
         if (isMarkdownPath(args.path)) {
-          const parsed = grayMatter(text);
+          const parsed = parseNote(text);
           return {
             path: result.path,
             contentType,
             encoding: "utf-8" as const,
             content: parsed.content,
-            frontmatter: frontmatterToObject(parsed.data),
+            frontmatter: parsed.frontmatter,
             mtimeMs: result.mtimeMs,
             size: result.size,
             sha256: result.sha256,

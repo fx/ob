@@ -247,7 +247,7 @@ describe("buildPipeline", () => {
       store,
       embedder: fakeEmbedder(4),
       logger: silent(),
-      readFile: async () => "---\nkey: [unclosed\n---\nbody\n",
+      readFile: async () => ({}) as unknown as string,
       sha256: () => "fake-sha",
     });
     await expect(pipe.upsert("/abs/x.md", "x.md")).rejects.toBeDefined();
