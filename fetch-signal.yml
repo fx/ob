@@ -1,0 +1,34 @@
+id: fetch-signal
+language: TypeScript
+severity: error
+message: A fetch must pass a signal in an options object literal, so a request that never answers ends. See docs/specs/architecture/index.md#testing--lint
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        any:
+          - kind: identifier
+            regex: ^fetch\w*$
+          - kind: member_expression
+            has:
+              field: property
+              regex: ^fetch\w*$
+          - kind: subscript_expression
+            has:
+              field: index
+              regex: ^["'`]fetch\w*["'`]$
+    - not:
+        has:
+          field: arguments
+          has:
+            nthChild: 2
+            kind: object
+            has:
+              any:
+                - kind: shorthand_property_identifier
+                  regex: ^signal$
+                - kind: pair
+                  has:
+                    field: key
+                    regex: ^signal$

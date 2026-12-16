@@ -295,7 +295,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         root,
         (ev) => {
           rt.pending++;
-          const task = started.upsert(ev.absPath, ev.relPath);
+          const task = started.enqueue(ev.absPath, ev.relPath);
           rt.inFlight.track(task.catch(() => undefined)).finally(() => {
             rt.pending = Math.max(0, rt.pending - 1);
           });
@@ -334,6 +334,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
             );
           },
           {
+            acquire: () => pipeline.acquire(),
             lookupFingerprint: (relPath) => read(() => store.fingerprint(relPath)),
             onReadError: async (file) => {
               await rt.inFlight.track(

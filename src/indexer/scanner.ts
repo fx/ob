@@ -156,6 +156,7 @@ export interface ScanFingerprint {
 
 export interface ScanOptions {
   readonly concurrency?: number;
+  readonly acquire?: () => Promise<() => void>;
   readonly lookupFingerprint?: (relPath: string) => Promise<ScanFingerprint | undefined>;
   readonly statMtimeMs?: (absPath: string) => Promise<number>;
   readonly readFile?: (absPath: string) => Promise<string | null>;
@@ -195,6 +196,7 @@ export async function scanVault(
   const read =
     opts.readFile ?? ((abs) => readIndexable(root, relative(root, abs).split(sep).join("/")));
   const shaFn = opts.sha256 ?? defaultSha;
+  const acquire = opts.acquire ?? (async () => () => undefined);
 
   const iterator = walkVault(root)[Symbol.iterator]();
   let scanned = 0;
@@ -211,41 +213,53 @@ export async function scanVault(
     }
   }
 
+  async function scanOne(file: ScannerFile): Promise<void> {
+    if (!(await isIndexablePath(root, file.relPath))) return;
+    const prev = await lookupOrFault(file.relPath);
+    if (prev !== undefined) {
+      let onDiskMtime: number | undefined;
+      try {
+        onDiskMtime = await statMtime(file.absPath);
+      } catch {}
+      if (onDiskMtime !== undefined && wholeMs(onDiskMtime) === wholeMs(prev.mtimeMs)) {
+        skipped++;
+        return;
+      }
+    }
+    let content: string | null;
+    try {
+      content = await read(file.absPath);
+    } catch (e) {
+      await opts.onReadError?.(file, e);
+      throw e;
+    }
+    if (content === null) return;
+    const sha = shaFn(content);
+    if (prev !== undefined && prev.sha256 === sha) {
+      skipped++;
+      return;
+    }
+    await processFile(file, content, sha);
+    scanned++;
+  }
+
   async function worker(): Promise<void> {
     while (storeFault === undefined) {
       const next = iterator.next();
       if (next.done === true) return;
-      const file = next.value;
+      let release: () => void;
       try {
-        if (!(await isIndexablePath(root, file.relPath))) continue;
-        const prev = await lookupOrFault(file.relPath);
-        if (prev !== undefined) {
-          let onDiskMtime: number | undefined;
-          try {
-            onDiskMtime = await statMtime(file.absPath);
-          } catch {}
-          if (onDiskMtime !== undefined && wholeMs(onDiskMtime) === wholeMs(prev.mtimeMs)) {
-            skipped++;
-            continue;
-          }
-        }
-        let content: string | null;
-        try {
-          content = await read(file.absPath);
-        } catch (e) {
-          await opts.onReadError?.(file, e);
-          throw e;
-        }
-        if (content === null) continue;
-        const sha = shaFn(content);
-        if (prev !== undefined && prev.sha256 === sha) {
-          skipped++;
-          continue;
-        }
-        await processFile(file, content, sha);
-        scanned++;
+        release = await acquire();
+      } catch (e) {
+        storeFault ??= { error: e };
+        return;
+      }
+      try {
+        await scanOne(next.value);
       } catch {
         errors++;
+      } finally {
+        release();
       }
     }
   }

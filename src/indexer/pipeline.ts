@@ -50,7 +50,65 @@ export class EmbedSkippedError extends EmbedderError {
     this.name = "EmbedSkippedError";
   }
 }
-const RETRY_CONCURRENCY = 4;
+export const NOTE_CONCURRENCY = 4;
+
+export class NoteQueueStoppedError extends Error {
+  constructor() {
+    super("the note queue is stopped");
+    this.name = "NoteQueueStoppedError";
+  }
+}
+
+interface Waiting {
+  grant(): void;
+  cancel(): void;
+}
+
+export class NoteQueue {
+  private readonly size: number;
+  private active = 0;
+  private waiting: Waiting[] = [];
+  private stopped = false;
+
+  constructor(size: number) {
+    if (!Number.isInteger(size) || size < 1) {
+      throw new RangeError(`note queue size must be a positive integer, got ${size}`);
+    }
+    this.size = size;
+  }
+
+  acquire(): Promise<() => void> {
+    if (this.stopped) return Promise.reject(new NoteQueueStoppedError());
+    if (this.active < this.size) {
+      this.active++;
+      return Promise.resolve(this.releaser());
+    }
+    return new Promise((resolve, reject) => {
+      this.waiting.push({
+        grant: () => resolve(this.releaser()),
+        cancel: () => reject(new NoteQueueStoppedError()),
+      });
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    const cancelled = this.waiting;
+    this.waiting = [];
+    for (const w of cancelled) w.cancel();
+  }
+
+  private releaser(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.waiting.shift();
+      if (next === undefined) this.active--;
+      else next.grant();
+    };
+  }
+}
 
 function defaultSha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -89,6 +147,8 @@ export interface UpsertResult {
 
 export interface Pipeline {
   upsert(absPath: string, relPath: string): Promise<UpsertResult>;
+  enqueue(absPath: string, relPath: string): Promise<UpsertResult>;
+  acquire(): Promise<() => void>;
   remove(relPath: string, opts?: DropOptions): Promise<void>;
   readonly counters: PipelineCounters;
   unindexed(): number;
@@ -123,8 +183,12 @@ export class EmbedBatcher {
   private readonly lastAlone = new Map<string, number>();
   private attempts = 0;
   private stopped = false;
+  private readonly abort = new AbortController();
 
   constructor(embedder: Embedder, windowMs: number, maxChunks: number) {
+    if (!Number.isInteger(maxChunks) || maxChunks < 1) {
+      throw new RangeError(`embedding call size must be a positive integer, got ${maxChunks}`);
+    }
     this.embedder = embedder;
     this.windowMs = windowMs;
     this.maxChunks = maxChunks;
@@ -165,17 +229,28 @@ export class EmbedBatcher {
     this.queue = [];
     this.queuedChunks = 0;
     for (const item of queued) item.reject(new EmbedderError("embedding stopped"));
+    this.abort.abort();
     await this.flushing;
   }
 
   private async embedChecked(chunks: readonly Chunk[]): Promise<Float32Array[]> {
-    const vectors = await this.embedder.embed(chunks.map((c) => c.embedText));
+    const vectors = await this.embedder.embed(
+      chunks.map((c) => c.embedText),
+      this.abort.signal,
+    );
     if (vectors.length !== chunks.length) {
       throw new EmbedderError(
         `embedder returned ${vectors.length} vectors for ${chunks.length} texts`,
       );
     }
     return vectors;
+  }
+
+  private async embedAll(chunks: readonly Chunk[], into: Float32Array[]): Promise<void> {
+    for (let start = 0; start < chunks.length; start += this.maxChunks) {
+      if (this.stopped) throw new EmbedderError("embedding stopped");
+      into.push(...(await this.embedChecked(chunks.slice(start, start + this.maxChunks))));
+    }
   }
 
   private flush(): Promise<void> {
@@ -212,43 +287,57 @@ export class EmbedBatcher {
   }
 
   private async send(batch: QueuedEmbed[]): Promise<void> {
+    const vectors: Float32Array[] = [];
+    let failure: { readonly error: unknown } | undefined;
     try {
-      const vectors = await this.embedChecked(batch.flatMap((item) => item.chunks));
-      let cursor = 0;
-      for (const item of batch) {
-        const slice = vectors.slice(cursor, cursor + item.chunks.length);
-        cursor += item.chunks.length;
-        this.settleResolved(item, slice);
-      }
+      await this.embedAll(
+        batch.flatMap((item) => item.chunks),
+        vectors,
+      );
     } catch (e) {
-      if (batch.length === 1) {
-        const [only] = batch;
-        if (only !== undefined) this.settleAlone(only, e);
-        return;
+      failure = { error: e };
+    }
+    const rest: QueuedEmbed[] = [];
+    let cursor = 0;
+    for (const item of batch) {
+      const end = cursor + item.chunks.length;
+      if (end <= vectors.length) this.settleResolved(item, vectors.slice(cursor, end));
+      else rest.push(item);
+      cursor = end;
+    }
+    if (failure !== undefined) await this.sendAlone(batch.length, rest, failure.error);
+  }
+
+  private async sendAlone(sent: number, rest: QueuedEmbed[], e: unknown): Promise<void> {
+    if (sent === 1) {
+      const [only] = rest;
+      if (only !== undefined) this.settleAlone(only, e);
+      return;
+    }
+    let failures = 0;
+    let last: unknown = e;
+    const order = rest
+      .map((item, index) => ({ item, index, at: this.triedAt(item) }))
+      .sort((a, b) => a.at - b.at || a.index - b.index)
+      .map(({ item }) => item);
+    for (const item of order) {
+      if (this.stopped) {
+        item.reject(new EmbedderError("embedding stopped"));
+        continue;
       }
-      let failures = 0;
-      let last: unknown = e;
-      const order = batch
-        .map((item, index) => ({ item, index, at: this.triedAt(item) }))
-        .sort((a, b) => a.at - b.at || a.index - b.index)
-        .map(({ item }) => item);
-      for (const item of order) {
-        if (this.stopped) {
-          item.reject(new EmbedderError("embedding stopped"));
-          continue;
-        }
-        if (failures >= SINGLE_FAILURE_LIMIT) {
-          item.reject(new EmbedSkippedError(last));
-          continue;
-        }
-        try {
-          this.settleResolved(item, await this.embedChecked(item.chunks));
-          failures = 0;
-        } catch (one) {
-          this.settleAlone(item, one);
-          failures++;
-          last = one;
-        }
+      if (failures >= SINGLE_FAILURE_LIMIT) {
+        item.reject(new EmbedSkippedError(last));
+        continue;
+      }
+      try {
+        const own: Float32Array[] = [];
+        await this.embedAll(item.chunks, own);
+        this.settleResolved(item, own);
+        failures = 0;
+      } catch (one) {
+        this.settleAlone(item, one);
+        failures++;
+        last = one;
       }
     }
   }
@@ -292,6 +381,8 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
   };
 
   const batcher = new EmbedBatcher(deps.embedder, windowMs, maxChunks);
+  const notes = new NoteQueue(NOTE_CONCURRENCY);
+  const waitingPaths = new Map<string, Promise<UpsertResult>>();
   const lockTails = new Map<string, Promise<unknown>>();
   let stopped = false;
 
@@ -483,18 +574,34 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
 
   async function retryRound(): Promise<void> {
     retrying = true;
-    const queue = Array.from(failed);
-    const worker = async (): Promise<void> => {
-      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-        if (stopped) return;
-        const [relPath, absPath] = next;
-        await upsert(absPath, relPath).catch(() => undefined);
-      }
-    };
-    await Promise.all(Array.from({ length: RETRY_CONCURRENCY }, worker));
+    await Promise.all(
+      Array.from(failed, ([relPath, absPath]) => enqueue(absPath, relPath).catch(() => undefined)),
+    );
     retrying = false;
     retryDelayMs = failed.size === 0 ? retryBaseMs : Math.min(retryDelayMs * 2, retryMaxMs);
     scheduleRetry();
+  }
+
+  function enqueue(absPath: string, relPath: string): Promise<UpsertResult> {
+    const known = waitingPaths.get(relPath);
+    if (known !== undefined) return known;
+    const run = (async (): Promise<UpsertResult> => {
+      let release: () => void;
+      try {
+        release = await notes.acquire();
+      } catch {
+        return { indexed: false };
+      } finally {
+        waitingPaths.delete(relPath);
+      }
+      try {
+        return await upsert(absPath, relPath);
+      } finally {
+        release();
+      }
+    })();
+    waitingPaths.set(relPath, run);
+    return run;
   }
 
   function settled<T>(
@@ -546,6 +653,8 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
 
   return {
     upsert,
+    enqueue,
+    acquire: () => notes.acquire(),
     remove,
     counters,
     unindexed(): number {
@@ -557,6 +666,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      notes.stop();
       return batcher.stop();
     },
     async hydrateCounters(): Promise<void> {

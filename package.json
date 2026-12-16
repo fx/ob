@@ -12,12 +12,13 @@
     "test": "bun test --timeout 30000",
     "test:cov": "bun test --coverage --timeout 30000 && bun test/check-coverage.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:vault && hadolint Dockerfile",
-    "lint:fix": "biome check --write && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:vault && hadolint Dockerfile",
+    "lint": "biome check && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:vault && bun run lint:fetch && hadolint Dockerfile",
+    "lint:fix": "biome check --write && bun run lint:comments && bun run lint:replace && bun run lint:casts && bun run lint:vault && bun run lint:fetch && hadolint Dockerfile",
     "lint:comments": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- ':!docs' > \"$list\" && xargs -0 ast-grep scan --rule no-comments.yml < \"$list\" && { git grep -nP '(^|\\s)#(?!(?<=^#)( syntax=\\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)' -- '*Dockerfile' '*Makefile' '*.toml' '*.yml' '*.yaml' '*.gitignore' '*.dockerignore' '*.npmrc' ':!docs'; test $? -eq 1; } && { git grep -nF ast-grep-ignore -- . ':!docs' ':!*.md' ':!package.json'; test $? -eq 1; }",
     "lint:replace": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- ':!docs' > \"$list\" && xargs -0 ast-grep scan --rule literal-replacement.yml < \"$list\"",
     "lint:casts": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z -- ':!docs' > \"$list\" && xargs -0 ast-grep scan --rule no-undefined-cast.yml < \"$list\"",
     "lint:vault": "ast-grep scan --rule vault-fs.yml src/vault",
+    "lint:fetch": "ast-grep scan --rule fetch-signal.yml src",
     "format": "biome format --write"
   },
   "dependencies": {

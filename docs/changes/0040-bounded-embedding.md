@@ -5,7 +5,7 @@
 Put limits on embedding work: a time limit per request, a size limit per call, and one concurrency limit for the scan and the watcher.
 
 **Spec:** [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0038
 
 ## Motivation
@@ -59,13 +59,13 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Time limit, reply check, split calls, shared queue.
-  - [ ] A local server that accepts and never answers (limit shortened): the note fails, the next note is indexed, and `stop()` is prompt.
-  - [ ] 500 chunks in one note: no call has more than 32 texts, and each vector belongs to its text.
-  - [ ] 1500 notes at once: at most 4 are read at a time, and an API write in the middle finishes before the queue is empty.
-  - [ ] Replies: HTML, an empty object, too few vectors, vectors of the wrong length.
-  - [ ] ast-grep rule: no `fetch` without a signal in `src/` (1 hit today, real).
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Time limit, reply check, split calls, shared queue.
+  - [x] A local server that accepts and never answers (limit shortened): the note fails, the next note is indexed, and `stop()` is prompt.
+  - [x] 500 chunks in one note: no call has more than 32 texts, and each vector belongs to its text.
+  - [x] 1500 notes at once: at most 4 are read at a time, and an API write in the middle finishes before the queue is empty.
+  - [x] Replies: HTML, an empty object, too few vectors, vectors of the wrong length.
+  - [x] ast-grep rule: no `fetch` without a signal in `src/` (1 hit today, real).
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

@@ -4,7 +4,7 @@ import { type TransformersDeps, buildTransformersEmbedder } from "./transformers
 
 export interface Embedder {
   readonly dim: number;
-  embed(texts: string[]): Promise<Float32Array[]>;
+  embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
 }
 
 export class EmbedderError extends Error {

@@ -1,6 +1,9 @@
+import { z } from "zod";
 import { type Embedder, EmbedderError } from "./index.ts";
 
 export const OPENAI_BATCH_LIMIT = 96;
+
+export const OPENAI_REQUEST_TIMEOUT_MS = 60_000;
 
 export const OPENAI_BACKOFF = {
   initialMs: 1_000,
@@ -11,7 +14,8 @@ export const OPENAI_BACKOFF = {
 
 export interface OpenAIDeps {
   readonly fetch?: typeof fetch;
-  readonly sleep?: (ms: number) => Promise<void>;
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  readonly timeoutMs?: number;
 }
 
 export interface OpenAIEmbedderInput {
@@ -20,12 +24,41 @@ export interface OpenAIEmbedderInput {
   readonly baseUrl?: string;
 }
 
-interface EmbeddingResponse {
-  readonly data: ReadonlyArray<{ readonly embedding: readonly number[] }>;
+const EmbeddingReply = z.object({
+  data: z.array(z.object({ embedding: z.array(z.number()) })),
+});
+
+export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted === true) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function pause(
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (signal === undefined) return sleep(ms);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    sleep(ms, signal).then(done, done);
+  });
 }
 
 export function backoffDelay(attemptIndex: number): number {
@@ -45,54 +78,106 @@ export function batchInputs(texts: readonly string[], limit = OPENAI_BATCH_LIMIT
   return batches;
 }
 
+export function parseEmbeddingReply(body: string, inputs: number, dim: number): Float32Array[] {
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new EmbedderError("OpenAI embeddings reply is not JSON");
+  }
+  const parsed = EmbeddingReply.safeParse(json);
+  if (!parsed.success) {
+    throw new EmbedderError("OpenAI embeddings reply does not have the expected shape");
+  }
+  const out = parsed.data.data.map((d) => Float32Array.from(d.embedding));
+  if (out.length !== inputs) {
+    throw new EmbedderError(
+      `OpenAI embeddings response had ${out.length} vectors for ${inputs} inputs`,
+    );
+  }
+  const expected = dim > 0 ? dim : (out[0]?.length ?? 0);
+  if (expected === 0 || out.some((v) => v.length !== expected)) {
+    throw new EmbedderError(
+      `OpenAI embeddings response had vectors of lengths ${Array.from(new Set(out.map((v) => v.length))).join(", ")}, expected ${expected === 0 ? "a positive length" : expected}`,
+    );
+  }
+  if (out.some((v) => v.some((x) => !Number.isFinite(x)))) {
+    throw new EmbedderError(
+      "OpenAI embeddings response had a vector component that is not a finite 32-bit float",
+    );
+  }
+  return out;
+}
+
+function stoppedError(): EmbedderError {
+  return new EmbedderError("OpenAI embeddings request stopped");
+}
+
 export function buildOpenAIEmbedder(input: OpenAIEmbedderInput, deps: OpenAIDeps = {}): Embedder {
   const fetchImpl = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? defaultSleep;
+  const timeoutMs = deps.timeoutMs ?? OPENAI_REQUEST_TIMEOUT_MS;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new RangeError(`OpenAI request time limit must be a positive number, got ${timeoutMs}`);
+  }
   const baseUrl = (input.baseUrl ?? "https://api.openai.com").replace(/\/+$/, "");
   const url = `${baseUrl}/v1/embeddings`;
 
   let dim = 0;
 
-  async function embedBatch(batch: readonly string[]): Promise<Float32Array[]> {
+  async function embedBatch(
+    batch: readonly string[],
+    stop: AbortSignal | undefined,
+  ): Promise<Float32Array[]> {
+    const stopped = (): boolean => stop?.aborted === true;
     let lastErr: unknown;
     for (let attempt = 0; attempt < OPENAI_BACKOFF.maxAttempts; attempt++) {
-      let res: Response;
+      if (attempt > 0) await pause(sleep, backoffDelay(attempt - 1), stop);
+      if (stopped()) throw stoppedError();
+      const attemptAbort = new AbortController();
+      let timedOut = false;
+      const onStop = (): void => attemptAbort.abort();
+      stop?.addEventListener("abort", onStop, { once: true });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        attemptAbort.abort();
+      }, timeoutMs);
+      let ok: boolean;
+      let status: number;
+      let body: string;
       try {
-        res = await fetchImpl(url, {
+        const res = await fetchImpl(url, {
           method: "POST",
           headers: {
             "content-type": "application/json",
             authorization: `Bearer ${input.apiKey}`,
           },
           body: JSON.stringify({ input: batch, model: input.model }),
+          signal: attemptAbort.signal,
         });
+        ok = res.ok;
+        status = res.status;
+        body = ok
+          ? await res.text()
+          : await res.text().catch((e: unknown) => {
+              if (timedOut || stopped()) throw e;
+              return "<unreadable>";
+            });
       } catch (e) {
-        lastErr = e;
-        if (attempt < OPENAI_BACKOFF.maxAttempts - 1) {
-          await sleep(backoffDelay(attempt));
-          continue;
-        }
-        break;
+        if (stopped()) throw stoppedError();
+        lastErr = timedOut ? new Error(`no reply within ${timeoutMs} ms`) : e;
+        continue;
+      } finally {
+        clearTimeout(timer);
+        stop?.removeEventListener("abort", onStop);
       }
-      if (res.ok) {
-        const json = (await res.json()) as EmbeddingResponse;
-        const out = json.data.map((d) => Float32Array.from(d.embedding));
-        if (out.length !== batch.length) {
-          throw new EmbedderError(
-            `OpenAI embeddings response had ${out.length} vectors for ${batch.length} inputs`,
-          );
-        }
-        if (dim === 0) {
-          dim = out[0]?.length ?? 0;
-        }
+      if (ok) {
+        const out = parseEmbeddingReply(body, batch.length, dim);
+        if (dim === 0) dim = out[0]?.length ?? 0;
         return out;
       }
-      const bodyText = await res.text().catch(() => "<unreadable>");
-      lastErr = new EmbedderError(`OpenAI embeddings ${res.status}: ${bodyText}`);
-      if (!isRetryableStatus(res.status)) break;
-      if (attempt < OPENAI_BACKOFF.maxAttempts - 1) {
-        await sleep(backoffDelay(attempt));
-      }
+      lastErr = new EmbedderError(`OpenAI embeddings ${status}: ${body}`);
+      if (!isRetryableStatus(status)) break;
     }
     if (lastErr instanceof EmbedderError) throw lastErr;
     const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
@@ -103,11 +188,11 @@ export function buildOpenAIEmbedder(input: OpenAIEmbedderInput, deps: OpenAIDeps
     get dim(): number {
       return dim;
     },
-    async embed(texts: string[]): Promise<Float32Array[]> {
+    async embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]> {
       if (texts.length === 0) return [];
       const out: Float32Array[] = [];
       for (const batch of batchInputs(texts)) {
-        const vecs = await embedBatch(batch);
+        const vecs = await embedBatch(batch, signal);
         out.push(...vecs);
       }
       return out;

@@ -306,7 +306,7 @@ changes:
     path: changes/0040-bounded-embedding.md
     description: A time limit per embedding request, at most 32 texts per call, and one concurrency limit for scan and watcher.
     spec: vault-indexer
-    status: draft
+    status: complete
     depends_on: ["0038"]
   - id: "0041"
     name: search-results
