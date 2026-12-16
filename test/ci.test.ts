@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { classify, decide, LEFT_OUT, type Need, TITLE } from "./ci.ts";
+import { classify, decide, fresh, LEFT_OUT, type Need, TITLE } from "./ci.ts";
 
 const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
@@ -20,6 +20,7 @@ interface Job {
   readonly permissions?: Readonly<Record<string, string>>;
   readonly "timeout-minutes"?: number;
   readonly concurrency?: Readonly<Record<string, unknown>>;
+  readonly outputs?: Readonly<Record<string, string>>;
   readonly steps?: Step[];
 }
 
@@ -207,6 +208,29 @@ describe("gate decision table", () => {
   });
 });
 
+describe("freshness on main", () => {
+  test("commit A, then a docs-only commit B: A still moves :main and deploys the site", () => {
+    expect(fresh(["docs/specs/architecture/index.md", "README.md"])).toEqual({
+      image: true,
+      site: true,
+    });
+  });
+
+  test("commit A, then a site-only commit B: A moves :main, and B's run deploys the site", () => {
+    expect(fresh(["site/src/App.tsx"])).toEqual({ image: true, site: false });
+  });
+
+  test("commit A, then a code commit C: C's run moves :main, and A still deploys the site", () => {
+    expect(fresh(["src/server.ts"])).toEqual({ image: false, site: true });
+    expect(fresh(["docs/index.md", "Dockerfile"])).toEqual({ image: false, site: true });
+  });
+
+  test("A at the tip of main: nothing newer, so A moves :main and deploys", () => {
+    expect(fresh([""])).toEqual({ image: true, site: true });
+    expect(fresh([])).toEqual({ image: true, site: true });
+  });
+});
+
 describe("ci.yml", () => {
   test("is the only workflow besides the scheduled mutation and convergence runs", () => {
     expect(readdirSync(WORKFLOWS).sort()).toEqual(["ci.yml", "convergence.yml", "mutation.yml"]);
@@ -364,32 +388,45 @@ describe("ci.yml", () => {
     expect(steps[pulls]?.with?.["skip-github-release"]).toBe(true);
   });
 
-  test("publish moves the rolling :main tag only for the commit at the tip of main", () => {
+  test("gate records, on a push to main, whether a newer commit on main changes the image or the site", () => {
+    const j = job("gate");
+    const steps = j.steps ?? [];
+    expect(steps.find((s) => s.uses?.startsWith("actions/checkout@"))?.with?.["fetch-depth"]).toBe(
+      0,
+    );
+    const step = steps.find((s) => s.id === "fresh");
+    expect(step?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+    expect(step?.env?.SHA).toBe("${{ github.sha }}");
+    expect(step?.run).toContain(
+      'git diff --name-only "$SHA" origin/main | bun --no-env-file test/ci.ts fresh',
+    );
+    expect(j.outputs).toEqual({
+      image_current: "${{ steps.fresh.outputs.image_current }}",
+      site_current: "${{ steps.fresh.outputs.site_current }}",
+    });
+  });
+
+  test("publish moves the rolling :main tag only when no newer commit on main changes the image", () => {
     const steps = job("publish").steps ?? [];
     const push = steps.find((s) => s.run?.includes("docker push") === true);
-    expect(push?.env?.SHA).toBe("${{ github.sha }}");
+    expect(push?.env?.MAIN_CURRENT).toBe("${{ needs.gate.outputs.image_current }}");
     const run = push?.run ?? "";
     const main = run.indexOf("*:main)");
-    const check = run.indexOf('gh api "repos/$REPO/commits/main"');
+    const check = run.indexOf('if [ "$MAIN_CURRENT" != true ]; then');
+    const skip = run.indexOf("continue", check);
     const pushAt = run.indexOf('docker push "$tag"');
     expect(main).toBeGreaterThan(-1);
     expect(check).toBeGreaterThan(main);
-    expect(pushAt).toBeGreaterThan(check);
-    expect(run).toContain('if [ "$tip" != "$SHA" ]; then');
+    expect(skip).toBeGreaterThan(check);
+    expect(pushAt).toBeGreaterThan(skip);
   });
 
-  test("deploy-site deploys only when no newer commit on main changed the site, checked just before", () => {
-    const steps = job("deploy-site").steps ?? [];
-    const fresh = steps.findIndex((s) => s.id === "fresh");
-    const deploy = steps.findIndex((s) => s.uses?.startsWith("actions/deploy-pages@"));
-    expect(fresh).toBeGreaterThan(-1);
-    expect(deploy).toBe(fresh + 1);
-    expect(steps[fresh]?.env?.SHA).toBe("${{ github.sha }}");
-    expect(steps[fresh]?.run).toContain("commits?sha=main&path=site&per_page=1");
-    expect(steps[fresh]?.run).toContain("compare/$latest...$SHA");
-    expect(steps[fresh]?.run).toContain('[ "$relation" = identical ] || [ "$relation" = ahead ]');
-    expect(steps[deploy]?.if).toBe("steps.fresh.outputs.current == 'true'");
-    expect(job("site").if).toBe("needs.changes.outputs.site == 'true'");
+  test("deploy-site runs only when no newer commit on main changes the site", () => {
+    const j = job("deploy-site");
+    expect(topLevelTerms(unwrap(j.if ?? ""), "&&")).toContain(
+      "needs.gate.outputs.site_current == 'true'",
+    );
+    expect((j.steps ?? []).map((s) => s.uses?.split("@")[0])).toEqual(["actions/deploy-pages"]);
   });
 
   test("release fails without its token and has no fallback", () => {

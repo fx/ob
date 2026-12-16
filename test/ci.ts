@@ -18,6 +18,16 @@ export function classify(files: readonly string[]): Changes {
   return { code, site };
 }
 
+export interface Fresh {
+  readonly image: boolean;
+  readonly site: boolean;
+}
+
+export function fresh(newer: readonly string[]): Fresh {
+  const changes = classify(newer);
+  return { image: !changes.code, site: !changes.site };
+}
+
 export const TITLE =
   /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([\w./-]+\))?!?: \S.*$/;
 
@@ -77,6 +87,11 @@ async function main(args: readonly string[]): Promise<number> {
     process.stdout.write(outputLines(all ? EVERYTHING : classify(files)));
     return 0;
   }
+  if (command === "fresh") {
+    const current = fresh((await Bun.stdin.text()).split("\n"));
+    process.stdout.write(`image_current=${current.image}\nsite_current=${current.site}\n`);
+    return 0;
+  }
   if (command === "title") {
     const title = process.env.TITLE ?? "";
     if (TITLE.test(title)) return 0;
@@ -92,7 +107,9 @@ async function main(args: readonly string[]): Promise<number> {
     for (const problem of problems) process.stderr.write(`gate: ${problem}\n`);
     return problems.length === 0 ? 0 : 1;
   }
-  process.stderr.write("usage: bun --no-env-file test/ci.ts changes [--all] | title | gate\n");
+  process.stderr.write(
+    "usage: bun --no-env-file test/ci.ts changes [--all] | fresh | title | gate\n",
+  );
   return 2;
 }
 
