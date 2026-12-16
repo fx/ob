@@ -118,7 +118,7 @@ src/
   indexer/        # chokidar watcher, chunker, embedder, LanceDB writer
   embeddings/     # provider abstraction (transformers, openai)
   vault/          # SHARED CORE: file CRUD service (any file type), search wrapper, vault status, path/contentType helpers — used by both REST and MCP
-  frontmatter.ts  # SHARED CORE: the one frontmatter parser and serializer (planned, change 0025)
+  frontmatter.ts  # SHARED CORE: the one frontmatter parser and serializer (see REST API › Frontmatter)
   errors.ts       # SHARED CORE: typed error classes (one per closed-set error code) used by both adapters
   schemas/        # SHARED CORE: Zod input/output schemas reused by REST body parsing and MCP tool inputs
   http/           # ADAPTER: Hono routes, content-type negotiation, error→HTTP-status mapping
@@ -183,6 +183,8 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 - For every capability exposed by both REST and MCP, a **parity test** MUST exist that drives both adapters with the same inputs against the same fixture vault and asserts structurally identical successful payloads (modulo each adapter's transport envelope) and identical error `code`s on failure. Parity tests live under `test/parity/`.
 
 `complexity/noUselessConstructor` is off because Bun's coverage counts a synthesised constructor as an uncovered function, so a class whose constructor only calls `super` declares it explicitly to stay at 100%.
+
+`nursery/noRestrictedImports` bans importing `gray-matter` and `js-yaml` everywhere except `src/frontmatter.ts`, which an override in `biome.json` exempts, so the one reading of [REST API › Frontmatter](../rest-api/index.md#frontmatter) has no second implementation. Biome 1.9.4 matches whole module names only; a subpath such as `js-yaml/lib/js-yaml.js` is not caught.
 
 ### Test trustworthiness
 
@@ -433,3 +435,4 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 | 2026-12-16 | New planned section [Test trustworthiness](#test-trustworthiness). | [0031 — Test gates](../../changes/0031-test-gates.md) |
 | 2026-12-15 | New planned sections [Static checks](#static-checks) and [Merge gate](#merge-gate), and an explicit dependency direction in Shared Service Core. Retires Biome as the only TypeScript linter once 0030 lands. | [0030 — Strict static checks](../../changes/0030-strict-static-checks.md), [0032 — Merge gate](../../changes/0032-merge-gate.md), [0033 — Image contents](../../changes/0033-image-contents.md) |
 | 2026-12-15 | Data flow: a REST write reindexes the note before it responds, and chokidar's later event for the same write stops at the unchanged `sha256`; the sentence had credited chokidar with the reindex. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |
+| 2026-12-16 | Project Layout: `src/frontmatter.ts` exists. Testing & Lint records why `noRestrictedImports` bans `gray-matter` and `js-yaml` outside it. | [0025](../../changes/0025-frontmatter-safety.md) |
