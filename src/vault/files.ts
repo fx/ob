@@ -210,6 +210,15 @@ async function publishLocked(
 
 const FOLDER_IN_PLACE = "is a folder, not a file";
 
+const NOT_REGULAR = "not a regular file";
+
+async function refuseEntry(abs: string, path: VaultPath, unlessRegular: boolean): Promise<void> {
+  const st = await lstatDestination(abs, path);
+  if (st === null) return;
+  if (st.isDirectory()) throw new InvalidPathError(path, FOLDER_IN_PLACE);
+  if (unlessRegular && !st.isFile()) throw new InvalidPathError(path, NOT_REGULAR);
+}
+
 async function readLocked(
   deps: VaultServiceDeps,
   root: string,
@@ -229,6 +238,7 @@ export async function writeFile(
   const v = resolveVault(deps, slug);
   const abs = safeJoin(v.root, path);
   await assertNotSymlinkEscape(abs, v.root);
+  await refuseEntry(abs, path, false);
   const isMd = isMarkdownPath(path);
   if (body.kind === "markdown" && !isMd) {
     throw new UnsupportedMediaTypeError(
@@ -293,6 +303,7 @@ export async function patchFile(
   const v = resolveVault(deps, slug);
   const abs = safeJoin(v.root, path);
   await assertNotSymlinkEscape(abs, v.root);
+  await refuseEntry(abs, path, true);
   if (!isTextPath(path)) {
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
@@ -332,6 +343,7 @@ export async function appendFile(
   const v = resolveVault(deps, slug);
   const abs = safeJoin(v.root, path);
   await assertNotSymlinkEscape(abs, v.root);
+  await refuseEntry(abs, path, true);
   if (!isTextPath(path)) {
     throw new UnsupportedMediaTypeError(`append not supported on non-text path "${path}"`, path);
   }
