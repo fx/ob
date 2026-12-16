@@ -60,7 +60,12 @@ function action(step: Step): string {
   return typeof step.uses === "string" ? (step.uses.split("@")[0] ?? "") : "";
 }
 
+const RUNS_BUN = /\bbunx?\s/;
 const RUNS_NODE_SCRIPTS = /\b(?:bun run|bunx|npx)\b|(?:^|\s)node\s/m;
+
+function installsBun(step: Step): boolean {
+  return action(step) === "jdx/mise-action";
+}
 
 function installsNode(step: Step): boolean {
   if (action(step) !== "jdx/mise-action") return false;
@@ -71,19 +76,34 @@ function installsNode(step: Step): boolean {
     .some((tool) => tool.split("@")[0] === "node");
 }
 
-function jobsWithoutNode(workflows: Readonly<Record<string, string>>): string[] {
+function jobs(workflows: Readonly<Record<string, string>>): { job: string; steps: Step[] }[] {
   return Object.entries(workflows).flatMap(([name, text]) => {
     const byJob = new Map<string, Step[]>();
     for (const { job, step } of steps(text)) byJob.set(job, [...(byJob.get(job) ?? []), step]);
-    return [...byJob]
-      .filter(
-        ([, jobSteps]) =>
-          jobSteps.some(
-            (step) => typeof step.run === "string" && RUNS_NODE_SCRIPTS.test(step.run),
-          ) && !jobSteps.some(installsNode),
-      )
-      .map(([job]) => `${name} ${job}`);
+    return [...byJob].map(([job, jobSteps]) => ({ job: `${name} ${job}`, steps: jobSteps }));
   });
+}
+
+function runs(jobSteps: readonly Step[], pattern: RegExp): boolean {
+  return jobSteps.some((step) => typeof step.run === "string" && pattern.test(step.run));
+}
+
+function jobsWithout(
+  workflows: Readonly<Record<string, string>>,
+  pattern: RegExp,
+  installs: (step: Step) => boolean,
+): string[] {
+  return jobs(workflows)
+    .filter(({ steps: jobSteps }) => runs(jobSteps, pattern) && !jobSteps.some(installs))
+    .map(({ job }) => job);
+}
+
+function jobsWithoutNode(workflows: Readonly<Record<string, string>>): string[] {
+  return jobsWithout(workflows, RUNS_NODE_SCRIPTS, installsNode);
+}
+
+function jobsWithoutMise(workflows: Readonly<Record<string, string>>): string[] {
+  return jobsWithout(workflows, RUNS_BUN, installsBun);
 }
 
 function copies(sources: Sources): Copy[] {
@@ -181,14 +201,31 @@ describe("tool versions", () => {
         .map(({ job, step }) => `${name} ${job} ${action(step)}`),
     );
     expect(own).toEqual([]);
-    const runsBun = Object.entries(workflows).filter(([, text]) =>
-      steps(text).some(({ step }) => typeof step.run === "string" && /\bbunx?\s/.test(step.run)),
-    );
-    expect(runsBun.length).toBeGreaterThan(0);
-    const unmanaged = runsBun
-      .filter(([, text]) => !steps(text).some(({ step }) => action(step) === "jdx/mise-action"))
-      .map(([name]) => name);
-    expect(unmanaged).toEqual([]);
+    expect(
+      jobs(workflows).filter(({ steps: jobSteps }) => runs(jobSteps, RUNS_BUN)).length,
+    ).toBeGreaterThan(0);
+    expect(jobsWithoutMise(workflows)).toEqual([]);
+  });
+
+  test("every job that runs Bun has a mise step of its own, whatever the other jobs of its workflow do", () => {
+    const workflow = (second: string): string =>
+      [
+        "jobs:",
+        "  first:",
+        "    steps:",
+        "      - uses: jdx/mise-action@v5",
+        "      - run: bun install --frozen-lockfile",
+        "  second:",
+        "    steps:",
+        second,
+        "      - run: bun test --no-env-file",
+      ].join("\n");
+    expect(
+      jobsWithoutMise({
+        "one.yml": workflow("      - uses: actions/checkout@v4"),
+        "both.yml": workflow("      - uses: jdx/mise-action@v5"),
+      }),
+    ).toEqual(["one.yml second"]);
   });
 
   test("a job that runs package scripts installs Node through mise, so their node shebangs use the pinned Node", () => {
@@ -207,8 +244,22 @@ describe("tool versions", () => {
         "tests.yml": ["jobs:", "  t:", "    steps:", "      - run: bun test --no-env-file"].join(
           "\n",
         ),
+        "split.yml": [
+          "jobs:",
+          "  setup:",
+          "    steps:",
+          "      - uses: jdx/mise-action@v5",
+          "        with:",
+          "          install_args: bun node",
+          "  build:",
+          "    steps:",
+          "      - uses: jdx/mise-action@v5",
+          "        with:",
+          "          install_args: bun",
+          "      - run: bun run build",
+        ].join("\n"),
       }),
-    ).toEqual(["bare.yml build"]);
+    ).toEqual(["bare.yml build", "split.yml build"]);
   });
 
   test("a copy that drifts from mise.toml is reported by where it is", () => {
