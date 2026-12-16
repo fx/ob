@@ -52,6 +52,17 @@ const BYPASSES: Record<string, string> = {
   "bun-write.ts": "export const f = (p: string, b: Uint8Array) => Bun.write(p, b);\n",
 };
 
+const LATER_CALLS: Record<string, string> = {
+  "unguarded-call": `${HEAD}export const f = (g: G, p: string) => guarded(g, "s", [p], async () => { await fs.unlink(p); await fs.writeFile(p, "x"); });\n`,
+  "unguarded-call-after-hook": `${HEAD}export const f = (g: G, p: string, h: () => Promise<void>) => guarded(g, "s", [p], async () => { await h(); return fs.open(p, "r"); });\n`,
+  "unguarded-call-nested": `${HEAD}export const f = (g: G, p: string) => guarded(g, "s", [p], () => Promise.resolve().then(() => fs.unlink(p)));\n`,
+  "unguarded-call-function-body": `${HEAD}export const f = (g: G, p: string) => guarded(g, "s", [p], async function () { return fs.unlink(p); });\n`,
+  "unguarded-call-staging": `${HEAD}export const f = (s: S, t: string) => stagingInterior(s, t, async () => { await fs.mkdir(t); await fs.writeFile(t, "x"); });\n`,
+  "unguarded-second-path": `${HEAD}export const f = (g: G, p: string, q: string) => guarded(g, "s", [p, q], async () => { await fs.unlink(q); await fs.rename(p, q); });\n`,
+  "unguarded-handle-write": `${HEAD}export const f = (g: G, t: string, h: H, b: Uint8Array) => guarded(g, "s", [t], async () => { await h.truncate(0); await h.writeFile(b); });\n`,
+  "unguarded-handle-write-staging": `${HEAD}export const f = (s: S, t: string, h: H, b: Uint8Array) => stagingInterior(s, t, async () => { await h.truncate(0); await h.writeFile(b); });\n`,
+};
+
 const CORRECT = `${HEAD}import type { Stats } from "node:fs";
 export const f = (g: G, p: string, q: string): Promise<void> =>
   guarded(g, "s", [p, q], () => fs.rename(p, q));
@@ -68,6 +79,19 @@ test("every recorded bypass fails the rule", () => {
   expect(code).not.toBe(0);
   const flagged = new Set(findings.map((f) => f.file.split("/").pop()));
   expect([...flagged].sort()).toEqual(Object.keys(BYPASSES).sort());
+});
+
+test("a call after another step inside a guarded operation fails the rule it falls under", () => {
+  const files = Object.fromEntries(
+    Object.entries(LATER_CALLS).map(([name, source]) => [`${name}.ts`, source]),
+  );
+  const { code, findings } = scan(files);
+  expect(code).not.toBe(0);
+  for (const name of Object.keys(LATER_CALLS)) {
+    const rule = `vault-fs-${name.replace(/-(after-hook|nested|function-body|staging)$/, "")}`;
+    const hits = findings.filter((f) => f.file.endsWith(`/${name}.ts`)).map((f) => f.ruleId);
+    expect({ name, flagged: hits.includes(rule) }).toEqual({ name, flagged: true });
+  }
 });
 
 test("a guarded call on the paths it names passes", () => {

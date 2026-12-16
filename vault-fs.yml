@@ -1,7 +1,7 @@
 id: vault-fs-unguarded-call
 language: TypeScript
 severity: error
-message: A mutating filesystem call in src/vault must be the operation of guarded or stagingInterior on a path the guard names. See docs/specs/rest-api/index.md#path-operations
+message: A mutating filesystem call in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call, on a path the guard names. See docs/specs/rest-api/index.md#path-operations
 rule:
   kind: call_expression
   all:
@@ -23,10 +23,8 @@ rule:
   not:
     any:
       - inside:
-          stopBy: end
-          any:
-            - kind: arrow_function
-            - kind: function_expression
+          kind: arrow_function
+          field: body
           nthChild: 4
           inside:
             kind: arguments
@@ -44,10 +42,8 @@ rule:
                       has:
                         pattern: $P
       - inside:
-          stopBy: end
-          any:
-            - kind: arrow_function
-            - kind: function_expression
+          kind: arrow_function
+          field: body
           nthChild: 3
           inside:
             kind: arguments
@@ -66,7 +62,7 @@ rule:
 id: vault-fs-unguarded-second-path
 language: TypeScript
 severity: error
-message: A filesystem call that touches two paths in src/vault must be the operation of guarded with both paths named. See docs/specs/rest-api/index.md#path-operations
+message: A filesystem call that touches two paths in src/vault must be the whole operation of guarded, an arrow whose body is that one call, with both paths named. See docs/specs/rest-api/index.md#path-operations
 rule:
   kind: call_expression
   all:
@@ -87,10 +83,8 @@ rule:
           pattern: $Q
   not:
     inside:
-      stopBy: end
-      any:
-        - kind: arrow_function
-        - kind: function_expression
+      kind: arrow_function
+      field: body
       nthChild: 4
       inside:
         kind: arguments
@@ -111,7 +105,7 @@ rule:
 id: vault-fs-unguarded-handle-write
 language: TypeScript
 severity: error
-message: A write through a file handle in src/vault must be the operation of guarded or stagingInterior. See docs/specs/rest-api/index.md#path-operations
+message: A write through a file handle in src/vault must be the whole operation of guarded or stagingInterior, an arrow whose body is that one call. See docs/specs/rest-api/index.md#path-operations
 rule:
   kind: call_expression
   has:
@@ -126,22 +120,29 @@ rule:
           field: property
           regex: ^(appendFile|chmod|chown|createWriteStream|datasync|sync|truncate|utimes|write|writeFile|writev)$
   not:
-    inside:
-      stopBy: end
-      all:
-        - any:
-            - kind: arrow_function
-            - kind: function_expression
-        - any:
-            - nthChild: 4
-            - nthChild: 3
-      inside:
-        kind: arguments
-        inside:
-          kind: call_expression
-          has:
-            field: function
-            regex: ^(guarded|stagingInterior)$
+    any:
+      - inside:
+          kind: arrow_function
+          field: body
+          nthChild: 4
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: ^guarded$
+      - inside:
+          kind: arrow_function
+          field: body
+          nthChild: 3
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: ^stagingInterior$
 ---
 id: vault-fs-alias
 language: TypeScript

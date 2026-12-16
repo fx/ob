@@ -43,10 +43,8 @@ export async function guardedRead(
   const abs = safeJoin(root, rel);
   let handle: fs.FileHandle;
   try {
-    handle = await guarded({ root }, "read.open", [abs], async () => {
-      await opts.beforeOpen?.();
-      return fs.open(abs, READ_FLAGS);
-    });
+    const g: GuardContext = { root, afterCheck: opts.beforeOpen };
+    handle = await guarded(g, "read.open", [abs], () => fs.open(abs, READ_FLAGS));
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") throw new DocNotFoundError(rel);
@@ -221,6 +219,7 @@ export type GuardSite =
 export interface GuardContext {
   readonly root: string;
   readonly hooks?: PathOpHooks | undefined;
+  readonly afterCheck?: (() => Promise<void>) | undefined;
 }
 
 export async function atStep(
@@ -239,6 +238,7 @@ export async function guarded<T>(
 ): Promise<T> {
   await atStep(g, site, paths);
   for (const p of paths) await assertNotSymlinkEscape(p, g.root);
+  await g.afterCheck?.();
   return op();
 }
 
