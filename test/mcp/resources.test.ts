@@ -251,7 +251,7 @@ describe("resources/read", () => {
     expect(((err as McpError).data as { code: string }).code).toBe("not_found");
   });
 
-  test("an untyped read failure propagates instead of becoming not_found", async () => {
+  test("an untyped read failure is an internal error with a fixed message, not not_found", async () => {
     const fx = await makeMcpFixture({ label: "res-untyped" });
     cleanup.push(fx.stop);
     writeFileSync(join(fx.vaultRoot, "eio.md"), "x");
@@ -267,7 +267,10 @@ describe("resources/read", () => {
     } finally {
       open.mockRestore();
     }
-    expect(err).not.toBeInstanceOf(McpError);
-    expect((err as NodeJS.ErrnoException).code).toBe("EIO");
+    expect(err).toBeInstanceOf(McpError);
+    expect((err as McpError).code).toBe(-32603);
+    expect((err as McpError).data).toBeUndefined();
+    expect((err as McpError).message).toContain("internal server error");
+    expect((err as McpError).message).not.toContain("EIO");
   });
 });

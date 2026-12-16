@@ -37,6 +37,7 @@ import { vaultStatusTool } from "./tools/vault_status.ts";
 import { writeFileTool } from "./tools/write_file.ts";
 
 export const MCP_SSE_KEEP_ALIVE_MS = 15_000;
+export const MCP_MAX_BODY_BYTES = 4 * 1024 * 1024;
 export const MCP_SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
 export const MCP_MAX_SESSIONS = 1000;
 export const MCP_SESSION_SWEEP_MS = 60_000;
@@ -302,6 +303,7 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
       resources: guardResourceHandler(
         buildResourceHandler(scoped, () => [scope.slug]),
         check,
+        deps.logger,
       ),
       instructions: SCOPED_INSTRUCTIONS,
     };
@@ -423,6 +425,7 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: newSessionId,
       enableJsonResponse: true,
+      maxRequestBodySize: MCP_MAX_BODY_BYTES,
       keepAliveMs,
       onsessioninitialized: (id: string): void => {
         register(id, admission, pair, key);
@@ -443,6 +446,7 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
       surface.resources,
       surface.instructions,
       deps.clock,
+      deps.logger,
     );
     const pair: Pair = { transport, server };
     admission.pair = pair;

@@ -12,6 +12,7 @@ import { AuthMissingError, type Supervisor, startSupervisor } from "./obsidian/i
 
 export const SHUTDOWN_TIMEOUT_MS = 10_000;
 export const HTTP_IDLE_TIMEOUT_S = 60;
+export const HTTP_MAX_REQUEST_BODY_SIZE = Number.MAX_SAFE_INTEGER;
 
 type BunServer = ReturnType<typeof Bun.serve>;
 
@@ -26,6 +27,7 @@ export type ServeImpl = (options: {
   port: number;
   hostname: string;
   idleTimeout: number;
+  maxRequestBodySize: number;
   fetch: (req: Request) => Response | Promise<Response>;
 }) => BunServer;
 
@@ -55,6 +57,7 @@ export function startServer(opts: StartOptions): RunningServer {
     port: opts.config.httpPort,
     hostname: opts.config.httpHost,
     idleTimeout: opts.idleTimeoutS ?? HTTP_IDLE_TIMEOUT_S,
+    maxRequestBodySize: HTTP_MAX_REQUEST_BODY_SIZE,
     fetch: http.app.fetch,
   });
 

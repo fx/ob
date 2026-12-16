@@ -3,13 +3,14 @@ import { InvalidBodyError } from "../../errors.ts";
 import { GrepBody } from "../../schemas/index.ts";
 import { monotonicNow } from "../../vault/files.ts";
 import { grep } from "../../vault/grep.ts";
+import { getArrivedAt } from "../middleware/arrival.ts";
 import { getParam } from "./params.ts";
 import type { RouteDeps } from "./types.ts";
 import { zodIssuesToInvalidInput } from "./zod.ts";
 
 export function mountGrepRoutes(app: Hono, deps: RouteDeps): void {
   app.post("/v1/vaults/:slug/grep", async (c) => {
-    const arrivedAt = (deps.clock ?? monotonicNow)();
+    const arrivedAt = getArrivedAt(c) ?? (deps.clock ?? monotonicNow)();
     let raw: unknown;
     try {
       raw = await c.req.json();

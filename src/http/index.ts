@@ -5,9 +5,11 @@ import type { Indexer, IndexerStatus } from "../indexer/index.ts";
 import { type Logger, createLogger } from "../log.ts";
 import { buildMcpRoutes } from "../mcp/index.ts";
 import { type Supervisor, isAllRunning, unhealthyVaults } from "../obsidian/index.ts";
-import type { VaultDescriptor, VaultServiceDeps } from "../vault/files.ts";
+import { type VaultDescriptor, type VaultServiceDeps, monotonicNow } from "../vault/files.ts";
 import { startingIndexerStatus } from "../vault/status.ts";
 import { mapErrorToHttp } from "./errors.ts";
+import { arrivalMiddleware } from "./middleware/arrival.ts";
+import { REST_MAX_BODY_BYTES, restBodyLimit } from "./middleware/bodyLimit.ts";
 import { logMiddleware } from "./middleware/log.ts";
 import { getRequestId, requestIdMiddleware } from "./middleware/requestId.ts";
 import { mountFileRoutes } from "./routes/files.ts";
@@ -58,6 +60,8 @@ export function buildHttpService(deps: HttpAppDeps = {}): HttpService {
 
   app.use("*", requestIdMiddleware());
   app.use("*", logMiddleware({ logger }));
+  app.use("/v1/*", arrivalMiddleware(deps.clock ?? monotonicNow));
+  app.use("/v1/*", restBodyLimit(REST_MAX_BODY_BYTES));
 
   const healthzThreshold = (deps.config?.syncHealth ?? DEFAULT_SYNC_HEALTH).healthzFailureThreshold;
   app.get("/healthz", (c) => {
@@ -105,17 +109,11 @@ export function buildHttpService(deps: HttpAppDeps = {}): HttpService {
   }
 
   app.onError((err, c) => {
-    const requestId = getRequestId(c);
-    const env = mapErrorToHttp(err, requestId);
-    if (env.status >= 500) {
-      logger.error("http error", {
-        requestId,
-        method: c.req.method,
-        path: c.req.path,
-        error: err.message,
-      });
-    }
-    return c.json(env.body, env.status as 400 | 404 | 415 | 409 | 502 | 500);
+    const env = mapErrorToHttp(err, getRequestId(c), logger, {
+      method: c.req.method,
+      path: c.req.path,
+    });
+    return c.json(env.body, env.status);
   });
   app.notFound((c) =>
     c.json({ error: { code: "not_found", message: `route ${c.req.path} not found` } }, 404),

@@ -3,6 +3,7 @@ import { OBError } from "../errors.ts";
 import { isMarkdownPath } from "../vault/contentType.ts";
 import { type VaultServiceDeps, readFile } from "../vault/files.ts";
 import { listPaths } from "../vault/paths.ts";
+import { resourceFailure } from "./errors.ts";
 
 export const RESOURCE_PAGE_LIMIT = 100;
 
@@ -90,11 +91,16 @@ export function buildResourceHandler(
       const startSlug = decoded?.slug ?? all[0];
       if (!all.includes(startSlug ?? "")) return { resources: [] };
       const slug = startSlug as string;
-      const page = await listPaths(deps, slug, {
-        type: "file",
-        limit: pageLimit,
-        cursor: decoded?.innerCursor,
-      });
+      let page: Awaited<ReturnType<typeof listPaths>>;
+      try {
+        page = await listPaths(deps, slug, {
+          type: "file",
+          limit: pageLimit,
+          cursor: decoded?.innerCursor,
+        });
+      } catch (e) {
+        throw resourceFailure(e, deps.logger, { method: "resources/list", vault: slug });
+      }
       const resources = page.items
         .filter((it) => isMarkdownPath(it.path))
         .map((it) => ({
@@ -121,7 +127,7 @@ export function buildResourceHandler(
         result = await readFile(deps, slug, path);
       } catch (e) {
         if (e instanceof OBError) throw notFound(uri);
-        throw e;
+        throw resourceFailure(e, deps.logger, { method: "resources/read", vault: slug, path });
       }
       return {
         contents: [{ uri, mimeType: MARKDOWN_MIME, text: new TextDecoder().decode(result.bytes) }],

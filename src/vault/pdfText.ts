@@ -1,17 +1,10 @@
 import { extractText, getDocumentProxy } from "unpdf";
-import { OBError } from "../errors.ts";
+import { PdfExtractionError } from "../errors.ts";
 
 export interface PdfExtraction {
   readonly markdown: string;
   readonly pages: number;
   readonly hasTextLayer: boolean;
-}
-
-export class PdfExtractionError extends OBError {
-  override readonly code = "extraction_failed" as const;
-  constructor(message: string, details?: Record<string, unknown>) {
-    super(message, details);
-  }
 }
 
 function normalizePage(text: string): string {

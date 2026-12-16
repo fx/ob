@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildHashEmbedder, buildMapEmbedder } from "../../src/embeddings/fake.ts";
-import { EmbedderError } from "../../src/embeddings/index.ts";
+import { EmbedderError } from "../../src/errors.ts";
 
 describe("buildHashEmbedder", () => {
   test("returns deterministic vectors of the requested dim", async () => {

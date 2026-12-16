@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { PdfExtractionError, extractPdfMarkdown } from "../../src/vault/pdfText.ts";
+import { PdfExtractionError } from "../../src/errors.ts";
+import { extractPdfMarkdown } from "../../src/vault/pdfText.ts";
 import { loadPdfFixture } from "../helpers/loadPdfFixture.ts";
 
 describe("extractPdfMarkdown", () => {

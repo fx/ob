@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../../src/config/index.ts";
-import { EmbedderError, buildEmbedder } from "../../src/embeddings/index.ts";
+import { buildEmbedder } from "../../src/embeddings/index.ts";
+import { EmbedderError } from "../../src/errors.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 function baseConfig(over: Partial<Config> = {}): Config {

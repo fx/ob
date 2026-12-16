@@ -1,3 +1,5 @@
+import type { Logger } from "./log.ts";
+
 export type ErrorCode =
   | "vault_not_found"
   | "not_found"
@@ -10,6 +12,7 @@ export type ErrorCode =
   | "patch_ambiguous"
   | "folder_not_empty"
   | "already_exists"
+  | "payload_too_large"
   | "embedder_failed"
   | "extraction_failed"
   | "internal";
@@ -26,6 +29,7 @@ export const ERROR_CODES: readonly ErrorCode[] = Object.freeze([
   "patch_ambiguous",
   "folder_not_empty",
   "already_exists",
+  "payload_too_large",
   "embedder_failed",
   "extraction_failed",
   "internal",
@@ -139,6 +143,64 @@ export class AlreadyExistsError extends OBError {
     super(`"${path}": ${reason}`, { path });
     this.path = path;
   }
+}
+
+export class PayloadTooLargeError extends OBError {
+  override readonly code = "payload_too_large" as const;
+  readonly limit: number;
+  constructor(limit: number) {
+    super(`request body exceeds ${limit} bytes`, { limit });
+    this.limit = limit;
+  }
+}
+
+export class PdfExtractionError extends OBError {
+  override readonly code = "extraction_failed" as const;
+  constructor(message: string, details?: Record<string, unknown>) {
+    super(message, details);
+  }
+}
+
+export class EmbedderError extends OBError {
+  override readonly code = "embedder_failed" as const;
+  constructor(message: string) {
+    super(message);
+  }
+}
+
+export type FailureCode = "internal" | "embedder_failed";
+
+export const FAILURE_MESSAGES: Readonly<Record<FailureCode, string>> = Object.freeze({
+  internal: "internal server error",
+  embedder_failed: "the embedding provider failed",
+});
+
+export const FAILURE_LOG_MESSAGE = "request failed";
+
+export interface Failure {
+  readonly code: FailureCode;
+  readonly message: string;
+}
+
+export type ClientError = OBError & { readonly code: Exclude<ErrorCode, FailureCode> };
+
+export function isClientError(error: unknown): error is ClientError {
+  return error instanceof OBError && !(error.code in FAILURE_MESSAGES);
+}
+
+export function reportFailure(
+  error: unknown,
+  logger: Pick<Logger, "error"> | undefined,
+  fields: Record<string, unknown> = {},
+): Failure {
+  const code: FailureCode =
+    error instanceof OBError && error.code === "embedder_failed" ? "embedder_failed" : "internal";
+  logger?.error(FAILURE_LOG_MESSAGE, {
+    ...fields,
+    code,
+    error: error instanceof Error ? error.message : String(error),
+  });
+  return { code, message: FAILURE_MESSAGES[code] };
 }
 
 export const MAX_PATH_BYTES = 1024;

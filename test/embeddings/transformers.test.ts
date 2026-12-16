@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { EmbedderError } from "../../src/embeddings/index.ts";
 import {
   type TransformersModule,
   type TransformersPipeline,
@@ -7,6 +6,7 @@ import {
   importTransformers,
   realLoadPipeline,
 } from "../../src/embeddings/transformers.ts";
+import { EmbedderError } from "../../src/errors.ts";
 
 const E2E = process.env.INDEXER_E2E === "1";
 

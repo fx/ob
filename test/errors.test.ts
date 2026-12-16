@@ -138,6 +138,7 @@ describe("typed error classes", () => {
     expect(set.has("patch_ambiguous")).toBe(true);
     expect(set.has("folder_not_empty")).toBe(true);
     expect(set.has("already_exists")).toBe(true);
+    expect(set.has("payload_too_large")).toBe(true);
     expect(set.has("embedder_failed")).toBe(true);
     expect(set.has("extraction_failed")).toBe(true);
     expect(set.has("internal")).toBe(true);
