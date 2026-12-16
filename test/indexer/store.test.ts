@@ -1460,6 +1460,35 @@ describe("openVaultStore releases what it opened when it fails", () => {
     });
   }
 
+  test("a table close that fails still closes the connection", async () => {
+    const dataDir = tmpDir("close-throws");
+    const closes: string[] = [];
+    const connect = (async (path: string) => {
+      const db = await lancedb.connect(path);
+      return {
+        tableNames: () => db.tableNames(),
+        close: () => {
+          closes.push("db");
+          db.close();
+        },
+        createEmptyTable: async (...args: Parameters<lancedb.Connection["createEmptyTable"]>) => {
+          const table = await db.createEmptyTable(...args);
+          return {
+            listIndices: () => table.listIndices(),
+            close: () => {
+              closes.push("table");
+              table.close();
+              throw new Error("table close failed");
+            },
+          };
+        },
+      };
+    }) as unknown as typeof lancedb.connect;
+    const store = await openVaultStore({ dataDir, slug: "v", dim: 4, connect });
+    await store.close();
+    expect(closes).toEqual(["table", "db"]);
+  });
+
   test("closing a store twice closes its handles once", async () => {
     const dataDir = tmpDir("close-twice");
     const closes: string[] = [];
