@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
 import { chosenModelDir, modelDirProblem, resolvedPath } from "./model-dir.ts";
@@ -96,6 +96,31 @@ describe("OB_E2E_MODELS", () => {
     expect(modelDirProblem(aboveHome, guard)).not.toBeNull();
   });
 
+  test("a path through a directory that cannot be read is refused, not guessed", () => {
+    const { repo, home, outside } = layout();
+    const locked = join(outside, "locked");
+    mkdirSync(locked);
+    symlinkSync(join(repo, "src"), join(locked, "link"));
+    chmodSync(locked, 0o000);
+    try {
+      const problem = modelDirProblem(join(locked, "link", "models"), { repo, home });
+      if (process.getuid?.() === 0) expect(problem).toContain("is the repository or inside it");
+      else expect(problem).toContain("cannot be resolved");
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  });
+
+  test("a missing directory or a file in the way continues by name", () => {
+    const { repo, home, outside } = layout();
+    writeFileSync(join(outside, "file"), "");
+    expect(resolvedPath(join(outside, "file", "below"))).toBe(
+      join(resolvedPath(outside), "file", "below"),
+    );
+    expect(modelDirProblem(join(outside, "file", "below"), { repo, home })).toBeNull();
+    expect(modelDirProblem(join(outside, "none", "below"), { repo, home })).toBeNull();
+  });
+
   test("a link loop is refused", () => {
     const { repo, home, outside } = layout();
     const a = join(outside, "a");
@@ -132,7 +157,9 @@ describe("OB_E2E_MODELS", () => {
     const setup = source.slice(source.indexOf("beforeAll(async () => {"));
     const check = setup.indexOf("const dir = modelCache();");
     expect(check).toBeGreaterThan(-1);
-    expect(setup.indexOf("Docker(")).toBeGreaterThan(check);
+    const firstCall = /\b(?:mustDocker|docker)\(/.exec(setup);
+    expect(firstCall?.[0]).toBe("mustDocker(");
+    expect(firstCall?.index).toBeGreaterThan(check);
     expect(source).toContain("resolve(chosenModelDir(process.env.OB_E2E_MODELS) ?? tempDir(");
   });
 });

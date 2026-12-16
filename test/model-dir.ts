@@ -24,7 +24,9 @@ function walk(base: string, path: string, budget: Budget): string {
     let isLink: boolean;
     try {
       isLink = lstatSync(next).isSymbolicLink();
-    } catch {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
       current = next;
       continue;
     }
