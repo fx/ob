@@ -28,6 +28,8 @@ test("append_file Markdown parity (indexed=true on both)", async () => {
   });
   expect((mcp.body as { indexed: boolean }).indexed).toBe(true);
   expect((rest.body as { indexed: boolean }).indexed).toBe(true);
+  expect((mcp.body as { created: boolean }).created).toBe(false);
+  expect((rest.body as { created: boolean }).created).toBe(false);
   expect(readFileSync(join(fx.vaultRoot, "m.md"), "utf8")).toBe("head\ntail\n");
   expect(readFileSync(join(fx.vaultRoot, "r.md"), "utf8")).toBe("head\ntail\n");
 });

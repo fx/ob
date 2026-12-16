@@ -39,7 +39,7 @@ export function mountFileRoutes(app: Hono, deps: RouteDeps): void {
       bytes = await readBodyBytes(c);
     }
     const out = await appendFile(deps, slug, path, bytes);
-    return c.json({ ...out, created: false });
+    return c.json(out);
   });
 
   app.get("/v1/vaults/:slug/files/:path{.+}", async (c) => {
