@@ -54,58 +54,8 @@ export function jsonSyntaxErrorAt(text: string): number | null {
     return false;
   };
 
-  const closeOrComma = (close: string): "closed" | "next" | "error" => {
-    skipWhitespace();
-    const ch = text.charAt(i);
-    if (ch === close) {
-      i++;
-      return "closed";
-    }
-    if (ch !== ",") return "error";
-    i++;
-    return "next";
-  };
-
-  const array = (): boolean => {
-    i++;
-    skipWhitespace();
-    if (text.charAt(i) === "]") {
-      i++;
-      return true;
-    }
-    while (true) {
-      if (!value()) return false;
-      const step = closeOrComma("]");
-      if (step !== "next") return step === "closed";
-    }
-  };
-
-  const object = (): boolean => {
-    i++;
-    skipWhitespace();
-    if (text.charAt(i) === "}") {
-      i++;
-      return true;
-    }
-    while (true) {
-      skipWhitespace();
-      if (text.charAt(i) !== '"' || !string()) return false;
-      skipWhitespace();
-      if (text.charAt(i) !== ":") return false;
-      i++;
-      if (!value()) return false;
-      const step = closeOrComma("}");
-      if (step !== "next") return step === "closed";
-    }
-  };
-
-  const value = (): boolean => {
-    skipWhitespace();
+  const scalar = (): boolean => {
     switch (text.charAt(i)) {
-      case "{":
-        return object();
-      case "[":
-        return array();
       case '"':
         return string();
       case "t":
@@ -119,9 +69,52 @@ export function jsonSyntaxErrorAt(text: string): number | null {
     }
   };
 
-  if (!value()) return i;
-  skipWhitespace();
-  return i < text.length ? i : null;
+  const key = (): boolean => {
+    skipWhitespace();
+    if (text.charAt(i) !== '"' || !string()) return false;
+    skipWhitespace();
+    if (text.charAt(i) !== ":") return false;
+    i++;
+    return true;
+  };
+
+  const open: string[] = [];
+  let expectValue = true;
+
+  while (true) {
+    skipWhitespace();
+    if (expectValue) {
+      const ch = text.charAt(i);
+      if (ch === "[" || ch === "{") {
+        i++;
+        skipWhitespace();
+        const close = ch === "[" ? "]" : "}";
+        if (text.charAt(i) === close) {
+          i++;
+          expectValue = false;
+          continue;
+        }
+        open.push(close);
+        if (ch === "{" && !key()) return i;
+        continue;
+      }
+      if (!scalar()) return i;
+      expectValue = false;
+      continue;
+    }
+    const close = open.at(-1);
+    if (close === undefined) return i < text.length ? i : null;
+    const ch = text.charAt(i);
+    if (ch === close) {
+      i++;
+      open.pop();
+      continue;
+    }
+    if (ch !== ",") return i;
+    i++;
+    if (close === "}" && !key()) return i;
+    expectValue = true;
+  }
 }
 
 export function describeJsonPosition(text: string, offset: number): string {

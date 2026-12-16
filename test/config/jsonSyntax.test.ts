@@ -59,6 +59,30 @@ describe("jsonSyntaxErrorAt — offset of the first error", () => {
   }
 });
 
+describe("jsonSyntaxErrorAt — deep nesting", () => {
+  const depth = 200_000;
+
+  test("unterminated deep arrays fail at the end without exhausting the stack", () => {
+    const text = "[".repeat(depth);
+    expect(jsonSyntaxErrorAt(text)).toBe(depth);
+  });
+
+  test("deep objects with a bad value fail at that value", () => {
+    const text = `${'{"a":'.repeat(depth)}x`;
+    expect(jsonSyntaxErrorAt(text)).toBe(depth * 5);
+  });
+
+  test("deeply nested valid input is accepted", () => {
+    const text = `${"[".repeat(depth)}${"]".repeat(depth)}`;
+    expect(jsonSyntaxErrorAt(text)).toBeNull();
+  });
+
+  test("a mismatched closer deep inside fails at the closer", () => {
+    const text = `${"[".repeat(depth)}}`;
+    expect(jsonSyntaxErrorAt(text)).toBe(depth);
+  });
+});
+
 describe("describeJsonPosition", () => {
   test("single line counts columns from 1", () => {
     expect(describeJsonPosition("abc", 0)).toBe("line 1, column 1");

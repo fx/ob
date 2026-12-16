@@ -45,6 +45,12 @@ describe("VAULTS_JSON strict schema", () => {
     expect(err.message).toBe("VAULTS_JSON is not valid JSON: syntax error at line 1, column 14");
   });
 
+  test("deeply nested malformed input gives the normal error with a position", () => {
+    const err = configError({ ...BASE, VAULTS_JSON: "[".repeat(50_000) });
+    expect(err.exitCode).toBe(78);
+    expect(err.message).toBe("VAULTS_JSON is not valid JSON: syntax error at line 1, column 50001");
+  });
+
   test("a syntax error on a later line gives its line and column", () => {
     const err = configError({ ...BASE, VAULTS_JSON: '[\n  {"name": v}\n]' });
     expect(err.message).toBe("VAULTS_JSON is not valid JSON: syntax error at line 2, column 12");
