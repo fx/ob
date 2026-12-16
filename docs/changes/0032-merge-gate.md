@@ -59,7 +59,7 @@ One `ci.yml` on every pull request, every push to `main`, and every `v*` tag. On
 | `site` | builds the landing page | no site file changed |
 | `gate` | fails unless every job above succeeded or was left out by this table | never |
 | `publish` | pushes the image `image` tested in the same run; the only job with `packages: write` | not `main` and not a tag, `gate` failed, or `image` was left out |
-| `release` | runs release-please, which opens the release pull request and creates the tag and GitHub release; the only job with `contents: write` | not `main`, or `gate` failed |
+| `release` | runs release-please with `RELEASE_PLEASE_TOKEN` and no fallback, so its release pull request and its tag start `ci.yml` like any other; fails if the secret is missing; the only job with `contents: write` | not `main`, or `gate` failed |
 | `deploy-site` | deploys the page `site` built in the same run to GitHub Pages | not `main`, `gate` failed, or `site` was left out |
 
 A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test/site/`, because `test` is left out when only those files change and `static` is not. [0043](0043-docs-parity.md) and [0034](0034-site-gates.md) add the first ones.
@@ -90,7 +90,7 @@ A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test
   - [ ] Test of the gate's decision table: succeeded, failed, cancelled, left out by rule, left out for any other reason; and that `publish`, `release` and `deploy-site` do not run on a push to `main` whose `gate` failed.
   - [ ] `test/docker.test.ts` starts the image, waits for `/healthz`, writes a note over REST, and finds it through search.
 - [ ] `.github/dependabot.yml` for `bun` (`/` and `/site`), `github-actions` and `docker`; `minimumReleaseAge` of 7 days in `bunfig.toml`.
-- [ ] Repository owner, by hand: ruleset on `main` (pull request required, `gate` required and up to date, no force push), squash title set to the pull request title, default workflow token read-only. Then prove it with a throwaway pull request that fails a test and cannot be merged.
+- [ ] Repository owner, by hand: a `RELEASE_PLEASE_TOKEN` secret (a GitHub App token or fine-grained PAT limited to this repository's contents and pull requests), confirmed by a release pull request whose `gate` runs; then the ruleset on `main` (pull request required, `gate` required and up to date, no force push), squash title set to the pull request title, default workflow token read-only. Then prove it with a throwaway pull request that fails a test and cannot be merged.
 - [ ] Tracking: tick this list, set Status to complete, remove the **Planned** markers for this change in the Architecture and Landing Site specs, sync `docs/index.yml` / `docs/index.md`.
 
 ## Open Questions
