@@ -4,6 +4,7 @@ import { AlreadyExistsError, DocNotFoundError, InvalidPathError } from "../error
 import { type VaultServiceDeps, resolveVault, tryReindexResult } from "./files.ts";
 import {
   type GuardContext,
+  assertContained,
   atStep,
   createdStagingRoot,
   guardContext,
@@ -73,6 +74,8 @@ export async function copyPath(
   const first = await withPathLocks(
     [pathLockKey(v.root, src), pathLockKey(v.root, dst)],
     async (): Promise<CopyPathResult | { readonly created: string[] }> => {
+      await assertContained(g, srcAbs);
+      await assertContained(g, dstAbs);
       const sst = await lstatSource(srcAbs, src);
       if (!sst.isDirectory()) return copyFileLocked(deps, slug, g, pair, opts.overwrite === true);
       if (opts.recursive !== true) {

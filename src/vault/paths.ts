@@ -263,6 +263,7 @@ export async function deletePath(
   await assertContained(g, abs);
   refuseSpecialEntry(await lstatOrNull(abs), rel);
   const removedFolder = await withPathLock(pathLockKey(v.root, rel), async (): Promise<boolean> => {
+    await assertContained(g, abs);
     let st: import("node:fs").Stats;
     try {
       st = await fs.lstat(abs);
@@ -446,6 +447,8 @@ export async function movePath(
     const moved = await withPathLocks(
       [pathLockKey(v.root, src), pathLockKey(v.root, dst)],
       async (): Promise<Moved> => {
+        await assertContained(g, srcAbs);
+        await assertContained(g, dstAbs);
         const sst = await lstatSource(srcAbs, src);
         const type: PathType = sst.isDirectory() ? "folder" : "file";
         const dstSt = await lstatDestination(dstAbs, dst);

@@ -127,6 +127,45 @@ describe("a parent swapped for a symlink while a write waits for its lock", () =
   }
 });
 
+describe("a source's parent swapped for a symlink while a path operation waits for its lock", () => {
+  type Op = (deps: VaultServiceDeps, slug: string) => Promise<unknown>;
+  const cases: [string, string, Op][] = [
+    [
+      "folder copy",
+      "d/src",
+      (d, s) => copyPath(d, s, "d/src", { destination: "new/dst", recursive: true }),
+    ],
+    ["file copy", "d/src/f.md", (d, s) => copyPath(d, s, "d/src/f.md", { destination: "new/dst" })],
+    ["folder move", "d/src", (d, s) => movePath(d, s, "d/src", { destination: "new/dst" })],
+    ["file move", "d/src/f.md", (d, s) => movePath(d, s, "d/src/f.md", { destination: "new/dst" })],
+    ["folder delete", "d/src", (d, s) => deletePath(d, s, "d/src", { recursive: true })],
+    ["file delete", "d/src/f.md", (d, s) => deletePath(d, s, "d/src/f.md")],
+  ];
+  for (const [name, source, op] of cases) {
+    test(`${name} is invalid_path before it takes any step`, async () => {
+      const fx = makeVaultFixture();
+      const out = outsideDir();
+      put(out, "src/f.md", "OUTSIDE");
+      put(fx.root, "d/src/f.md", "INSIDE");
+      const steps: GuardSite[] = [];
+      const deps = stepping(fx, (site) => {
+        steps.push(site);
+      });
+      const { result } = await whileLocked(
+        fx,
+        source,
+        () => swapForSymlink(fx.root, "d", out),
+        () => op(deps, fx.slug),
+      );
+      await expect(result).rejects.toBeInstanceOf(InvalidPathError);
+      expect({ name, steps }).toEqual({ name, steps: [] });
+      expect(existsSync(join(fx.root, "new"))).toBe(false);
+      expect(tree(out)).toEqual(["keep.md", "src", "src/f.md"]);
+      expect(read(join(fx.root, "d-real"), "src/f.md")).toBe("INSIDE");
+    });
+  }
+});
+
 describe("a failure injected at any step leaves the folder listing unchanged", () => {
   const writeSites = [
     "parents.mkdir",
