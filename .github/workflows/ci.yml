@@ -340,6 +340,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
     steps:
       - env:
           TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
@@ -349,7 +352,22 @@ jobs:
             exit 1
           fi
 
-      - uses: googleapis/release-please-action@v4
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$tip" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "main is at $tip, not $SHA; the run for $tip releases once its gate passes"
+          fi
+
+      - if: steps.tip.outputs.current == 'true'
+        uses: googleapis/release-please-action@v4
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
@@ -359,6 +377,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     concurrency:
@@ -368,5 +387,23 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: fresh
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          newer=$(git log --format=%H "$SHA..origin/main" -- site/)
+          if [ -z "$newer" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            printf 'newer commits on main change site/, and their run deploys:\n%s\n' "$newer"
+          fi
+
       - id: deployment
+        if: steps.fresh.outputs.current == 'true'
         uses: actions/deploy-pages@v4

@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LEFT_OUT, type Need, TITLE, classify, decide } from "./ci.ts";
+import { classify, decide, LEFT_OUT, type Need, TITLE } from "./ci.ts";
 
 const WORKFLOWS = join(import.meta.dir, "..", ".github", "workflows");
 
 interface Step {
+  readonly id?: string;
+  readonly if?: string;
+  readonly env?: Readonly<Record<string, string>>;
   readonly uses?: string;
   readonly with?: Readonly<Record<string, unknown>>;
   readonly run?: string;
@@ -16,6 +19,7 @@ interface Job {
   readonly if?: string;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly "timeout-minutes"?: number;
+  readonly concurrency?: Readonly<Record<string, unknown>>;
   readonly steps?: Step[];
 }
 
@@ -330,6 +334,36 @@ describe("ci.yml", () => {
         }
       }
     }
+  });
+
+  test("release runs one at a time and only for the commit at the tip of main", () => {
+    const j = job("release");
+    expect(j.concurrency).toEqual({ group: "release", "cancel-in-progress": false });
+    const steps = j.steps ?? [];
+    const tip = steps.findIndex((s) => s.id === "tip");
+    const please = steps.findIndex((s) => s.uses?.startsWith("googleapis/release-please-action@"));
+    expect(tip).toBeGreaterThan(-1);
+    expect(please).toBeGreaterThan(tip);
+    expect(steps[tip]?.run).toContain('gh api "repos/$REPO/commits/main"');
+    expect(steps[tip]?.run).toContain('[ "$tip" = "$SHA" ]');
+    expect(steps[tip]?.env?.SHA).toBe("${{ github.sha }}");
+    expect(steps[please]?.if).toBe("steps.tip.outputs.current == 'true'");
+  });
+
+  test("deploy-site deploys one at a time and skips when a newer commit on main changed the site", () => {
+    const j = job("deploy-site");
+    expect(j.concurrency).toEqual({ group: "pages", "cancel-in-progress": false });
+    const steps = j.steps ?? [];
+    const checkout = steps.findIndex((s) => s.uses?.startsWith("actions/checkout@"));
+    const fresh = steps.findIndex((s) => s.id === "fresh");
+    const deploy = steps.findIndex((s) => s.uses?.startsWith("actions/deploy-pages@"));
+    expect(steps[checkout]?.with?.["fetch-depth"]).toBe(0);
+    expect(fresh).toBeGreaterThan(checkout);
+    expect(deploy).toBeGreaterThan(fresh);
+    expect(steps[fresh]?.run).toContain('git log --format=%H "$SHA..origin/main" -- site/');
+    expect(steps[fresh]?.env?.SHA).toBe("${{ github.sha }}");
+    expect(steps[deploy]?.if).toBe("steps.fresh.outputs.current == 'true'");
+    expect(job("site").if).toBe("needs.changes.outputs.site == 'true'");
   });
 
   test("release fails without its token and has no fallback", () => {
