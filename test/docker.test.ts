@@ -67,7 +67,7 @@ function stubOb(): string {
 }
 
 function modelCache(): string {
-  const dir = process.env.OB_E2E_MODELS ?? tempDir("models");
+  const dir = resolve(process.env.OB_E2E_MODELS ?? tempDir("models"));
   mkdirSync(dir, { recursive: true });
   chmodSync(dir, 0o777);
   return dir;
@@ -100,12 +100,14 @@ async function status(url: string): Promise<number> {
 describe("docker image (DOCKER_E2E=1)", () => {
   let container = "";
   let base = "";
+  let models = "";
 
   beforeAll(async () => {
     if (!E2E_ENABLED) return;
     if (!PREBUILT) await mustDocker(["build", "-t", IMAGE_TAG, "."], BUILD_TIMEOUT_MS);
     const stub = stubOb();
     const path = await imagePath();
+    models = modelCache();
     const id = await mustDocker([
       "run",
       "--detach",
@@ -120,7 +122,7 @@ describe("docker image (DOCKER_E2E=1)", () => {
       "--volume",
       `${stub}:/opt/ob-stub:ro`,
       "--volume",
-      `${modelCache()}:/data/models`,
+      `${models}:/data/models`,
       IMAGE_TAG,
     ]);
     container = id.trim();
@@ -129,11 +131,28 @@ describe("docker image (DOCKER_E2E=1)", () => {
   }, BUILD_TIMEOUT_MS + RUN_TIMEOUT_MS);
 
   afterAll(async () => {
-    if (container === "") return;
-    const logs = await docker(["logs", container]);
-    process.stderr.write(logs.stdout + logs.stderr);
-    await docker(["rm", "--force", "--volumes", container]);
-  }, RUN_TIMEOUT_MS);
+    if (container !== "") {
+      const logs = await docker(["logs", container]);
+      process.stderr.write(logs.stdout + logs.stderr);
+      await docker(["rm", "--force", "--volumes", container]);
+    }
+    if (models !== "") {
+      await mustDocker([
+        "run",
+        "--rm",
+        "--user",
+        "0",
+        "--entrypoint",
+        "chmod",
+        "--volume",
+        `${models}:/data/models`,
+        IMAGE_TAG,
+        "-R",
+        "a+rwX",
+        "/data/models",
+      ]);
+    }
+  }, 2 * RUN_TIMEOUT_MS);
 
   it.skipIf(!E2E_ENABLED)(
     "exposes the `ob` binary on PATH",
