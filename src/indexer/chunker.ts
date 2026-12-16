@@ -138,7 +138,7 @@ function collectSections(
   return sections;
 }
 
-const BLANK_LINE_RE = /(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))+/;
+const BLANK_LINE_RE = /(?:\r\n|\r(?!\n)|\n)(?:[ \t]*(?:\r\n|\r(?!\n)|\n))+/;
 
 const LAST_SPACE_RE = /\s\S*$/;
 

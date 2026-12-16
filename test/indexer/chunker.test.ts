@@ -347,6 +347,30 @@ describe("chunker completeness", () => {
     for (const t of out) expect(t).toBe(para);
   });
 
+  test("a single CRLF inside a long paragraph is one line end, not a paragraph break", () => {
+    const crlf = texts(`# H\r\n\r\n${"x".repeat(1600)}\r\ntail`);
+    expect(crlf).toEqual(["x".repeat(1500), `${"x".repeat(100)}\r\ntail`]);
+    const lf = texts(`# H\n\n${"x".repeat(1600)}\ntail`);
+    expect(crlf.map((t) => t.replace(/\r\n/g, "\n"))).toEqual(lf);
+  });
+
+  test("CRLF and CR line ends inside long paragraphs are never paragraph breaks", () => {
+    const lines = Array.from({ length: 60 }, (_, i) =>
+      Array.from({ length: 8 }, (_, j) => `l${i}w${j}`).join(" "),
+    );
+    const words = lines.join(" ").split(" ");
+    const lf = texts(`# H\n\n${lines.join("\n")}`);
+    const cr = texts(`# H\r\r${lines.join("\r")}`);
+    expect(cr.map((t) => t.replace(/\r/g, "\n"))).toEqual(lf);
+    const crlf = texts(`# H\r\n\r\n${lines.join("\r\n")}`);
+    expect(crlf.length).toBe(2);
+    for (const t of crlf) {
+      expect(t.length).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
+      expect(t).toMatch(/^l\d+w\d+(?:(?: |\r\n)l\d+w\d+)*$/);
+    }
+    expect(crlf.join(" ").split(/ |\r\n/)).toEqual(words);
+  });
+
   test("a long paragraph is cut at the last space before the limit", () => {
     const words = Array.from({ length: 600 }, (_, i) => `w${i}`);
     const out = texts(`# H\n\n${words.join(" ")}`);
