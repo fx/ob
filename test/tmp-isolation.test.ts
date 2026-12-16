@@ -55,7 +55,9 @@ describe("per-file TMPDIR", () => {
       parentWatcher.close();
     }
     expect(parentSeen.filter((e) => e.startsWith(".tmp"))).toEqual([]);
-    expect(written.filter((e) => e.startsWith(".tmp")).length).toBeGreaterThan(0);
+    const scratch = [...new Set(written.filter((e) => e.startsWith(".tmp")))];
+    expect(scratch.length).toBeGreaterThan(0);
+    expect(scratch.filter((e) => existsSync(join(own, e)))).toEqual([]);
   });
 
   test("releasing a TMPDIR removes it with whatever native code left in it and restores the parent", () => {
