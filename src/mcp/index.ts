@@ -449,6 +449,23 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     return pair;
   }
 
+  async function handedOut(admission: Admission, res: Response): Promise<boolean> {
+    const session = admission.session;
+    if (session === undefined) return true;
+    if (admission.done || res.status !== 200) return false;
+    if (res.headers.get("mcp-session-id") !== session.id) return false;
+    try {
+      const body = (await res.clone().json()) as { result?: unknown };
+      return body.result !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
+  function abandon(admission: Admission): void {
+    if (admission.session !== undefined) void release(admission.session.id);
+  }
+
   function settle(admission: Admission): void {
     admissions.delete(admission);
     const session = admission.session;
@@ -548,7 +565,12 @@ export function buildMcpRoutes(deps: McpRoutesDeps): McpRoutes {
     const admission = track();
     const unwatch = watchAbort(c.req.raw.signal, () => admission.answer(requestAborted()));
     try {
-      return await Promise.race([admission.answered, initialize(c, resolved, key, admission)]);
+      const res = await Promise.race([admission.answered, initialize(c, resolved, key, admission)]);
+      if (!(await handedOut(admission, res))) abandon(admission);
+      return res;
+    } catch (e) {
+      abandon(admission);
+      throw e;
     } finally {
       unwatch();
       settle(admission);

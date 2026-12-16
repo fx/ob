@@ -517,7 +517,106 @@ describe("MCP session release", () => {
   }
 });
 
+describe("MCP initialize that does not hand out its session", () => {
+  type After = (res: Response, abort: AbortController) => Promise<Response>;
+  const outcomes: [string, After][] = [
+    [
+      "the client aborts after registration",
+      async (_res, abort): Promise<Response> => {
+        abort.abort();
+        return new Promise<Response>(() => undefined);
+      },
+    ],
+    [
+      "the transport fails after registration",
+      async (): Promise<Response> => {
+        throw new Error("transport failed");
+      },
+    ],
+    [
+      "the answer is an HTTP error",
+      async (res): Promise<Response> =>
+        new Response(await res.text(), { status: 400, headers: res.headers }),
+    ],
+    [
+      "the answer is a JSON-RPC error",
+      async (res): Promise<Response> =>
+        Response.json(
+          { jsonrpc: "2.0", id: 1, error: { code: -32603, message: "boom" } },
+          { headers: res.headers },
+        ),
+    ],
+    [
+      "the answer is not JSON",
+      async (res): Promise<Response> => new Response("nope", { headers: res.headers }),
+    ],
+    [
+      "the answer carries no session id",
+      async (res): Promise<Response> => Response.json(await res.json()),
+    ],
+  ];
+
+  for (const [outcome, after] of outcomes) {
+    test(`releases the registered session when ${outcome}`, async () => {
+      const h = await harness(`life-init-${outcome.split(" ").slice(-2).join("-")}`);
+      const original = WebStandardStreamableHTTPServerTransport.prototype.handleRequest;
+      const abort = new AbortController();
+      const handle = spyOn(
+        WebStandardStreamableHTTPServerTransport.prototype,
+        "handleRequest",
+      ).mockImplementation(async function (
+        this: WebStandardStreamableHTTPServerTransport,
+        req: Request,
+      ): Promise<Response> {
+        return after(await original.call(this, req), abort);
+      });
+      try {
+        const res = await h.app.request("/mcp", {
+          method: "POST",
+          headers: { accept: ACCEPT, "content-type": "application/json" },
+          body: INITIALIZE,
+          signal: abort.signal,
+        });
+        await res.text();
+        expect(h.uuids()).toBe(1);
+      } finally {
+        handle.mockRestore();
+      }
+      expect(await status(h.app, h.lastUuid())).toBe(404);
+      expect(h.sweeping()).toBe(false);
+      const kept = await open(h.app);
+      expect(await status(h.app, kept)).toBe(200);
+    });
+  }
+});
+
 describe("MCP shutdown", () => {
+  test("an initialize registered when shutdown begins is answered as unknown and releases its session", async () => {
+    const h = await harness("life-close-registered");
+    const original = WebStandardStreamableHTTPServerTransport.prototype.handleRequest;
+    const handle = spyOn(
+      WebStandardStreamableHTTPServerTransport.prototype,
+      "handleRequest",
+    ).mockImplementation(async function (
+      this: WebStandardStreamableHTTPServerTransport,
+      req: Request,
+    ): Promise<Response> {
+      const res = await original.call(this, req);
+      await h.mcp.close();
+      return res;
+    });
+    try {
+      const res = await initialize(h.app);
+      expect(res.status).toBe(404);
+      expect((await errorOf(res)).code).toBe(-32001);
+    } finally {
+      handle.mockRestore();
+    }
+    expect(h.uuids()).toBe(1);
+    expect(await status(h.app, h.lastUuid())).toBe(404);
+    expect(h.sweeping()).toBe(false);
+  });
+
   test("an initialize whose body is still arriving at shutdown is refused and registers nothing", async () => {
     const h = await harness("life-close-body");
     const held = heldInitialize(h.app);
