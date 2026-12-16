@@ -24,10 +24,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun hadolint actionlint shellcheck zizmor
 
       - uses: actions/cache@v4
         with:
@@ -35,23 +38,10 @@ jobs:
           key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}
           restore-keys: ${{ runner.os }}-bun-
 
-      - name: Install hadolint
-        run: |
-          tmp=$(mktemp -d)
-          base=https://github.com/hadolint/hadolint/releases/download/v2.12.0
-          curl --fail -sSL -o "$tmp/hadolint-Linux-x86_64" "$base/hadolint-Linux-x86_64"
-          curl --fail -sSL -o "$tmp/hadolint-Linux-x86_64.sha256" "$base/hadolint-Linux-x86_64.sha256"
-          (cd "$tmp" && sha256sum -c hadolint-Linux-x86_64.sha256)
-          sudo mv "$tmp/hadolint-Linux-x86_64" /usr/local/bin/hadolint
-          sudo chmod +x /usr/local/bin/hadolint
-
       - run: bun install --frozen-lockfile
 
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        run: bunx tsc --noEmit
+      - name: Static checks
+        run: bun run check:static
 
       - name: Test (with coverage)
         run: bun run test:cov

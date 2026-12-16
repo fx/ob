@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Compute short SHA
         id: sha
@@ -67,13 +69,17 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Tag image as ob:test for smoke
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          primary_tag=$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | head -1)
+          primary_tag=$(printf '%s\n' "$TAGS" | head -1)
           docker tag "$primary_tag" ob:test
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: jdx/mise-action@v5
         with:
-          bun-version: 1.4.4
+          version: 2026.10.8
+          install_args: bun
+          cache: false
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -87,9 +93,11 @@ jobs:
 
       - name: Push image tags to GHCR
         if: github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
             echo "Pushing $tag"
             docker push "$tag"
-          done <<< "${{ steps.meta.outputs.tags }}"
+          done <<< "$TAGS"

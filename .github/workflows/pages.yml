@@ -29,9 +29,12 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+        with:
+          version: 2026.10.8
+          install_args: bun
       - name: Install root dependencies
         run: bun install --frozen-lockfile
       - name: Comment check

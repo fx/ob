@@ -16,9 +16,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: jdx/mise-action@v5
         with:
-          bun-version: 1.4.4
+          version: 2026.10.8
+          install_args: bun
 
       - run: bun install --frozen-lockfile
 
