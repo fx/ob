@@ -54,7 +54,13 @@
             "paths": {
               "gray-matter": "Frontmatter is read and written only through src/frontmatter.ts.",
               "js-yaml": "Frontmatter is read and written only through src/frontmatter.ts."
-            }
+            },
+            "patterns": [
+              {
+                "group": ["gray-matter/**", "js-yaml/**"],
+                "message": "Frontmatter is read and written only through src/frontmatter.ts."
+              }
+            ]
           }
         },
         "noCommonJs": "error"
@@ -103,7 +109,11 @@
                 },
                 "patterns": [
                   {
-                    "group": ["../*/**"],
+                    "group": ["gray-matter/**", "js-yaml/**"],
+                    "message": "Frontmatter is read and written only through src/frontmatter.ts."
+                  },
+                  {
+                    "group": ["**/..", "**/../*", "**/../*/**", "!**/../*.ts"],
                     "message": "schemas, errors and config import nothing from other src/ folders."
                   }
                 ]
@@ -127,7 +137,11 @@
                 },
                 "patterns": [
                   {
-                    "group": ["./*/**"],
+                    "group": ["gray-matter/**", "js-yaml/**"],
+                    "message": "Frontmatter is read and written only through src/frontmatter.ts."
+                  },
+                  {
+                    "group": ["./*", "./*/**", "**/..", "**/../**", "!./*.ts"],
                     "message": "schemas, errors and config import nothing from other src/ folders."
                   }
                 ]
@@ -151,7 +165,11 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/http/**", "**/mcp/**"],
+                    "group": ["gray-matter/**", "js-yaml/**"],
+                    "message": "Frontmatter is read and written only through src/frontmatter.ts."
+                  },
+                  {
+                    "group": ["**/http", "**/http/**", "**/mcp", "**/mcp/**"],
                     "message": "The core (vault, indexer, embeddings, obsidian) never imports an adapter (http, mcp)."
                   }
                 ]
@@ -175,7 +193,11 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/http/**"],
+                    "group": ["gray-matter/**", "js-yaml/**"],
+                    "message": "Frontmatter is read and written only through src/frontmatter.ts."
+                  },
+                  {
+                    "group": ["**/http", "**/http/**"],
                     "message": "http mounts mcp, so mcp never imports http."
                   }
                 ]
@@ -200,8 +222,16 @@
                 },
                 "patterns": [
                   {
-                    "group": ["**/http/**"],
+                    "group": ["gray-matter/**", "js-yaml/**"],
+                    "message": "Frontmatter is read and written only through src/frontmatter.ts."
+                  },
+                  {
+                    "group": ["**/http", "**/http/**"],
                     "message": "http mounts mcp, so mcp never imports http."
+                  },
+                  {
+                    "group": ["zod/**"],
+                    "message": "MCP tool input schemas live in src/schemas/; src/mcp/tools/ never imports the schema library."
                   }
                 ]
               }

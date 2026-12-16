@@ -225,6 +225,38 @@ test("a tool input schema built in an MCP tool file fails lint, and the same sch
   expect(inline.code).not.toBe(0);
 });
 
+function importing(spec: string): string {
+  return `import { value } from "${spec}";\n\nexport const moved = value;\n`;
+}
+
+test("an adapter imported by its folder, its index or a dotted path fails lint, and a core import passes", () => {
+  const core = biome({ "src/vault/move.ts": importing("../schemas/index.ts") });
+  expect(core.out).not.toContain("noRestrictedImports");
+  expect(core.code).toBe(0);
+  for (const spec of ["../mcp", "../mcp/", "../mcp/index", "./../http/routes", "../../src/http"]) {
+    const root = biome({ "src/vault/move.ts": importing(spec) });
+    expect(root.out).toContain("src/vault/move.ts:1:");
+    expect(root.out).toContain("never imports an adapter");
+    expect(root.code).not.toBe(0);
+  }
+  const leaf = biome({ "src/schemas/move.ts": importing("../vault") });
+  expect(leaf.out).toContain("import nothing from other src/ folders");
+  expect(leaf.code).not.toBe(0);
+});
+
+test("a package subpath is restricted like the package", () => {
+  const shared = biome({ "src/schemas/move.ts": importing("zod/v4") });
+  expect(shared.out).not.toContain("noRestrictedImports");
+  expect(shared.code).toBe(0);
+  const tool = biome({ "src/mcp/tools/move.ts": importing("zod/v4") });
+  expect(tool.out).toContain("src/mcp/tools/move.ts:1:");
+  expect(tool.out).toContain("never imports the schema library");
+  expect(tool.code).not.toBe(0);
+  const yaml = biome({ "src/vault/move.ts": importing("js-yaml/lib/loader.js") });
+  expect(yaml.out).toContain("only through src/frontmatter.ts");
+  expect(yaml.code).not.toBe(0);
+});
+
 test("an export nothing imports fails lint and names it, unless its own file uses it", () => {
   const used = knip(
     'import { move, pick } from "../src/vault/move.ts";\n\nexport const all = [move, pick];\n',
