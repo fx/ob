@@ -381,9 +381,11 @@ REST and finds it through search with the real embedding model, and checks
 against the image it then publishes. It is gated behind `DOCKER_E2E=1` so the
 default `bun test` suite skips it (no daemon required). `OB_IMAGE_PREBUILT=1`
 uses an existing `ob:test` image instead of building one, `OB_E2E_MODELS`
-names a directory to keep the downloaded model in between runs (made
-writable to every user afterwards, since the container writes it as
-uid 1000), and `OB_DOCKER_SUDO=""` runs `docker` without `sudo`. To exercise it locally:
+names a directory to keep the downloaded model in between runs, and
+`OB_DOCKER_SUDO=""` runs `docker` without `sudo`. The test hands that
+directory and everything in it to the image's uid 1000 for the run and
+back to the calling user afterwards (both through a root container, no
+mode is changed), so give it a directory used for nothing else. To exercise it locally:
 
 ```bash
 sudo service docker start

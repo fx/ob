@@ -9,6 +9,7 @@ const E2E_ENABLED = process.env.DOCKER_E2E === "1";
 const PREBUILT = process.env.OB_IMAGE_PREBUILT === "1";
 const DOCKER = process.env.OB_DOCKER ?? "docker";
 const IMAGE_TAG = "ob:test";
+const IMAGE_OWNER = "1000:1000";
 const SLUG = "e2e";
 const NOTE = "lighthouse.md";
 const NOTE_TEXT =
@@ -69,8 +70,33 @@ function stubOb(): string {
 function modelCache(): string {
   const dir = resolve(process.env.OB_E2E_MODELS ?? tempDir("models"));
   mkdirSync(dir, { recursive: true });
-  chmodSync(dir, 0o777);
   return dir;
+}
+
+function hostOwner(): string {
+  const uid = process.getuid?.();
+  const gid = process.getgid?.();
+  if (uid === undefined || gid === undefined) {
+    throw new Error("the docker smoke test needs a POSIX host");
+  }
+  return `${uid}:${gid}`;
+}
+
+async function chownModels(dir: string, owner: string): Promise<void> {
+  await mustDocker([
+    "run",
+    "--rm",
+    "--user",
+    "0",
+    "--entrypoint",
+    "chown",
+    "--volume",
+    `${dir}:/data/models`,
+    IMAGE_TAG,
+    "-R",
+    owner,
+    "/data/models",
+  ]);
 }
 
 async function imagePath(): Promise<string> {
@@ -108,6 +134,7 @@ describe("docker image (DOCKER_E2E=1)", () => {
     const stub = stubOb();
     const path = await imagePath();
     models = modelCache();
+    await chownModels(models, IMAGE_OWNER);
     const id = await mustDocker([
       "run",
       "--detach",
@@ -136,22 +163,7 @@ describe("docker image (DOCKER_E2E=1)", () => {
       process.stderr.write(logs.stdout + logs.stderr);
       await docker(["rm", "--force", "--volumes", container]);
     }
-    if (models !== "") {
-      await mustDocker([
-        "run",
-        "--rm",
-        "--user",
-        "0",
-        "--entrypoint",
-        "chmod",
-        "--volume",
-        `${models}:/data/models`,
-        IMAGE_TAG,
-        "-R",
-        "a+rwX",
-        "/data/models",
-      ]);
-    }
+    if (models !== "") await chownModels(models, hostOwner());
   }, 2 * RUN_TIMEOUT_MS);
 
   it.skipIf(!E2E_ENABLED)(
