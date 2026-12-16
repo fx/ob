@@ -97,7 +97,7 @@ The page MUST NOT restate the configuration reference, env-var table, or operato
 
 - `site/` is a standalone package with its own lockfile. It is not a workspace of the root package.
 - It is a single-page React app built with Vite and styled with `@fx/ui` (the fx design system, from GitHub Packages) plus Tailwind. `vite build` writes static output to `site/dist`.
-- A `Pages` GitHub Actions workflow builds `site/` and deploys `site/dist` to GitHub Pages. The custom domain is recorded in `site/public/CNAME`. A pull request only builds, so a broken site shows before merge; every other run also deploys.
+- A `Pages` GitHub Actions workflow builds `site/` and deploys `site/dist` to GitHub Pages. The custom domain is recorded in `site/public/CNAME`. A pull request only builds, so a broken site shows before merge; every other run also deploys. (**Planned:** the build and deploy become jobs of the one CI workflow, and a push to `main` deploys only after its `gate` passed: [Change 0032](../../changes/0032-merge-gate.md).)
 - The build job has no `configure-pages` step. That action only hands a base path to a static site generator, and Vite builds against the site root because Pages serves the site from its custom domain; keeping it would grant the build job `pages: write` for nothing.
 - Tailwind scans `@fx/ui`'s compiled `dist` as a source, because its components ship pre-compiled and Tailwind only generates the utilities it sees.
 - The Vite dev server listens on all interfaces and accepts only hosts under `.ts.net`, so it is reachable over a Tailscale tailnet with Vite's DNS-rebinding protection still on.
@@ -132,3 +132,4 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 | 2026-09-15 | Content amended to feature path-scoped MCP sessions and a brief MCP tool list (user request) | [0016-landing-site](../../changes/0016-landing-site.md) |
 | 2026-12-15 | Planned: the site joins the repository's static checks, and its tool list is checked against the server. A site-only change still skips the server's tests and the image, but no longer the static checks. | [0034-site-gates](../../changes/0034-site-gates.md) |
 | 2026-12-15 | Design › Architecture gains what the `pages.yml` and `site/` comments recorded: PRs build without deploying, why there is no `configure-pages` step, why Tailwind scans `@fx/ui`'s `dist`, and the dev server's host allow-list. No behaviour change. | [0023-zero-code-comments](../../changes/0023-zero-code-comments.md) |
+| 2026-12-16 | Planned: a push to `main` deploys the site only after its `gate` passed. | [0032-merge-gate](../../changes/0032-merge-gate.md) |

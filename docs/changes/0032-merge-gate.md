@@ -59,6 +59,8 @@ One `ci.yml` on every pull request, every push to `main`, and every `v*` tag. On
 | `site` | builds the landing page | no site file changed |
 | `gate` | fails unless every job above succeeded or was left out by this table | never |
 | `publish` | pushes the image `image` tested in the same run; the only job with `packages: write` | not `main` and not a tag, `gate` failed, or `image` was left out |
+| `release` | runs release-please, which opens the release pull request and creates the tag and GitHub release; the only job with `contents: write` | not `main`, or `gate` failed |
+| `deploy-site` | deploys the page `site` built in the same run to GitHub Pages | not `main`, `gate` failed, or `site` was left out |
 
 A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test/site/`, because `test` is left out when only those files change and `static` is not. [0043](0043-docs-parity.md) and [0034](0034-site-gates.md) add the first ones.
 
@@ -68,6 +70,8 @@ A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test
 
 - **Decision:** Require one job, `gate`, instead of each check.
   - **Why:** A required check that does not run blocks forever, so every optional job would need a stand-in. With one name the list of jobs can change without touching repository settings.
+- **Decision:** Release and site deployment become jobs of `ci.yml` that wait for `gate`.
+  - **Why:** As separate workflows on the push to `main`, `release-please.yml` and `pages.yml` tag, release and deploy whether or not the checks of that commit pass.
 - **Decision:** Drop the release-branch skip.
   - **Why:** The job takes about 80 seconds, and the skip is the bypass.
 - **Decision:** Trivy does not gate.
@@ -82,12 +86,12 @@ A test that checks files under `docs/` or `site/` lives in `test/docs/` or `test
 ## Tasks
 
 - [ ] One entry point: `check:static` and `check` scripts, the tools in `mise.toml`, `make build` and CI calling them; the version-equality test (Bun, Node and `obsidian-headless` across `mise.toml`, `package.json`, the Dockerfile and the workflows); cross-spawn to 7.1.1 so the audit passes; README and CONTRIBUTING follow.
-- [ ] One workflow: the jobs above, `timeout-minutes` on each, superseded pull-request runs cancelled, `persist-credentials: false`. Remove `docker.yml` and the path filters.
-  - [ ] Test of the gate's decision table: succeeded, failed, cancelled, left out by rule, left out for any other reason.
+- [ ] One workflow: the jobs above, `timeout-minutes` on each, superseded pull-request runs cancelled, `persist-credentials: false`. Remove `docker.yml`, `release-please.yml`, the deploy half of `pages.yml`, and the path filters.
+  - [ ] Test of the gate's decision table: succeeded, failed, cancelled, left out by rule, left out for any other reason; and that `publish`, `release` and `deploy-site` do not run on a push to `main` whose `gate` failed.
   - [ ] `test/docker.test.ts` starts the image, waits for `/healthz`, writes a note over REST, and finds it through search.
 - [ ] `.github/dependabot.yml` for `bun` (`/` and `/site`), `github-actions` and `docker`; `minimumReleaseAge` of 7 days in `bunfig.toml`.
 - [ ] Repository owner, by hand: ruleset on `main` (pull request required, `gate` required and up to date, no force push), squash title set to the pull request title, default workflow token read-only. Then prove it with a throwaway pull request that fails a test and cannot be merged.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [ ] Tracking: tick this list, set Status to complete, remove the **Planned** markers for this change in the Architecture and Landing Site specs, sync `docs/index.yml` / `docs/index.md`.
 
 ## Open Questions
 
