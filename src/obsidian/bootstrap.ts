@@ -91,13 +91,13 @@ export async function ensureAuthToken(
   const env = input.authToken;
 
   const harden = async (path: string, want: number): Promise<UnhardenedPath[]> => {
-    const mode = (await fs.stat(path)).mode & 0o777;
+    const mode = (await fs.stat(path)).mode & 0o7777;
     if (mode === want) return [];
     try {
       await fs.chmod(path, want);
       return [];
     } catch {
-      return [{ path, mode: mode.toString(8).padStart(4, "0") }];
+      return [{ path, mode: `0${mode.toString(8).padStart(3, "0")}` }];
     }
   };
 

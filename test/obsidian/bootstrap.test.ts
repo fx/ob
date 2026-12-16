@@ -97,6 +97,24 @@ describe("ensureAuthToken", () => {
     expect(statSync(join(xdg, "obsidian-headless")).mode & 0o777).toBe(0o700);
   });
 
+  test("clears setgid and sticky bits on a writable mount", async () => {
+    const xdg = makeTmp();
+    const parent = join(xdg, "obsidian-headless");
+    const tokenPath = join(parent, "auth_token");
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    chmodSync(parent, 0o3700);
+    writeFileSync(tokenPath, "abc", { mode: 0o600 });
+    chmodSync(tokenPath, 0o2600);
+    const result = await ensureAuthToken({
+      authToken: "abc",
+      xdgConfigHome: xdg,
+      homeDir: "/dev/null",
+    });
+    expect(result.unhardened).toEqual([]);
+    expect(statSync(tokenPath).mode & 0o7777).toBe(0o600);
+    expect(statSync(parent).mode & 0o7777).toBe(0o700);
+  });
+
   test("re-hardens looser modes on the env-unset / file-present (mounted volume) path", async () => {
     const xdg = makeTmp();
     const tokenPath = join(xdg, "obsidian-headless", "auth_token");
@@ -293,6 +311,24 @@ describe("ensureAuthToken — read-only mount", () => {
     const result = await ensureAuthToken({ ...input, authToken: undefined }, fs);
     expect(result.unhardened).toEqual([{ path: "/ro/obsidian-headless", mode: "0755" }]);
   });
+
+  const specialBits: [string, number, number, string, string][] = [
+    ["setuid token", 0o4600, 0o700, "auth_token", "04600"],
+    ["setgid token", 0o2600, 0o700, "auth_token", "02600"],
+    ["sticky token", 0o1600, 0o700, "auth_token", "01600"],
+    ["setgid parent", 0o600, 0o2700, "obsidian-headless", "02700"],
+    ["sticky parent", 0o600, 0o1700, "obsidian-headless", "01700"],
+    ["setuid parent", 0o600, 0o4700, "obsidian-headless", "04700"],
+  ];
+  for (const [label, fileMode, dirMode, leaf, shown] of specialBits) {
+    test(`${label}: counts as wrong and is reported with every bit`, async () => {
+      const { fs, chmodded } = readOnlyFs(fileMode, dirMode);
+      const result = await ensureAuthToken({ ...input, authToken: "abc" }, fs);
+      const path = leaf === "auth_token" ? tokenPath : "/ro/obsidian-headless";
+      expect(chmodded).toEqual([path]);
+      expect(result.unhardened).toEqual([{ path, mode: shown }]);
+    });
+  }
 
   test("a different env value still fails on a read-only mount", async () => {
     const { fs } = readOnlyFs(0o600, 0o700, "old");
