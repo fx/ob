@@ -222,7 +222,7 @@ changes:
     path: changes/0028-error-contract.md
     description: One status per error code checked by the compiler, fixed messages without paths or provider text, requestId on every 5xx, enveloped body limits, and unreadable entries skipped in listings and grep.
     spec: rest-api
-    status: draft
+    status: complete
     depends_on: ["0027"]
   - id: "0029"
     name: mcp-connection-lifecycle
