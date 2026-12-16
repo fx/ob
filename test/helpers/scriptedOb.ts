@@ -32,7 +32,7 @@ export function processAlive(pid: number): boolean {
   return state !== "Z" && state !== "X";
 }
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", () => "'\\''")}'`;
 }
 

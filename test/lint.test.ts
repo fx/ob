@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { astGrepLauncher } from "./helpers/astGrep.ts";
+import { shellQuote } from "./helpers/scriptedOb.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -90,4 +92,67 @@ test("an import of a package the manifest does not declare fails lint and names 
   expect(undeclared.out).toContain("src/vault/move.ts:1:");
   expect(undeclared.out).toContain("noUndeclaredDependencies");
   expect(undeclared.code).not.toBe(0);
+});
+
+const SCRIPTS = (
+  JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+    scripts: Record<string, string>;
+  }
+).scripts;
+
+function repository(): { dir: string; sh: (script: string) => { code: number; out: string } } {
+  const files: Record<string, string> = {
+    ".gitignore": "data/\n",
+    "sgconfig.yml": readFileSync(join(ROOT, "sgconfig.yml"), "utf8"),
+    "src/clean.ts": "export const clean = 1;\n",
+  };
+  for (const name of readdirSync(join(ROOT, "rules"))) {
+    files[`rules/${name}`] = readFileSync(join(ROOT, "rules", name), "utf8");
+  }
+  const dir = project("lint-tracked", files);
+  const bin = tempDir("lint-bin");
+  writeFileSync(
+    join(bin, "ast-grep"),
+    `#!/bin/sh\nexec ${astGrepLauncher().map(shellQuote).join(" ")} "$@"\n`,
+  );
+  chmodSync(join(bin, "ast-grep"), 0o755);
+  const sh = (script: string): { code: number; out: string } => {
+    const r = Bun.spawnSync(["/bin/sh", "-c", script], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: r.exitCode, out: `${r.stdout.toString()}${r.stderr.toString()}` };
+  };
+  expect(sh("git init -q && git add -A").code).toBe(0);
+  return { dir, sh };
+}
+
+test("a violation in a tracked file under a hidden or an ignored folder fails lint", () => {
+  const { dir, sh } = repository();
+  const rules = SCRIPTS["lint:rules"] ?? "";
+  const comments = SCRIPTS["lint:comments"] ?? "";
+  expect(sh(rules).code).toBe(0);
+  expect(sh(comments).code).toBe(0);
+  mkdirSync(join(dir, ".github", "scripts"), { recursive: true });
+  mkdirSync(join(dir, "data"));
+  writeFileSync(join(dir, ".github", "scripts", "check.ts"), "export const a = 1; // note\n");
+  writeFileSync(
+    join(dir, "data", "kept.ts"),
+    'export const r = (s: string, x: string) => s.replace("a", x);\n',
+  );
+  writeFileSync(join(dir, "data", "cast.ts"), "export const c = undefined as unknown as string;\n");
+  expect(sh("git add .github && git add -f data").code).toBe(0);
+  const all = sh(rules);
+  expect(all.out).toContain(".github/scripts/check.ts");
+  expect(all.out).toContain("no-comments-typescript");
+  expect(all.out).toContain("data/kept.ts");
+  expect(all.out).toContain("literal-replacement-typescript");
+  expect(all.out).toContain("data/cast.ts");
+  expect(all.out).toContain("no-undefined-cast-typescript");
+  expect(all.code).not.toBe(0);
+  const banned = sh(comments);
+  expect(banned.out).toContain(".github/scripts/check.ts");
+  expect(banned.code).not.toBe(0);
 });
