@@ -22,13 +22,18 @@ mise exec -- bun run check      # or: mise exec -- make build
 ```
 
 `bun run check` runs `bun run check:static` (lint, types, actionlint, zizmor,
-`bun audit` at level high, and the tests under `test/docs/` and `test/site/`)
-and then `bun run test:cov`. A tool version changes in `mise.toml`, and in the
-`Dockerfile` argument that copies it where there is one;
-`test/tool-versions.test.ts` fails while the copies differ. One test runs the
-`jq` program of the workflow's `deploy-site` job, so `bun run test:cov` needs
-`jq` installed in `/usr/bin`, `/usr/local/bin`, `/bin` or `/opt/homebrew/bin`,
-as it is on GitHub's runners; mise does not provide it.
+`bun audit` at level high, lychee over every link and anchor in the tracked
+Markdown, and the tests under `test/docs/` and `test/site/`) and then
+`bun run test:cov`. The tests under `test/docs/` compare the specs, the README
+and `.env.example` with the code; when one fails, correct whichever side is
+wrong, and change a document's table rather than the test that reads it.
+
+A tool version changes in `mise.toml`, and in the `Dockerfile` argument that
+copies it where there is one; `test/tool-versions.test.ts` fails while the
+copies differ. One test runs the `jq` program of the workflow's `deploy-site`
+job, so `bun run test:cov` needs `jq` installed in `/usr/bin`,
+`/usr/local/bin`, `/bin` or `/opt/homebrew/bin`, as it is on GitHub's runners;
+mise does not provide it.
 
 ## Conventional Commit prefixes
 
@@ -54,15 +59,18 @@ feat!: drop 0.x token bootstrap
 
 ## What triggers what bump
 
-The repo is pre-1.0 (`0.x.y`), so SemVer's "anything-goes-while-major-is-0"
-clause applies. release-please follows the standard pre-1.0 mapping:
+The project is past 1.0 (`package.json` and `.release-please-manifest.json`
+hold the current version), so release-please maps commit types to SemVer
+bumps directly:
 
-| Commit type | Pre-1.0 bump (current) | Post-1.0 bump (future) |
-|-------------|------------------------|------------------------|
-| `fix:` | patch (`0.1.0` → `0.1.1`) | patch |
-| `feat:` | minor (`0.1.0` → `0.2.0`) | minor |
-| `feat!:` / `BREAKING CHANGE:` | major (`0.1.0` → `1.0.0`) | major |
-| `chore:` / `docs:` / `refactor:` / `test:` | no version bump (still in CHANGELOG via configured sections) | same |
+| Commit type | Bump | In `CHANGELOG.md` |
+|-------------|------|-------------------|
+| `fix:` | patch (`1.5.0` → `1.5.1`) | under Bug Fixes |
+| `feat:` | minor (`1.5.0` → `1.6.0`) | under Features |
+| `feat!:` / `BREAKING CHANGE:` | major (`1.5.0` → `2.0.0`) | under BREAKING CHANGES |
+| `chore:` / `docs:` / `refactor:` / `test:` / `ci:` / `build:` | none | no |
 
-Once the project crosses `1.0.0`, `feat!:` continues to drive major bumps;
-`feat:` stays minor and `fix:` stays patch.
+`release-please-config.json` configures no changelog sections, so
+release-please's defaults apply: only features, bug fixes, performance
+improvements and reverts are listed, and a change of any other type ships in
+the next release without a changelog line.
