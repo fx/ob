@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
-import { chosenModelDir, modelDirProblem, resolvedPath } from "./model-dir.ts";
+import { checkModelDir, chosenModelDir, modelDirProblem, resolvedPath } from "./model-dir.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -121,6 +121,23 @@ describe("OB_E2E_MODELS", () => {
     expect(modelDirProblem(join(outside, "none", "below"), { repo, home })).toBeNull();
   });
 
+  test("a link followed by .. is resolved where the link leads, not collapsed by name", () => {
+    const { repo, home, outside } = layout();
+    symlinkSync(join(repo, "src"), join(outside, "link"));
+    const raw = `${outside}/link/../models`;
+    expect(resolvedPath(raw)).toBe(join(resolvedPath(repo), "models"));
+    expect(checkModelDir(raw, { repo, home })).toEqual({
+      path: null,
+      problem: `${join(resolvedPath(repo), "models")} is the repository or inside it`,
+    });
+    symlinkSync(join(outside, "real"), join(outside, "fine"));
+    mkdirSync(join(outside, "real", "sub"), { recursive: true });
+    expect(checkModelDir(`${outside}/fine/sub/../models`, { repo, home })).toEqual({
+      path: join(resolvedPath(outside), "real", "models"),
+      problem: null,
+    });
+  });
+
   test("a link loop is refused", () => {
     const { repo, home, outside } = layout();
     const a = join(outside, "a");
@@ -160,6 +177,16 @@ describe("OB_E2E_MODELS", () => {
     const firstCall = /\b(?:mustDocker|docker)\(/.exec(setup);
     expect(firstCall?.[0]).toBe("mustDocker(");
     expect(firstCall?.index).toBeGreaterThan(check);
-    expect(source).toContain("resolve(chosenModelDir(process.env.OB_E2E_MODELS) ?? tempDir(");
+    const cache = source.slice(source.indexOf("function modelCache(): string {"));
+    const body = cache.slice(0, cache.indexOf("\n}\n"));
+    expect(body).toContain(
+      'const raw = chosenModelDir(process.env.OB_E2E_MODELS) ?? tempDir("models");',
+    );
+    expect(body).toContain("checkModelDir(raw, { repo: REPO_ROOT, home: homedir() })");
+    expect(body).toContain("mkdirSync(check.path, { recursive: true });");
+    expect(body).toContain("return check.path;");
+    expect(body).not.toContain("resolve(");
+    expect(source).toContain("models = dir;");
+    expect(source).toContain("`${models}:/data/models`");
   });
 });

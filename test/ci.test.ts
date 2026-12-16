@@ -757,22 +757,29 @@ describe("ci.yml", () => {
       expect(steps[i]?.if).toBe("github.ref == 'refs/heads/main'");
     }
     const fetch = steps[compare]?.run ?? "";
+    const tip = fetch.indexOf('tip=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)');
+    const checked = fetch.indexOf('if ! [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then');
     const answer = fetch.indexOf(
-      'gh api "repos/$REPO/compare/$SHA...main" > "$RUNNER_TEMP/compare.json"',
+      'gh api "repos/$REPO/compare/$SHA...$tip" > "$RUNNER_TEMP/compare.json"',
     );
     const empty = fetch.indexOf(': > "$RUNNER_TEMP/commits.jsonl"');
     const atCap = fetch.indexOf(
       `jq -e '(.files | type) == "array" and (.files | length) >= ${COMPARE_FILE_CAP}'`,
     );
     const shas = fetch.indexOf(
-      "gh api --paginate \"repos/$REPO/compare/$SHA...main?per_page=100\" --jq '.commits[].sha'",
+      "gh api --paginate \"repos/$REPO/compare/$SHA...$tip?per_page=100\" --jq '.commits[].sha'",
     );
     const each = fetch.indexOf('gh api --paginate "repos/$REPO/commits/$commit?per_page=100"');
     const shape = fetch.indexOf(
       'jq -cs --arg requested "$commit" \'{requested: $requested, sha: .[0].sha, parents: (.[0].parents | length), files: [.[].files[]]}\' >> "$RUNNER_TEMP/commits.jsonl"',
     );
-    expect(answer).toBeGreaterThan(-1);
+    expect(tip).toBeGreaterThan(-1);
+    expect(checked).toBeGreaterThan(tip);
+    expect(fetch.indexOf("exit 1", checked)).toBeLessThan(answer);
+    expect(answer).toBeGreaterThan(checked);
     expect(empty).toBeGreaterThan(answer);
+    expect(fetch).not.toContain("...main");
+    expect(fetch.match(/heads\/main/g)).toEqual(["heads/main"]);
     expect(atCap).toBeGreaterThan(empty);
     expect(shas).toBeGreaterThan(atCap);
     expect(each).toBeGreaterThan(shas);

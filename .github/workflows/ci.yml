@@ -364,10 +364,15 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
-          gh api "repos/$REPO/compare/$SHA...main" > "$RUNNER_TEMP/compare.json"
+          tip=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          if ! [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "could not read the tip of main" >&2
+            exit 1
+          fi
+          gh api "repos/$REPO/compare/$SHA...$tip" > "$RUNNER_TEMP/compare.json"
           : > "$RUNNER_TEMP/commits.jsonl"
           if jq -e '(.files | type) == "array" and (.files | length) >= 300' "$RUNNER_TEMP/compare.json" > /dev/null; then
-            gh api --paginate "repos/$REPO/compare/$SHA...main?per_page=100" --jq '.commits[].sha' > "$RUNNER_TEMP/shas"
+            gh api --paginate "repos/$REPO/compare/$SHA...$tip?per_page=100" --jq '.commits[].sha' > "$RUNNER_TEMP/shas"
             while IFS= read -r commit; do
               gh api --paginate "repos/$REPO/commits/$commit?per_page=100" \
                 | jq -cs --arg requested "$commit" '{requested: $requested, sha: .[0].sha, parents: (.[0].parents | length), files: [.[].files[]]}' >> "$RUNNER_TEMP/commits.jsonl"

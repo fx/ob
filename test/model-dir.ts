@@ -55,18 +55,32 @@ interface ModelDirGuard {
   readonly home: string;
 }
 
-export function modelDirProblem(dir: string, guard: ModelDirGuard): string | null {
+type ModelDirCheck =
+  | { readonly path: string; readonly problem: null }
+  | { readonly path: null; readonly problem: string };
+
+function refused(problem: string): ModelDirCheck {
+  return { path: null, problem };
+}
+
+export function checkModelDir(dir: string, guard: ModelDirGuard): ModelDirCheck {
   let target: string;
   try {
     target = resolvedPath(dir);
   } catch (error) {
-    return `${dir} cannot be resolved: ${error instanceof Error ? error.message : String(error)}`;
+    return refused(
+      `${dir} cannot be resolved: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   const repo = resolvedPath(guard.repo);
   const home = resolvedPath(guard.home);
-  if (target === dirname(target)) return `${target} is the filesystem root`;
-  if (contains(repo, target)) return `${target} is the repository or inside it`;
-  if (contains(target, repo)) return `${target} contains the repository`;
-  if (contains(target, home)) return `${target} is your home directory or contains it`;
-  return null;
+  if (target === dirname(target)) return refused(`${target} is the filesystem root`);
+  if (contains(repo, target)) return refused(`${target} is the repository or inside it`);
+  if (contains(target, repo)) return refused(`${target} contains the repository`);
+  if (contains(target, home)) return refused(`${target} is your home directory or contains it`);
+  return { path: target, problem: null };
+}
+
+export function modelDirProblem(dir: string, guard: ModelDirGuard): string | null {
+  return checkModelDir(dir, guard).problem;
 }

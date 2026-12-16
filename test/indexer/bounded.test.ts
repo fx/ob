@@ -200,6 +200,9 @@ describe("a request that never answers", () => {
       );
     expect(notes.filter((note) => note === "silent")).toHaveLength(OPENAI_BACKOFF.maxAttempts);
     expect(notes.filter((note) => note !== "silent" && note !== "next")).toEqual([]);
+    const next = notes.filter((note) => note === "next").length;
+    expect(next).toBeGreaterThanOrEqual(1);
+    expect(next).toBeLessThanOrEqual(OPENAI_BACKOFF.maxAttempts);
   });
 
   test("stopping ends a request in flight at once, long before its time limit", async () => {
