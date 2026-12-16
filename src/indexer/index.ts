@@ -307,10 +307,14 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     async search(slug: string, query: string, opts: SearchOptions = {}): Promise<SearchHit[]> {
       const rt = runtimes.get(slug);
       if (rt === undefined) return [];
-      const [vec] = await embedder.embed([query]);
-      if (vec === undefined) return [];
-      const limit = opts.limit ?? 20;
       const mode = opts.mode ?? "hybrid";
+      let vec: Float32Array | null = null;
+      if (mode !== "fts") {
+        const [embedded] = await embedder.embed([query]);
+        if (embedded === undefined) return [];
+        vec = embedded;
+      }
+      const limit = opts.limit ?? 20;
       const lambda = opts.mmrLambda ?? DEFAULT_LAMBDA;
       const maxPerPath = opts.maxPerPath ?? DEFAULT_MAX_PER_PATH;
       const threshold = opts.threshold ?? DEFAULT_THRESHOLD;
