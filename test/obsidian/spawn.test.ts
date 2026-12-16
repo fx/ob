@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildRealSpawner, realSpawner, spawnFailedHandle } from "../../src/obsidian/spawn.ts";
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -129,6 +132,38 @@ describe("realSpawner", () => {
     } finally {
       if (previous === undefined) Reflect.deleteProperty(process.env, "OB_INHERITED");
       else process.env.OB_INHERITED = previous;
+    }
+  });
+
+  test("a scripted ob gets neither VAULTS_JSON nor OPENAI_API_KEY", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ob-spawn-env-"));
+    const script = join(dir, "ob");
+    writeFileSync(script, "#!/bin/sh\nenv\n", { mode: 0o755 });
+    const previous = {
+      VAULTS_JSON: process.env.VAULTS_JSON,
+      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    };
+    process.env.VAULTS_JSON = '[{"name":"v","e2eePassword":"hunter2secret"}]';
+    process.env.OPENAI_API_KEY = "sk-marker";
+    try {
+      const handle = realSpawner.run(script, ["sync", "--path", dir], {
+        env: { OPENAI_API_KEY: "sk-explicit", XDG_CONFIG_HOME: dir },
+      });
+      const out = await readAll(handle.stdout);
+      await readAll(handle.stderr);
+      expect(await handle.exited).toBe(0);
+      const names = out.split("\n").map((line) => line.split("=")[0]);
+      expect(names).not.toContain("VAULTS_JSON");
+      expect(names).not.toContain("OPENAI_API_KEY");
+      expect(out).not.toContain("hunter2secret");
+      expect(out).not.toContain("sk-marker");
+      expect(out).not.toContain("sk-explicit");
+      expect(out).toContain(`XDG_CONFIG_HOME=${dir}`);
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) Reflect.deleteProperty(process.env, name);
+        else process.env[name] = value;
+      }
     }
   });
 });

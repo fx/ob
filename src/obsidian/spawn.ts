@@ -46,6 +46,8 @@ export interface RealSpawnerOptions {
   readonly spawn?: BunSpawnFn;
 }
 
+export const WITHHELD_FROM_CHILDREN: readonly string[] = ["VAULTS_JSON", "OPENAI_API_KEY"];
+
 export function buildRealSpawner(opts: RealSpawnerOptions = {}): Spawner {
   const spawnImpl: BunSpawnFn = opts.spawn ?? (Bun.spawn as unknown as BunSpawnFn);
   return {
@@ -56,7 +58,7 @@ export function buildRealSpawner(opts: RealSpawnerOptions = {}): Spawner {
       };
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(merged)) {
-        if (v !== undefined) env[k] = v;
+        if (v !== undefined && !WITHHELD_FROM_CHILDREN.includes(k)) env[k] = v;
       }
       let proc: import("bun").Subprocess<"ignore", "pipe", "pipe">;
       try {
