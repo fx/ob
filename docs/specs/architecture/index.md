@@ -132,6 +132,7 @@ Dockerfile
 biome.json
 no-comments.yml   # ast-grep rules for the comment ban (see Code Comments)
 literal-replacement.yml  # ast-grep rule: replace/replaceAll take a string literal or a function (see Testing & Lint)
+no-undefined-cast.yml  # ast-grep rule: no undefined cast through unknown (see Testing & Lint)
 tsconfig.json
 package.json
 .env.example
@@ -181,12 +182,14 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 - Three tests are opt-in and skipped by default: the Docker image test with `DOCKER_E2E=1` (see the [README](../../../README.md#docker-e2e-test)), the end-to-end Transformers.js test with `INDEXER_E2E=1`, and the `ob` smoke test when `OB_BIN` is set or `ob` is on `PATH`.
 - Network calls to Obsidian's servers and to OpenAI MUST be mocked in unit tests. LanceDB MUST be exercised with a real store in its own temporary directory — it is embedded, so isolation is cheap.
 - The `ob` binary MUST be exercised in at least one integration test per top-level change (a smoke test that runs `ob --help` and asserts exit 0). Tests MUST NOT call `ob login`, `ob sync-setup`, or `ob sync` against real Obsidian servers.
-- Biome MUST be the only formatter. It is also the only linter for TypeScript and JavaScript style and correctness until [0030](../../changes/0030-strict-static-checks.md) adds the type-aware one described in [Static checks](#static-checks). ast-grep is used only for rules specific to this repository, today the comment ban (see [Code Comments](#code-comments)) and the literal replacement rule; hadolint lints the `Dockerfile`. `bun run lint` runs all three and the comment ban's `git grep` checks; any one failing fails CI (see [Merge gate](#merge-gate)). `biome.json` MUST extend `recommended`, keep `noExplicitAny` an error, turn `complexity/noUselessConstructor` off, and ignore: `node_modules/`, `dist/`, `data/`, `coverage/`, `*.md`, lockfiles, and `site/`.
+- Biome MUST be the only formatter. It is also the only linter for TypeScript and JavaScript style and correctness until [0030](../../changes/0030-strict-static-checks.md) adds the type-aware one described in [Static checks](#static-checks). ast-grep is used only for rules specific to this repository, today the comment ban (see [Code Comments](#code-comments)), the literal replacement rule and the undefined cast rule; hadolint lints the `Dockerfile`. `bun run lint` runs all three and the comment ban's `git grep` checks; any one failing fails CI (see [Merge gate](#merge-gate)). `biome.json` MUST extend `recommended`, keep `noExplicitAny` an error, turn `complexity/noUselessConstructor` off, and ignore: `node_modules/`, `dist/`, `data/`, `coverage/`, `*.md`, lockfiles, and `site/`.
 - TypeScript MUST be type-checked in CI via `tsc --noEmit`. A failing type-check fails CI (see [Merge gate](#merge-gate)).
 - A lint or type error MUST be fixed in the code, or settled for the whole repo by a rule setting in `biome.json` whose reason is recorded in this section. Inline suppressions (`biome-ignore`, `@ts-expect-error`, `@ts-ignore`, `eslint-disable`) are comments and are not allowed.
 - For every capability exposed by both REST and MCP, a **parity test** MUST exist that drives both adapters with the same inputs against the same fixture vault and asserts structurally identical successful payloads (modulo each adapter's transport envelope) and identical error `code`s on failure. Parity tests live under `test/parity/`.
 
 The literal replacement rule (`literal-replacement.yml`, run by `bun run lint:replace` over every tracked file outside `docs/`) requires the second argument of every `.replace` and `.replaceAll` call in TypeScript, TSX and JavaScript to be a string literal or a function. Any other replacement, such as a variable or a template literal, is read as a pattern in which `$&`, `$$`, `` $` `` and `$'` have a meaning, so text that comes from data would not be written as sent.
+
+The undefined cast rule (`no-undefined-cast.yml`, run by `bun run lint:casts` over every tracked file outside `docs/`) rejects `undefined as unknown as T` in TypeScript and TSX. The cast tells the compiler that a value exists where none does, so a missing field is never reported; an object is built once its fields exist instead.
 
 `complexity/noUselessConstructor` is off because Bun's coverage counts a synthesised constructor as an uncovered function, so a class whose constructor only calls `super` declares it explicitly to stay at 100%.
 
@@ -444,3 +447,4 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 | 2026-12-15 | Data flow: a REST write reindexes the note before it responds, and chokidar's later event for the same write stops at the unchanged `sha256`; the sentence had credited chokidar with the reindex. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |
 | 2026-12-16 | Project Layout: `src/frontmatter.ts` exists. Testing & Lint records why `noRestrictedImports` bans `gray-matter` and `js-yaml` outside it. | [0025](../../changes/0025-frontmatter-safety.md) |
 | 2026-12-16 | Testing & Lint gains the literal replacement rule: ast-grep's `literal-replacement.yml`, run by `bun run lint`, requires the replacement passed to `.replace` and `.replaceAll` to be a string literal or a function. Project Layout lists the rule file. | [0026 — Exact file edits](../../changes/0026-exact-file-edits.md) |
+| 2026-12-16 | Testing & Lint gains the undefined cast rule: ast-grep's `no-undefined-cast.yml`, run by `bun run lint`, rejects `undefined as unknown as T`. Project Layout lists the rule file. | [0041 — Search results](../../changes/0041-search-results.md) |
