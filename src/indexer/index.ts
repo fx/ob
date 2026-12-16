@@ -298,6 +298,11 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
           },
           {
             lookupFingerprint: (relPath) => store.fingerprint(relPath),
+            onReadError: async (file) => {
+              await rt.inFlight.track(
+                pipeline.upsert(file.absPath, file.relPath).catch(() => undefined),
+              );
+            },
           },
         );
         rt.state = "ready";

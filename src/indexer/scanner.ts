@@ -160,6 +160,7 @@ export interface ScanOptions {
   readonly statMtimeMs?: (absPath: string) => Promise<number>;
   readonly readFile?: (absPath: string) => Promise<string | null>;
   readonly sha256?: (content: string) => string;
+  readonly onReadError?: (file: ScannerFile, error: unknown) => Promise<void>;
 }
 
 const DEFAULT_CONCURRENCY = 4;
@@ -228,7 +229,13 @@ export async function scanVault(
             continue;
           }
         }
-        const content = await read(file.absPath);
+        let content: string | null;
+        try {
+          content = await read(file.absPath);
+        } catch (e) {
+          await opts.onReadError?.(file, e);
+          throw e;
+        }
         if (content === null) continue;
         const sha = shaFn(content);
         if (prev !== undefined && prev.sha256 === sha) {

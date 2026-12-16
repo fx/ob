@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
@@ -9,7 +9,7 @@ import type { Chunk } from "../../src/indexer/chunker.ts";
 import { createInFlight, startIndexer } from "../../src/indexer/index.ts";
 import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
 import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
-import type { WatcherHandle } from "../../src/indexer/watcher.ts";
+import type { WatcherEvent, WatcherHandle } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
@@ -73,6 +73,10 @@ function switchable(rejects: (text: string) => boolean = () => false): Switchabl
     },
   };
   return e;
+}
+
+function silentWatcher(): WatcherHandle {
+  return { ready: async () => undefined, lastError: () => null, stop: async () => undefined };
 }
 
 function chunk(embedText: string): Chunk {
@@ -315,6 +319,57 @@ describe("the indexer reports and retries what failed", () => {
     await expect(indexer.reindex("v", vaultPath("a.md"))).rejects.toThrow("embedder down");
     expect(indexer.status("v")?.unindexed).toBe(1);
     emb.up = true;
+    await waitFor(() => indexer.status("v")?.unindexed === 0);
+    expect(await indexer.indexedPaths("v", "")).toEqual(["a.md"]);
+  }, 30_000);
+
+  test("a note the initial scan could not read is retried without another event", async () => {
+    const dataDir = tmpDir("scan-read");
+    const root = join(dataDir, "vaults", "v");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "a.md"), "# A\n\nlocked at start\n");
+    writeFileSync(join(root, "b.md"), "# B\n\nreadable\n");
+    chmodSync(join(root, "a.md"), 0o000);
+    cleanup.push(async () => chmodSync(join(root, "a.md"), 0o644));
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      retryBaseMs: 20,
+      retryMaxMs: 100,
+      startWatcher: () => silentWatcher(),
+    });
+    cleanup.push(() => indexer.stop());
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    expect(indexer.status("v")?.documents).toBe(1);
+    expect(indexer.status("v")?.unindexed).toBe(1);
+    chmodSync(join(root, "a.md"), 0o644);
+    await waitFor(() => indexer.status("v")?.unindexed === 0);
+    expect(await indexer.indexedPaths("v", "")).toEqual(["a.md", "b.md"]);
+  }, 30_000);
+
+  test("a note the watcher reported but could not be read is retried without another event", async () => {
+    const dataDir = tmpDir("watch-read");
+    const root = join(dataDir, "vaults", "v");
+    mkdirSync(root, { recursive: true });
+    let report: ((ev: WatcherEvent) => void) | undefined;
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      retryBaseMs: 20,
+      retryMaxMs: 100,
+      startWatcher: (_root, onEvent) => {
+        report = onEvent;
+        return silentWatcher();
+      },
+    });
+    cleanup.push(() => indexer.stop());
+    await waitFor(() => indexer.status("v")?.state === "ready");
+    writeFileSync(join(root, "a.md"), "# A\n\nwritten locked\n");
+    chmodSync(join(root, "a.md"), 0o000);
+    cleanup.push(async () => chmodSync(join(root, "a.md"), 0o644));
+    report?.({ kind: "upsert", absPath: join(root, "a.md"), relPath: "a.md" });
+    await waitFor(() => indexer.status("v")?.unindexed === 1);
+    chmodSync(join(root, "a.md"), 0o644);
     await waitFor(() => indexer.status("v")?.unindexed === 0);
     expect(await indexer.indexedPaths("v", "")).toEqual(["a.md"]);
   }, 30_000);

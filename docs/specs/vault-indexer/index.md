@@ -460,7 +460,7 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 
 ### Retries
 
-Every path whose reindex or drop rejects goes into one set per vault, which `IndexerStatus.unindexed` counts, and leaves it when any later reindex or drop of it succeeds. One timer per vault puts the whole set through the ordinary reindex, four paths at a time: first 1 s after the first failure, then each time twice the previous delay, up to 10 min, until a round leaves the set empty, which brings the delay back to 1 s. A failed drop is retried as a reindex, which drops the rows of a path that is gone or not indexable and indexes a note that is there. Stopping the indexer cancels the timer and records no new failures.
+Every path whose reindex or drop rejects goes into one set per vault, which `IndexerStatus.unindexed` counts, and leaves it when any later reindex or drop of it succeeds. One timer per vault puts the whole set through the ordinary reindex, four paths at a time: first 1 s after the first failure, then each time twice the previous delay, up to 10 min, until a round leaves the set empty, which brings the delay back to 1 s. A note the initial scan cannot read is handed to a reindex at once, so a read failure there joins the set like any other. A failed drop is retried as a reindex, which drops the rows of a path that is gone or not indexable and indexes a note that is there. Stopping the indexer cancels the timer and records no new failures.
 
 An embedding batch whose request fails is sent again one note at a time before any of its notes fails, so a note the provider rejects fails alone, at the price of one request per note in that batch.
 

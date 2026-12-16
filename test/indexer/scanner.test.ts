@@ -461,6 +461,25 @@ describe("scanVault", () => {
     expect(summary.scanned).toBe(1);
   });
 
+  test("a read failure is handed to onReadError and still counted", async () => {
+    const root = tmpRoot();
+    writeMd(root, "a.md");
+    writeMd(root, "b.md");
+    const handed: [string, string][] = [];
+    const summary = await scanVault(root, async () => undefined, {
+      readFile: async (abs) => {
+        if (abs.endsWith("a.md")) throw new Error("EIO");
+        return "# B";
+      },
+      onReadError: async (file, error) => {
+        handed.push([file.relPath, (error as Error).message]);
+      },
+    });
+    expect(handed).toEqual([["a.md", "EIO"]]);
+    expect(summary.errors).toBe(1);
+    expect(summary.scanned).toBe(1);
+  });
+
   test("readFile failure is counted as an error", async () => {
     const root = tmpRoot();
     writeMd(root, "a.md");
