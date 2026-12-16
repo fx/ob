@@ -32,7 +32,7 @@
     "apache-arrow": "21.2.0",
     "chokidar": "6.0.0",
     "hono": "5.0.0",
-    "js-yaml": "3.15.3",
+    "js-yaml": "5.5.1",
     "remark": "15.0.1",
     "remark-frontmatter": "5.0.0",
     "remark-gfm": "4.0.1",
