@@ -118,11 +118,74 @@ For all routes below, `:slug` is the vault slug and `*path` is the file path ins
 
 Listing and deleting files are [Path operations](#path-operations), shared with folders: there is no `GET /v1/vaults/:slug/files` list route and no `DELETE /v1/vaults/:slug/files/*path` route. Both were removed by [Change 0019](../../changes/0019-unified-list-and-delete.md).
 
+Rules shared by every operation on a file or folder, on both adapters:
+
+> **Planned:** [Change 0027](../../changes/0027-single-write-path.md). Not implemented yet.
+
+- The path is brought to the canonical form [Path operations](#path-operations) defines before anything else uses it. Locks, the index, and the response all use that form, so `al//x.md`, `./al/x.md` and `al/x.md` are one file with one set of index rows.
+- A write (`PUT`, `PATCH`, `:append`, and creating a folder) MUST meet the [containment precondition](#path-operations) at every filesystem call it makes, while it holds the path's write lock. A check made before waiting for the lock never licenses the write.
+- A read of file content MUST follow the same section's rule for content reads. An entry that is not a regular file never blocks the request.
+- A write of file content (`PUT`, `PATCH`, `:append`) publishes complete content in one atomic step, through a hidden, uniquely named temporary file, and MUST NOT leave that file behind when it fails. Creating a folder publishes no content and uses no temporary file. A name the filesystem accepts for the file itself is never refused because of the temporary file's name.
+- `mtimeMs`, `size` and `sha256` in the response to a write of file content describe the bytes that write published, even when another operation changes or removes the file before the response is sent.
+- An operation on file content whose path names a folder MUST return `400 invalid_path`.
+
+#### Scenario: Parent swapped while a write waits
+
+- **GIVEN** vault `v` with the folder `d/`, and a `PUT` to `d/x.md` waiting for that path's write lock
+- **WHEN** `d` is replaced by a symlink to a folder outside the vault before the lock is free
+- **THEN** the response is `400` with `error.code = "invalid_path"` and nothing is created outside the vault
+
+#### Scenario: Aliases share one set of index rows
+
+- **GIVEN** vault `v`
+- **WHEN** the client `PUT`s `/v1/vaults/v/files/al//x.md` and an MCP client then writes `./al/x.md`
+- **THEN** both responses carry `path: "al/x.md"`, and a search that matches the note returns it under that path only
+- **AND** after `al/x.md` is deleted, no row for any of the three spellings remains
+
+#### Scenario: Write onto a folder leaves nothing behind
+
+- **GIVEN** vault `v` containing the folder `notes/dir.md/`
+- **WHEN** the client `PUT`s a body to `/v1/vaults/v/files/notes/dir.md`
+- **THEN** the response is `400` with `error.code = "invalid_path"`
+- **AND** `GET /v1/vaults/v/paths?prefix=notes/` lists exactly what it listed before
+
+#### Frontmatter
+
+> **Planned:** [Change 0025](../../changes/0025-frontmatter-safety.md). Not implemented yet.
+
+One reading of frontmatter applies everywhere a note is interpreted: the JSON read, MCP `read_file`, writes that take a `frontmatter` object, and the [chunker](../vault-indexer/index.md#chunker).
+
+- A note has frontmatter iff its first line is exactly `---`, a later line is exactly `---`, and the text between them is YAML that parses to a mapping or is empty. Trailing spaces on the two fence lines, and a byte-order mark before the first, are ignored. `content` is then every byte after the closing fence line.
+- Every other note has none: `frontmatter` is `{}` and `content` is the whole text. That covers a fence that is never closed, YAML that does not parse, YAML that is a list or a single value, and an opening fence with a language name such as `---js`, `---json` or `---toml`.
+- Reading a note MUST NOT execute any part of it, and MUST NOT construct anything but plain data from it.
+- A block whose aliases together stand for more than 10,000 values and characters counts as no frontmatter, and a block without aliases is never cut for its size, because a few hundred bytes of aliases can otherwise expand without limit. So does a block the YAML parser refuses for its own limits on merges.
+- Reading MUST NOT fail because of a note's frontmatter, and reading the same bytes twice gives the same answer. No parsed note is kept after the request or reindex that read it.
+- `content` followed by a write of the same `content` and `frontmatter` gives a note that reads back with an equal `content` and `frontmatter`, for any keys and any JSON values. With an empty `frontmatter` the content is written as it is, with no block in front, unless the content itself begins with a block that would read as frontmatter; then an empty block is written in front of it, so the round trip holds. Comments and formatting inside the YAML are not preserved by such a write; `PATCH` is the edit that preserves them.
+
+#### Scenario: A note cannot run code
+
+- **GIVEN** a note synced into vault `v` whose first line is `---js` and whose block would set a global when evaluated
+- **WHEN** it is indexed, read through `GET` with `Accept: application/json`, and read through MCP `read_file`
+- **THEN** nothing in it is evaluated
+- **AND** both reads return the whole text as `content` with `frontmatter: {}`
+
+#### Scenario: A leading horizontal rule is content
+
+- **GIVEN** vault `v` containing `notes/x.md` with body `---\nnot closed\n\nreal content\n`
+- **WHEN** the client reads it as JSON and writes the returned `content` back
+- **THEN** `content` is the whole body, and the file's bytes are unchanged
+
+#### Scenario: Invalid YAML reads the same every time
+
+- **GIVEN** vault `v` containing a note whose frontmatter block is `a: [1, 2`
+- **WHEN** the client reads it as JSON twice
+- **THEN** both responses are `200` with the whole text as `content` and `frontmatter: {}`
+
 #### `GET /v1/vaults/:slug/files/*path`
 
 - Returns the raw file bytes.
 - For the raw-bytes (non-JSON) variant, the response `Content-Type` header MUST be the detected MIME type by extension (`text/markdown; charset=utf-8` for `.md`/`.markdown`, `image/png` for `.png`, `application/pdf` for `.pdf`, etc.); fallback `application/octet-stream`. The JSON variants below respond with `Content-Type: application/json`; the original file's detected MIME type appears in the body's `contentType` field where the shape includes one.
-- If the file is `.md`/`.markdown` AND the request sends `Accept: application/json`, the response MUST be `{ path, content, frontmatter, mtimeMs, size, sha256 }` with `frontmatter` parsed.
+- If the file is `.md`/`.markdown` AND the request sends `Accept: application/json`, the response MUST be `{ path, content, frontmatter, mtimeMs, size, sha256 }` with `frontmatter` parsed as [Frontmatter](#frontmatter) defines.
 - If the file is `.pdf` AND the request sends `Accept: application/json`, the response MUST be `200 { path, content, contentType, pdf: { pages, hasTextLayer }, mtimeMs, size, sha256 }` where `content` is the extracted plain-text/Markdown content (page-marker and normalization semantics defined in [Change 0013](../../changes/0013-pdf-text-extraction.md); shared with MCP `read_file`). No `frontmatter` field. A scanned/image-only PDF MUST succeed with `content: ""` and `pdf.hasTextLayer: false`. A corrupt or password-protected PDF MUST return `422` with `error.code = "extraction_failed"`. `size` and `sha256` MUST describe the on-disk bytes, not the extracted text. The plain (non-JSON) GET is unaffected and keeps serving verbatim bytes.
 - For all other non-Markdown files the JSON variant MUST return `406 Not Acceptable`.
 - `404` if the file does not exist; `400` if the path is invalid (see Path validation).
@@ -147,9 +210,9 @@ Listing and deleting files are [Path operations](#path-operations), shared with 
 - Creates or replaces the file.
 - Request body MUST be either:
   - any non-JSON content type (raw bytes; `Content-Type` from the request is recorded but not interpreted), or
-  - `application/json` `{ content: string, frontmatter?: object }` — only valid when `*path` ends in `.md`/`.markdown`. `frontmatter` is serialized into the file.
+  - `application/json` `{ content: string, frontmatter?: object }` — only valid when `*path` ends in `.md`/`.markdown`. `frontmatter` is serialized into the file (see [Frontmatter](#frontmatter)).
 - Response MUST be `200 { path, mtimeMs, size, sha256, contentType, created: boolean, indexed: boolean }`. `indexed` is `true` iff the reindex in the same request succeeded and reported the path [indexable](../vault-indexer/index.md#indexable-paths) (and so indexed).
-- The handler MUST `mkdir -p` the parent directory inside the vault, write the file atomically (temp file + rename).
+- The handler MUST create missing parent folders inside the vault and write the file atomically, under the shared rules above.
 - The handler MUST then `await indexer.reindex(slug, path)` for the path it wrote, whatever its type, before responding and still holding the path's write lock. For an indexable path the reindex indexes it; for any other path — a binary, a note under `node_modules`, a path a scoped session sees as `note.md` but that is not indexable vault-wide — it drops any rows the path still holds and reports it not indexed, so the response has `indexed: false` and no stale rows survive until the next startup sweep.
 - A rejected reindex MUST NOT fail the request: the write has already happened, so the handler logs the failure and returns the successful write with `indexed: false`, never a 5xx, which would misreport the disk and invite a retry that appends the same content twice; the watcher reconciles. `PATCH` and `:append` follow the same rule.
 - The handler MUST refuse to write outside the vault root (Path validation).
@@ -158,13 +221,14 @@ Listing and deleting files are [Path operations](#path-operations), shared with 
 
 - Surgical text edits via find-and-replace pairs. Designed to let an LLM modify a long note without re-sending the whole file.
 - Request body MUST be `application/json`: `{ edits: Edit[] }` where `Edit = { old: string, new: string, replaceAll?: boolean }`. `edits` MUST be non-empty.
-- The handler MUST refuse non-text files. A file is "text" if its extension maps to a `text/*` MIME type, `application/json`, `application/yaml`, or any `+xml` / `+json` variant — practically: `.md`, `.markdown`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.toml`, `.html`, `.xml`. Otherwise `415 unsupported_media_type`.
+- The handler MUST refuse non-text files. A file is "text" if its extension maps to a `text/*` MIME type, `application/json`, `application/yaml`, `application/toml`, `application/xml`, or any `+xml` / `+json` variant — practically: `.md`, `.markdown`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.toml`, `.html`, `.xml`, `.svg`, `.geojson`. Otherwise `415 unsupported_media_type`.
+- `old` and `new` are literal text: no character in either has a special meaning. Every byte of the file outside the replaced text is preserved. A file that is not valid UTF-8 MUST be refused with `415 unsupported_media_type` and left unchanged, because decoding and re-encoding it would alter bytes the edit never named. (**Planned:** [Change 0026](../../changes/0026-exact-file-edits.md).)
 - The handler MUST refuse empty files (`404 not_found`) — PATCH is for editing, use PUT to create.
 - Each `Edit` is applied in order against the running buffer. For each edit:
   - If `replaceAll` is `true`, every occurrence of `old` MUST be replaced with `new`. Zero occurrences MUST yield `409 patch_no_match` with `details: { editIndex }`.
   - If `replaceAll` is omitted/false, exactly one occurrence of `old` MUST exist. Zero occurrences MUST yield `409 patch_no_match`. Two or more MUST yield `409 patch_ambiguous` with `details: { editIndex, occurrences }`.
 - The patch is atomic: any failed edit MUST abort the whole patch with no write to disk.
-- After all edits succeed, the handler writes atomically (temp + rename), reindexes the path whatever its type (as `PUT` does, `indexed` meaning the same), and returns `200 { path, mtimeMs, size, sha256, contentType, indexed, edits: number }` matching the `PUT` response shape plus `edits` (count applied).
+- After all edits succeed, the handler writes atomically, reindexes the path whatever its type (as `PUT` does, `indexed` meaning the same), and returns `200 { path, mtimeMs, size, sha256, contentType, created: false, indexed, edits: number }` matching the `PUT` response shape plus `edits` (count applied).
 - An edit with `old === new` MUST be rejected with `400 invalid_body` (no-op edits are bugs, not features).
 
 #### Scenario: Single-edit success
@@ -174,6 +238,19 @@ Listing and deleting files are [Path operations](#path-operations), shared with 
 - **THEN** the response is `200`
 - **AND** the file body is `# Title\n\n- a\n- b\n- c\n`
 - **AND** within the same response cycle the LanceDB table reflects the new content
+
+#### Scenario: Replacement text is literal
+
+- **GIVEN** vault `v` containing `notes/x.md` with body `price OLD end`
+- **WHEN** the client `PATCH`es with `{ edits: [{ old: "OLD", new: "$$5 [$&] $`" }] }`
+- **THEN** the file body is ``price $$5 [$&] $` end``
+- **AND** the result is the same with `replaceAll: true`
+
+#### Scenario: Text that is not UTF-8 is refused
+
+- **GIVEN** vault `v` containing `data.csv` in Latin-1, with the byte `0xE9` in it
+- **WHEN** the client `PATCH`es an ASCII word elsewhere in the file
+- **THEN** the response is `415` with `error.code = "unsupported_media_type"` and the file's bytes are unchanged
 
 #### Scenario: Ambiguous old
 
@@ -262,7 +339,7 @@ It covers content reads too: every read of a file's bytes that `GET /paths` (has
 
 There is exactly one exemption: calls whose target lies strictly inside a staging folder this call has just created under a hidden, UUID-unique name. No ob API path can address such a name, because hidden segments are refused everywhere, and cooperating outside writers do not touch it, so under the threat model nothing can plant a symlink there. The staging folder itself is not exempt: its creation, its final rename onto the destination, and its removal are each checked.
 
-The remaining window between a check and its call is the same one `PUT` has between its single check and its write; closing it would only matter against an adversarial writer, which is outside the threat model.
+The remaining window between a check and its call would only matter against an adversarial writer, which is outside the threat model. File writes, folder creation and file reads are held to the same precondition ([File CRUD](#file-crud)).
 
 A concurrent ob operation that writes into a parent folder another call is just removing again can fail and is safe to retry. Move and copy each retry once when they find a parent missing: the missing parents are created again and the failed step (a copy's temp-file or staging-folder creation, or any publish) is repeated. A second missing parent fails the call with `500 internal`, with only the call's own temp file or staging folder removed and nothing published.
 
@@ -279,11 +356,12 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
   `contentType` is the detected MIME type by extension and `sha256` the hash of the file bytes, exactly as the file read reports them. Folder entries carry no size, hash, or content type.
 - Entries MUST be ordered by comparing their paths segment by segment (split on `/`), each segment by raw code point, a path sorting before every path it is a proper segment-prefix of. This is pre-order: a folder is immediately followed by its descendants, so `a`, `a/x.md`, `a-b.md` is the order of a folder `a`, its file `x.md`, and a sibling file `a-b.md`.
-- `nextCursor` MUST be `null` on the last page. A cursor MUST resume strictly after the last entry of the page that produced it, in the order above, so paging visits every entry that exists for the whole paging sequence exactly once.
+- `nextCursor` MUST be `null` on the last page. A cursor MUST resume strictly after the last entry of the page that produced it, in the order above, so paging visits every entry that exists for the whole paging sequence exactly once. A `cursor` no page produced MUST yield `400 invalid_query`. (**Planned** for that: [Change 0028](../../changes/0028-error-contract.md).)
 - With `recursive=false`, only entries one level below the prefix's folder are returned: let `base` be `prefix` up to and including its last `/` (empty when it has none); an entry is returned iff it starts with `prefix` and the part after `base` contains no `/`. So `prefix=notes/` lists the direct children of `notes`, and an empty prefix lists the top level of the vault.
 - `type` filters before `limit` is applied: a page holds up to `limit` entries of the requested type.
 - MUST include every file type, MUST NOT emit the vault root, and MUST omit any entry whose path contains a hidden segment (a segment starting with `.`, which covers `.obsidian/` and `.trash/`) and any symlink. Symlinks are detected without being followed, and nothing below a hidden folder or a symlink is listed.
 - An entry that vanishes, or stops being a regular file or directory, while the walk is reading it MUST be skipped rather than failing the page.
+- A file or folder that exists but cannot be read (a permission or I/O error) MUST be skipped too, with one warning in the log naming the vault and the path, so one bad entry never hides the rest of the vault. The same holds for grep, which counts such a file in `filesSkipped`, and for MCP `resources/list`. (**Planned:** [Change 0028](../../changes/0028-error-contract.md).) Link rewriting is the exception: it needs the complete file set and keeps its own rule.
 
 #### Scenario: Files and folders in one ordered listing
 
@@ -550,7 +628,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 ### Path validation
 
-- A path MUST NOT contain `..` segments, MUST NOT start with `/` or `\`, MUST NOT start with a drive prefix followed by a separator (`C:\`, `C:/`), MUST NOT contain a NUL byte, and MUST NOT exceed 1024 bytes in UTF-8 (bytes, not characters). Segments are split on `\` as well as `/` on every host, so `notes\..\..\etc` is rejected for its `..` segments and a hidden segment after a `\` is found too. Each failure is `400 invalid_path`.
+- A path MUST NOT contain `..` segments, MUST NOT start with `/` or `\`, MUST NOT start with a drive prefix followed by a separator (`C:\`, `C:/`), MUST NOT contain a NUL byte, MUST NOT exceed 1024 bytes in UTF-8 (bytes, not characters), and MUST NOT contain a segment longer than 255 bytes in UTF-8, the longest name the supported filesystems store. (**Planned** for the segment limit: [Change 0027](../../changes/0027-single-write-path.md).) Segments are split on `\` as well as `/` on every host, so `notes\..\..\etc` is rejected for its `..` segments and a hidden segment after a `\` is found too. Each failure is `400 invalid_path`.
 - Resolution MUST be performed via `path.resolve(vaultRoot, path)` followed by a `startsWith(vaultRoot + sep)` check. Any failure MUST return `400 { error: { code: "invalid_path", ... } }`.
 - A path MUST also be refused with `400 invalid_path` when the entry it names, or any existing folder between the vault root and it, is a symbolic link, or when a component that must be a folder is a file. Symlinks are refused outright, never resolved and checked for residency. A path that does not exist yet is checked up its whole chain, so a symlinked ancestor above a folder about to be created is caught before anything is created through it.
 - Any extension is permitted on read, write, delete, move, and copy. Reserved/hidden segments (`/.obsidian/`, `/.trash/`, dotfiles at any depth) MUST return `400` with code `invalid_path` to keep callers from corrupting `ob`'s own state.
@@ -601,7 +679,7 @@ A concurrent ob operation that writes into a parent folder another call is just 
   }
   ```
 
-- Response `200 { hits: SearchHit[] }` (see [Vault Indexer](../vault-indexer/) for `SearchHit`, including the optional per-arm `scores`).
+- Response `200 { hits: SearchHit[] }` (see [Vault Indexer](../vault-indexer/) for `SearchHit`).
 - `query` MUST be 1–4096 chars; otherwise `400`.
 - `limit` MUST be 1–100 (default 20); otherwise `400`.
 - `mode` MUST be one of `"hybrid"`, `"vector"`, `"fts"`; otherwise `400`.
@@ -611,9 +689,39 @@ A concurrent ob operation that writes into a parent folder another call is just 
 ### Error model
 
 - Every error response MUST be JSON `{ error: { code: string, message: string, details?: unknown } }`.
-- `code` MUST come from a closed set: `vault_not_found`, `not_found`, `invalid_input`, `invalid_path`, `invalid_body`, `invalid_query`, `unsupported_media_type`, `patch_no_match`, `patch_ambiguous`, `folder_not_empty`, `already_exists`, `extraction_failed`, `embedder_failed`, `internal`. `invalid_input` is the canonical code for any Zod schema-validation failure and is shared with the MCP adapter; `invalid_body` and `invalid_query` are HTTP-specific codes for malformed request envelopes (e.g. unparseable JSON body or unknown query string); `folder_not_empty` is the 409 response from `DELETE /v1/vaults/:slug/paths/*path` without `?recursive=true` against a non-empty folder; `already_exists` is the 409 response when a move or copy would replace or merge into an existing path it is not allowed to (see [Path operations](#path-operations)); `extraction_failed` is the 422 response when a PDF requested as text cannot be parsed (corrupt or password-protected).
+- `code` MUST come from a closed set: `vault_not_found`, `not_found`, `invalid_input`, `invalid_path`, `invalid_body`, `invalid_query`, `unsupported_media_type`, `patch_no_match`, `patch_ambiguous`, `folder_not_empty`, `already_exists`, `payload_too_large`, `extraction_failed`, `embedder_failed`, `internal`. `invalid_input` is the canonical code for any Zod schema-validation failure and is shared with the MCP adapter; `invalid_body` and `invalid_query` are HTTP-specific codes for malformed request envelopes (e.g. unparseable JSON body or unknown query string); `folder_not_empty` is the 409 response from `DELETE /v1/vaults/:slug/paths/*path` without `?recursive=true` against a non-empty folder; `already_exists` is the 409 response when a move or copy would replace or merge into an existing path it is not allowed to (see [Path operations](#path-operations)); `extraction_failed` is the 422 response when a PDF requested as text cannot be parsed (corrupt or password-protected).
+- Each code has one status, with one exception: a refused JSON read of a file that has no JSON form answers `unsupported_media_type` with `406`, as [the read route](#get-v1vaultsslugfilespath) says.
+
+  | Status | `code` |
+  |---|---|
+  | 400 | `invalid_input`, `invalid_path`, `invalid_body`, `invalid_query` |
+  | 404 | `vault_not_found`, `not_found` |
+  | 409 | `patch_no_match`, `patch_ambiguous`, `folder_not_empty`, `already_exists` |
+  | 413 | `payload_too_large` |
+  | 415 | `unsupported_media_type`; `406` instead when a JSON read of a file that has no JSON form is refused |
+  | 422 | `extraction_failed` |
+  | 500 | `internal` |
+  | 502 | `embedder_failed` |
+
+- A mistake in the request is never a 5xx: a folder where a file is expected, a file where a folder is expected, and a name the filesystem cannot store are all 4xx.
 - 5xx responses MUST log `error` and `requestId`. The response MUST include `requestId` in `details`.
-- An error response MUST NOT expose the server's filesystem layout or the text of an unexpected failure: `invalid_path` names the vault-relative path, and `500 internal` carries a fixed message, its cause going only to the log.
+- A request body is limited to 128 MiB on REST and 4 MiB on MCP. A larger one MUST be refused with `413`: on REST in the error envelope with `payload_too_large`, on MCP as a JSON-RPC error.
+- An error response MUST NOT expose the server's filesystem layout or the text of an unexpected failure: `invalid_path` names the vault-relative path, and `500 internal` and `502 embedder_failed` carry fixed messages, the cause going only to the log. An embedding provider's response body is part of that cause and never reaches a client.
+
+> **Planned:** [Change 0028](../../changes/0028-error-contract.md) delivers `payload_too_large`, the REST body limit inside the envelope, `requestId` and the fixed message on `502`, and the 4xx rule for request mistakes.
+
+#### Scenario: Embedder failure
+
+- **GIVEN** an embedding provider that answers a search's query embedding with an error body
+- **WHEN** the client searches vault `v`
+- **THEN** the response is `502` with `error.code = "embedder_failed"` and `details.requestId`
+- **AND** no part of the provider's body is in the response, and the log line for that `requestId` carries the cause
+
+#### Scenario: Reading a folder as a file
+
+- **GIVEN** vault `v` containing the folder `notes/`
+- **WHEN** the client sends `GET`, `PUT`, `PATCH`, or `:append` to `/v1/vaults/v/files/notes`
+- **THEN** each response is `400` with `error.code = "invalid_path"` and no body contains a path outside the vault
 
 ### Request logging
 
@@ -621,40 +729,9 @@ A concurrent ob operation that writes into a parent folder another call is just 
 
 ## Design
 
-### App composition
+### Composition
 
-```ts
-// src/http/index.ts
-export function buildHttpApp(deps: { cfg, sup, idx }) {
-  const app = new Hono();
-  app.get("/healthz", health(deps));
-  app.get("/readyz", ready(deps));
-  app.route("/v1/vaults", buildVaultRoutes(deps));
-  app.route("/mcp", buildMcpRoutes(deps));    // see MCP spec
-  app.onError(jsonErrorHandler);
-  app.notFound(jsonNotFound);
-  return app;
-}
-```
-
-### Atomic write
-
-```ts
-const tmp = `${target}.tmp.${crypto.randomUUID()}`;
-await Bun.write(tmp, body);
-await fs.promises.rename(tmp, target);
-```
-
-### Path resolution helper
-
-```ts
-function safeJoin(root: string, rel: string): string {
-  if (rel.includes("\0") || rel.length > 1024) throw badPath();
-  const abs = path.resolve(root, rel);
-  if (abs !== root && !abs.startsWith(root + path.sep)) throw badPath();
-  return abs;
-}
-```
+One Hono app mounts the health routes, the vault routes under `/v1/vaults`, and the MCP routes under `/mcp`. One error handler maps every thrown error to the envelope above, and one not-found handler answers unknown routes.
 
 ### Locking
 
@@ -702,4 +779,6 @@ Each grep's scan runs in a worker, so a runaway regular expression never evaluat
 | 2026-11-09 | New `POST /v1/vaults/:slug/grep`: literal or regex line search over text files on disk, with hard limits on pattern length, file size, bytes read, and time, a `truncated` flag, and a guarantee that a pathological regex cannot stall the server. | [Change 0022](../../changes/0022-grep.md) |
 | 2026-11-09 | Move and copy index sets follow the vault indexer's new indexable-path rule (so `node_modules` and symlinked notes are never indexed), and `indexed` on every write, patch, append, move, and copy now turns `false` when the index update failed rather than only when the reindex call threw. Grep matches gain `textStart` for windowed lines. | [Change 0020](../../changes/0020-move-and-copy.md), [Change 0022](../../changes/0022-grep.md) |
 | 2026-11-10 | Grep records the regex engine's backtracking limit as a known limit (a line whose evaluation hits it is silently unmatched, and a terminated worker can outlive the deadline by up to that limit), and the catastrophic-regex scenario uses enough such lines to exceed the 5-second budget. | [Change 0022](../../changes/0022-grep.md) |
+| 2026-12-15 | Planned rules from the baseline review: shared rules for every file and folder operation (canonical paths, containment at each call under the lock, hidden temporary files that never outlive a failure, response metadata of the published bytes), one Frontmatter definition that never executes a note and never loses its text, literal and byte-preserving `PATCH`, a 255-byte segment limit, skipping unreadable entries, a code-to-status table with `payload_too_large`, and fixed messages for `502`. | [0025](../../changes/0025-frontmatter-safety.md), [0026](../../changes/0026-exact-file-edits.md), [0027](../../changes/0027-single-write-path.md), [0028](../../changes/0028-error-contract.md) |
+| 2026-12-15 | Stale text corrected against the code: text file types, `created` in the `PATCH` response, no per-arm `scores` in search hits, and the outdated code sketches in Design removed. | — |
 | 2026-12-15 | Knowledge from removed code comments: Path validation states the backslash separator, drive-prefix, UTF-8 byte-limit, symlink and file-as-folder refusals, Error model forbids exposing the filesystem layout or an unexpected failure's text, File CRUD records why a failed reindex is not an error and that PDF extraction is unbounded, Link rewriting states that a vault it cannot fully list is never rewritten, and Design gains Locking and Grep. No behaviour change. | [Change 0023](../../changes/0023-zero-code-comments.md) |

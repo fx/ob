@@ -17,7 +17,7 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 
 - Before spawning any `ob` child, the supervisor MUST ensure `${XDG_CONFIG_HOME}/obsidian-headless/auth_token` contains the value of `OBSIDIAN_AUTH_TOKEN`.
 - The bootstrap MUST create parent directories with mode `0700` and the file with mode `0600`, owned by uid 1000.
-- Every start MUST leave the parent directory at `0700` and the file at `0600`, also when the file already holds the env value and when the env var is unset and a mounted file is used. A mounted credential can arrive with looser modes such as `0644`, and matching contents are no reason to leave it readable by others; only the modes change, never the contents.
+- Every start MUST leave the parent directory at `0700` and the file at `0600`, also when the file already holds the env value and when the env var is unset and a mounted file is used. A mounted credential can arrive with looser modes such as `0644`, and matching contents are no reason to leave it readable by others; only the modes change, never the contents. Where the modes cannot be changed, as on a read-only mount, startup goes on and logs one warning naming the path and its mode. (**Planned** for the read-only mount, which stops startup today: [Change 0042](../../changes/0042-config-strictness.md).)
 - The bootstrap MUST be idempotent: running it twice with the same env value MUST leave file contents and mode unchanged.
 - If the env value differs from on-disk contents, the env value MUST overwrite the file.
 
@@ -45,8 +45,9 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 - Each entry in `VAULTS_JSON` MUST be normalized to `{ name, slug, e2eePassword? }` where `slug` is `name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')` if not provided.
 - Two vaults MUST NOT resolve to the same slug. A duplicate slug MUST cause startup to fail with the offending names.
 - For each vault, the supervisor MUST ensure `<DATA_DIR>/vaults/<slug>/` exists (mode `0700`).
-- For each vault, the supervisor MUST detect whether `ob sync-setup` has already been run by checking for the presence of `<DATA_DIR>/vaults/<slug>/.obsidian/sync.json` (or whichever file `ob` writes; the implementation MUST detect this by parsing the output of `ob sync-status --path <dir>` rather than guessing the filename).
+- For each vault, the supervisor MUST detect whether `ob sync-setup` has already been run by the exit code of `ob sync-status --path <dir>`: 0 means configured, anything else means not configured. It does not read the command's text or look for files `ob` may have written, because neither is a documented contract.
 - If `sync-setup` has not been run, the supervisor MUST execute `ob sync-setup --vault "<name>" --path <dir>` (with `--password` if `e2eePassword` is set) and wait for exit code 0 before continuing for that vault.
+- Each `sync-status`, `sync-setup` and `sync-config` run MUST be ended after 2 minutes and then counts as a failed attempt, so a command that hangs delays the vaults after it but never blocks them. (**Planned:** [Change 0037](../../changes/0037-process-lifecycle.md).)
 - `sync-setup` failures MUST be retried with exponential backoff (initial 1s, factor 2, cap 60s, max 5 attempts) before marking the vault failed.
 
 #### Scenario: First start, fresh vault
@@ -59,14 +60,14 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 
 #### Scenario: Already-set-up vault
 
-- **GIVEN** `/data/vaults/v/.obsidian/sync.json` exists from a prior run
+- **GIVEN** `ob sync-status --path /data/vaults/v` exits 0, because a prior run set the vault up
 - **WHEN** the supervisor starts
 - **THEN** `sync-setup` is NOT invoked
 - **AND** `ob sync --continuous` is spawned directly
 
 ### Sync configuration bootstrap
 
-- After `sync-setup` completes (or is skipped because the vault is already configured) and before `ob sync --continuous` is spawned, the supervisor MUST evaluate the `OB_SYNC_*` env vars and invoke `ob sync-config --path <dir>` with flags derived from them only when at least one mapped var is set. When every `OB_SYNC_*` var is unset, the supervisor MUST NOT invoke `sync-config` and MUST proceed directly to spawning the continuous sync child.
+- After `sync-setup` completes (or is skipped because the vault is already configured) and before `ob sync --continuous` is spawned, the supervisor MUST evaluate the env vars in the table below and invoke `ob sync-config --path <dir>` with flags derived from them only when at least one mapped var is set. When all six are unset, whatever the other `OB_SYNC_*` vars (the watchdog and the restart ceilings) say, the supervisor MUST NOT invoke `sync-config` and MUST proceed directly to spawning the continuous sync child.
 - The mapping from env var to `ob sync-config` flag MUST be:
 
   | Env var | CLI flag |
@@ -86,7 +87,7 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
   - `OB_SYNC_CONFLICT_STRATEGY` MUST be one of `merge`, `conflict`, or empty.
   - `OB_SYNC_FILE_TYPES` MUST be a comma-separated subset of `image,audio,pdf,video,unsupported`, or empty.
   - `OB_SYNC_CONFIGS` MUST be a comma-separated subset of `app,appearance,appearance-data,hotkey,core-plugin,core-plugin-data,community-plugin,community-plugin-data`, or empty.
-  - Any invalid value MUST cause startup to fail with `VaultConfigError` (exit 78) before any vault is touched.
+  - Any invalid value MUST cause startup to fail (exit 78) before any vault is touched.
 - `OB_SYNC_EXCLUDED_FOLDERS` and `OB_SYNC_DEVICE_NAME` values MUST be passed verbatim; the supervisor MUST NOT validate folder existence or device-name format.
 - `sync-config` MUST be invoked at most once per vault per startup. The supervisor MUST NOT re-invoke it while the continuous sync child is running.
 - `sync-config` non-zero exits MUST be retried with exponential backoff (initial 1s, factor 2, cap 60s, max 5 attempts) before marking the vault `failed`. A `sync-config` failure on one vault MUST NOT block other vaults.
@@ -99,7 +100,7 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 
 #### Scenario: All sync-config vars unset
 
-- **GIVEN** none of the `OB_SYNC_*` env vars are set
+- **GIVEN** none of the six sync-config env vars are set
 - **WHEN** the supervisor starts vault `v`
 - **THEN** `ob sync-config` MUST NOT be invoked for `v`
 - **AND** the upstream defaults / values persisted from prior runs are left unchanged
@@ -122,12 +123,14 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 
 - For each configured vault, the supervisor MUST maintain exactly one running `ob sync --continuous --path <dir>` child process.
 - The supervisor MUST tag every child stdio line with `{vault: <slug>, source: "ob"}` and emit it as a structured log line on the parent's stdout.
-- If a child exits with non-zero status, the supervisor MUST restart it with exponential backoff (initial 1s, factor 2, cap 60s). Restart attempts MUST NOT block other vaults.
+- If a child exits, whatever its exit code, the supervisor MUST restart it with exponential backoff (initial 1s, factor 2, cap 60s). Restart attempts MUST NOT block other vaults.
+- After a child that was ended by SIGKILL, the next attempt MUST NOT start sooner than 6 s after its exit. `obsidian-headless` guards a vault with a lock that counts as held for 5 s after the killed process last touched it, so an earlier attempt exits at once with "Another sync instance is already running" and counts as a failure of its own. (**Planned:** [Change 0037](../../changes/0037-process-lifecycle.md). Today one killed child is enough to turn `/healthz` to 503.)
+- A child has exited when its process has, even if something it started still holds its output open. (**Planned:** [Change 0037](../../changes/0037-process-lifecycle.md).)
 - By default there is **no ceiling on restarts**: a vault whose child keeps exiting MUST keep being restarted indefinitely with the capped backoff above, and MUST NOT transition to `failed` for exiting too often. This governs only restarts of the continuous `ob sync` child: the `sync-setup` and `sync-config` retry limits and a failure to create the vault directory still mark a vault `failed`, as specified above. A crash-loop ceiling is opt-in through `OB_SYNC_MAX_CRASHES` (see [Restart ceilings and liveness](#restart-ceilings-and-liveness)): when it is greater than 0 and a vault's child exits that many times within a fixed 5-minute window, the vault MUST transition to a `failed` state, future restarts MUST be paused, and `/readyz` MUST report 503 with the failed vault listed in the response body. Per the [Architecture spec](../architecture/index.md#observability) (the higher-level authority), `/readyz` returns 200 only when **every** configured vault has reached the ready state; any vault in `starting` or `failed` keeps `/readyz` at 503.
 - A **failed attempt** is any supervised `ob sync` attempt that ends while no stop was requested: an exit with any code (including 0, since `--continuous` never exits on its own), a spawner that throws or an `exited` that rejects, or a stall kill. Each attempt counts once.
 - A **recovered attempt** is one that showed sustained life: the last instant at which the [stall watchdog](#sync-stall-watchdog) observed sync-log activity for that attempt is at least `healthyResetMs` (300000 ms) after the attempt spawned. Only when the watchdog has no evidence for the attempt at all — stall detection and tailing both disabled, or the attempt's log never resolved — does plain uptime stand in: the attempt's end (or now, while it is alive) minus its spawn.
 - Each vault MUST keep a `consecutiveFailures` count: the number of failed attempts since the last recovered one. When an attempt ends, the supervisor MUST first reset the count (and the crash-window history) to 0 if that attempt recovered, then add 1 for the attempt that just ended. The count drives the restart backoff — the delay before the next attempt is the backoff step at index `consecutiveFailures - 1` — and, through [REST API › Health endpoints](../rest-api/index.md#health-endpoints), liveness.
-- On SIGTERM to the parent, the supervisor MUST SIGTERM every child, await exit up to 5s each (in parallel), then SIGKILL any survivor.
+- On SIGTERM to the parent, the supervisor MUST SIGTERM every child, await exit up to 5s each (in parallel), then SIGKILL any survivor. Every child means every `ob` process ob started, `sync-status`, `sync-setup` and `sync-config` runs included, and stopping MUST NOT wait for a vault's setup to finish first. (**Planned** for the setup commands: [Change 0037](../../changes/0037-process-lifecycle.md).)
 
 #### Scenario: Child crashes once
 
@@ -135,7 +138,7 @@ This spec defines how the `ob` server bootstraps credentials, configures one or 
 - **WHEN** the child exits with code 1
 - **THEN** the supervisor logs the exit
 - **AND** spawns a replacement after ~1s
-- **AND** the vault state remains `running` (not `failed`)
+- **AND** the vault state is `starting` until the replacement runs (not `failed`)
 
 #### Scenario: Crash loop with no ceiling keeps retrying
 
@@ -250,7 +253,8 @@ An `ob sync --continuous` child can stop making progress while remaining alive a
 
 - While a vault's child is running, the supervisor MUST poll the resolved sync log's mtime every `pollIntervalMs` (default 30000).
 - **Activity** is an observed mtime that differs from the previously recorded mtime, **or** an observed inode identity that differs from the previously recorded one. A difference in either direction counts. Inode identity is part of the definition rather than a tail-only concern: a log rotated out and replaced by a file whose mtime is preserved — or merely equal at the filesystem's timestamp granularity — would otherwise read as silence and get a healthy child killed one threshold later, which is exactly the outcome the "never mistaken for silence" guarantee excludes. The tail already reads inode identity from the same stat, so this costs nothing.
-- On the first successful stat after resolution, the supervisor MUST anchor staleness to the current wall clock rather than to the file's mtime, and MUST treat the anchor as the last instant at which activity was observed. The file's own mtime MAY be arbitrarily old — that is precisely the state a wedged child leaves behind — so measuring staleness against it would kill a freshly resolved healthy child immediately.
+- On the first successful stat after resolution, the supervisor MUST anchor staleness to the current time rather than to the file's mtime, and MUST treat the anchor as the last instant at which activity was observed. The file's own mtime MAY be arbitrarily old — that is precisely the state a wedged child leaves behind — so measuring staleness against it would kill a freshly resolved healthy child immediately.
+- Elapsed time MUST be measured on a clock that does not follow the wall clock, so a suspend, a resume or a time correction never reads as silence. (**Planned:** [Change 0037](../../changes/0037-process-lifecycle.md). Today a one-hour jump kills healthy children.)
 - Time elapsed between the child being spawned and the log being resolved MUST NOT count toward staleness. The clock starts at the anchor, not at spawn, so a vault whose sync directory takes minutes to appear gets a full threshold of grace once it does. Concretely, the watchdog cannot kill a child earlier than one full threshold after the anchor, whatever happened before it.
 - The interval between the anchor and the first observed mtime change is therefore the only window in which a never-yet-active child can be killed, and it MUST be treated exactly like any other silence: a child that hangs before its first successful connect writes nothing, so its anchor never refreshes and it is killed one threshold later. A first sync that is merely slow keeps writing progress lines, so its mtime keeps advancing and it is never killed however long the sync itself takes. Slowness is not the signal; total silence is.
 - **Stall** is `now - lastActivityObservedAt >= stallTimeoutMs` (default 300000, ten times the upstream's 30-second progress cadence). Because the anchor is taken when the log resolves and refreshed only by activity, a child that hangs before its first successful connect is detected one threshold after resolution, while a slow-but-progressing first sync is never killed as long as it keeps writing to the log.
@@ -499,14 +503,15 @@ src/obsidian/
   syncconfig.ts     # `ob sync-config` env-var → flag mapping + validation
   child.ts          # spawn + log-tag + restart loop for one vault
   watchdog.ts       # sync.log resolution, stall detection, incremental tail
-  status.ts         # parse `ob sync-status` output
+  status.ts         # `ob sync-status` exit code → configured or not
 ```
 
 ### Process spawning
 
-- All child invocations MUST go through a single `spawn(cmd, args, opts)` helper that uses `Bun.spawn` (or `child_process.spawn` if `Bun.spawn` lacks needed signal semantics — to be settled in Change 0002).
+- All child invocations MUST go through a single `spawn(cmd, args, opts)` helper.
 - The helper MUST inherit `XDG_CONFIG_HOME` from the parent.
-- The helper MUST capture stdout and stderr line by line and forward to the project logger.
+- A child's environment MUST NOT contain `VAULTS_JSON` or `OPENAI_API_KEY`: one holds every vault's password, and `ob` uses neither. (**Planned:** [Change 0042](../../changes/0042-config-strictness.md).)
+- The helper MUST capture stdout and stderr line by line and forward to the project logger, for the setup commands as for the continuous child, so a failed setup shows why it failed. (**Planned** for the setup commands, whose output is discarded today: [Change 0037](../../changes/0037-process-lifecycle.md).)
 
 ### Supervision
 
@@ -514,21 +519,23 @@ src/obsidian/
 - The watchdog only reaches a verdict. The per-vault restart loop alone signals the child and owns its lifecycle.
 - When an attempt ends, its watchdog is stopped before its state is kept for the next child, so a poll still in flight for the dead child cannot overwrite the evidence the vault reports.
 - Each poll forwards newly appended lines before it evaluates the stall, so the last lines written before the silence reach the log ahead of the kill.
-- No background task may end in an unhandled rejection, which would take down the process and every vault with it. If the timer for the SIGTERM grace period fails, the stalled child is sent `SIGKILL` at once. If the watchdog's poll timer fails, the watchdog stands down for that child (`resolving`, unprotected) and the child keeps running.
+- No background task may end in an unhandled rejection, which would take down the process and every vault with it. That includes a read error on a child's output, which is logged instead (**planned**, [0037](../../changes/0037-process-lifecycle.md)). If the timer for the SIGTERM grace period fails, the stalled child is sent `SIGKILL` at once. If the watchdog's poll timer fails, the watchdog stands down for that child (`resolving`, unprotected) and the child keeps running.
 
 ### Error taxonomy
 
-| Class | Trigger | Behavior |
+Only conditions that end a step are error classes. The rest are states of the restart loop, visible in `state` and `lastError`.
+
+| Condition | Class | Behavior |
 |---|---|---|
-| `AuthMissingError` | env + file both unset | exit 78 (config) |
-| `VaultConfigError` | invalid `VAULTS_JSON` | exit 78 |
-| `SetupTransientError` | `ob sync-setup` non-zero, attempt < 5 | retry with backoff |
-| `SetupPermanentError` | `ob sync-setup` non-zero, attempt ≥ 5 | mark vault `failed` |
-| `SyncConfigTransientError` | `ob sync-config` non-zero, attempt < 5 | retry with backoff |
-| `SyncConfigPermanentError` | `ob sync-config` non-zero, attempt ≥ 5 | mark vault `failed` |
-| `SyncCrashLoop` | `OB_SYNC_MAX_CRASHES` > 0 and that many crashes in 5 min | mark vault `failed` |
-| `SyncStalled` | no `sync.log` activity within the stall threshold | SIGTERM → SIGKILL after grace; restart via the usual backoff; counts as a failed attempt and toward both the crash-loop and stall ceilings |
-| `SyncStallLoop` | `OB_SYNC_MAX_STALL_KILLS` > 0 and that many stall kills in 60 min | mark vault `failed` |
+| env + file both unset | `AuthMissingError` | exit 78 (config) |
+| invalid configuration | `ConfigError` | exit 78 |
+| `ob sync-setup` non-zero, attempt < 5 | — | retry with backoff |
+| `ob sync-setup` non-zero, attempt ≥ 5 | `SetupPermanentError` | mark vault `failed` |
+| `ob sync-config` non-zero, attempt < 5 | — | retry with backoff |
+| `ob sync-config` non-zero, attempt ≥ 5 | `SyncConfigPermanentError` | mark vault `failed` |
+| `OB_SYNC_MAX_CRASHES` > 0 and that many crashes in 5 min | — | mark vault `failed` |
+| no `sync.log` activity within the stall threshold | — | SIGTERM → SIGKILL after grace; restart via the usual backoff; counts as a failed attempt and toward both the crash-loop and stall ceilings |
+| `OB_SYNC_MAX_STALL_KILLS` > 0 and that many stall kills in 60 min | — | mark vault `failed` |
 
 ## Constraints
 
@@ -538,7 +545,6 @@ src/obsidian/
 
 ## Open Questions
 
-- **Detecting "already set up".** The README documents `ob sync-status` output but not its machine-readable form. We may need to parse human text or add a `--json` flag upstream. **Default for v1**: parse exit code (0 = configured, non-zero = not configured) and human output, with a fallback path-existence check on `.obsidian/`.
 - **Token rotation.** If `OBSIDIAN_AUTH_TOKEN` changes between restarts, do we need to invalidate any per-vault sync state? Likely no, but worth confirming with a real run.
 - **`sync.log` as a liveness proxy.** Neither the log's location, its `config.json` sidecar, nor its ~30-second progress cadence is a documented upstream contract; all three are observed behavior. If a future `obsidian-headless` release relocates or silences the log, the watchdog degrades to `watchdog.state === "resolving"` (dormant, observable, never destructive) rather than misfiring — which is why unresolvable is specified as fail-soft. **Default for v1**: depend on the observed layout, keep the dormant fallback, and revisit if upstream exposes a machine-readable `sync-status`.
 - **Should a stall get its own `VaultState`?** A `"stalled"` value would be more legible than inferring the condition from `lastError` plus `watchdog.stallKills`, but `VaultState` is a closed set consumed by the REST and MCP status surfaces, and widening it is a breaking change for every consumer. **Default for v1**: no new state; a stall is observable through `lastError`, `watchdog.stallKills`, and `lastSyncActivityAt`.
@@ -556,4 +562,7 @@ src/obsidian/
 | 2026-05-06 | Add Sync-configuration-bootstrap requirements: env-var-driven `ob sync-config` step between `sync-setup` and `sync --continuous`, with `OB_SYNC_*` mapping, validation, and retry semantics. Replaces the prior "Per-vault sync mode override is OUT OF SCOPE for v1" deferral with a global, env-driven mechanism; per-vault overrides remain out of scope. | [Change 0011](../../changes/0011-sync-config-bootstrap.md) |
 | 2026-08-21 | Add Sync-activity-log and Sync-stall-watchdog requirements: per-vault resolution of the upstream `sync.log` by matching `config.json`'s `vaultPath`, incremental tailing of that log into the parent structured logger, and an mtime-silence watchdog that SIGTERM/SIGKILLs a hung-but-alive child so the existing restart loop can take over. Extends the public `VaultStatus` with `lastSyncActivityAt` and a `watchdog` sub-object, and adds the `OB_SYNC_STALL_TIMEOUT_SECONDS` / `OB_SYNC_STALL_POLL_SECONDS` / `OB_SYNC_LOG_TAIL` env vars plus the `SyncStalled` and `SyncStallLoop` error classes. | [Change 0015](../../changes/0015-sync-stall-watchdog.md) |
 | 2026-10-15 | Restart ceilings become opt-in: by default a vault's crashing or stall-killed `ob sync` child is restarted forever with the capped backoff (the `sync-setup` / `sync-config` limits are unchanged), and `OB_SYNC_MAX_CRASHES` / `OB_SYNC_MAX_STALL_KILLS` restore the crash-loop and stall-loop ceilings. Defines failed and recovered attempts — recovery judged by watchdog-observed activity, not uptime — and adds `consecutiveFailures` to `VaultStatus`, plus the `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD` liveness threshold. | [Change 0017](../../changes/0017-sync-liveness.md) |
+| 2026-12-16 | Planned: setup commands are ended after 2 minutes, the first restart after a SIGKILL waits for the upstream lock to expire, staleness ignores wall-clock jumps, a lingering grandchild or an output error no longer disturbs supervision, secrets stay out of child environments, and a read-only token mount is accepted. Settles where the stale sync lock comes from: it expires by itself 5 s after the last touch. | [0037](../../changes/0037-process-lifecycle.md), [0042](../../changes/0042-config-strictness.md) |
+| 2026-12-16 | Planned: shutdown reaches `sync-status`, `sync-setup` and `sync-config` children, and their output is logged. | [0037](../../changes/0037-process-lifecycle.md) |
+| 2026-12-15 | Stale text corrected against the code: setup is detected by exit code alone, which settles that open question; a crashed vault reads `starting`; any exit restarts the child; only the six sync-config vars trigger `sync-config`; the error table names only classes that exist. | — |
 | 2026-12-15 | Records what the supervisor's code comments held: credential modes are re-hardened on every start, the unresolved-log warning keeps its 300-second timer with stall detection off, and a new Design › Supervision section covers serial vault setup, lifecycle ownership, watchdog stop ordering, tail-before-verdict, and rejection containment. No behaviour change. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |

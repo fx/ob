@@ -22,6 +22,7 @@ Indexability is always evaluated against the real vault root with the vault-rela
 
 One predicate, `isIndexablePath`, decides what the index may hold, and the initial scan, the watcher, the pipeline, and every direct `reindex` (writes, moves, copies, link rewrites) MUST all apply it — inside `reindex`, not before it: every writer calls `reindex` for every path it writes, and `reindex` itself indexes the path or, if it is not indexable, drops its rows — so no route into the index admits a path another route would refuse. A vault-relative path is indexable iff all of these hold:
 
+- it is in the canonical form [REST API › Path operations](../rest-api/index.md#path-operations) defines, so one file has one set of rows and rows stored under another spelling are cleared by the startup sweep (**planned**, [0027](../../changes/0027-single-write-path.md));
 - its extension is `.md` or `.markdown`, case-insensitively;
 - no segment starts with `.` (which covers `.obsidian/`, `.trash/`, and dotfiles at any depth);
 - no segment is `node_modules`;
@@ -53,7 +54,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 
 ### Watcher
 
-- For each configured vault, the indexer MUST watch `<DATA_DIR>/vaults/<slug>/` recursively with `chokidar` (or the Bun-native equivalent if it covers add/change/unlink semantics on Linux — to be confirmed in Change 0003).
+- For each configured vault, the indexer MUST watch `<DATA_DIR>/vaults/<slug>/` recursively.
 - The watcher MUST prune and filter exactly as [Indexable paths](#indexable-paths) states — directories pruned by segment and symlink, `add` / `change` reindexing an indexable path and dropping a non-indexable one's rows, `unlink` dropping under the drop guard — and MUST NOT follow symlinks while watching.
 - The watcher MUST coalesce events on the same path within a 250 ms debounce window.
 - The watcher MUST handle `add`, `change`, and `unlink` events. Renames MUST be observable as `unlink` followed by `add` (chokidar default).
@@ -78,7 +79,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 
 ### Initial scan
 
-- On startup (after `ob sync-setup` succeeds for a vault), the indexer MUST perform an initial scan of the vault directory.
+- On startup the indexer MUST perform an initial scan of each vault directory. The scan does not wait for that vault's sync setup; notes the first sync brings in later are indexed through the watcher. The vault directory MUST exist before its watcher starts, created if necessary, because a watcher started on a missing folder never reports anything. (**Planned** for creating it: [Change 0038](../../changes/0038-index-convergence.md). Today, on a first start with several vaults, every vault but the first stays empty until a restart.)
 - The scan MUST visit only [indexable](#indexable-paths) paths.
 - Before a vault is reported ready, the indexer MUST reconcile its existing rows: every indexed path that fails `isIndexablePath` at that moment — including a path whose file is gone, and a path that is now a symlink, such as rows a pre-0020 watcher indexed through a symlink — has its rows dropped under the drop guard. This sweep runs on every start, so rows orphaned while ob was stopped are cleared too.
 
@@ -87,8 +88,8 @@ The watcher follows the same split. It prunes directories while traversing — a
 - **GIVEN** a store holding rows for `notes/ref.md`, which on disk is a symlink to a Markdown file outside the vault (rows written by an earlier version whose watcher followed symlinks)
 - **WHEN** the indexer starts
 - **THEN** before the vault is reported ready, the rows for `notes/ref.md` are gone and no embedding call is made for it
-- The scan MUST compare each file's `mtime_ms` and `sha256` against the latest indexed row for that path. Files whose `sha256` matches MUST be skipped (no embedding call). A file whose `mtime_ms` equals the stored one is skipped without being read, so a restart with no changes neither reads nor hashes the vault; only a file whose `mtime_ms` differs is read and its `sha256` compared.
-- The scan MUST run with bounded concurrency (default 4 files in flight) to avoid swamping the embedder.
+- The scan MUST compare each file's `mtime_ms` and `sha256` against the latest indexed row for that path. Files whose `sha256` matches MUST be skipped (no embedding call). A file whose `mtime_ms` equals the stored one is skipped without being read, so a restart with no changes neither reads nor hashes the vault; only a file whose `mtime_ms` differs is read and its `sha256` compared. This is the one place a time decides: a change made while the server was stopped, or missed by the watcher, that leaves the file's `mtime_ms` exactly equal to the stored one is not seen until the note changes again or the index is rebuilt.
+- The scan MUST run with bounded concurrency (default 4 files in flight) to avoid swamping the embedder. Notes the watcher reports share that limit, so a sync that delivers thousands of notes at once does not load them all into memory; an API write does not queue behind them. (**Planned** for the watcher: [Change 0040](../../changes/0040-bounded-embedding.md).)
 - The scan MUST mark `/readyz` as ready for that vault only after the initial scan completes.
 
 #### Scenario: Restart with no changes
@@ -98,14 +99,59 @@ The watcher follows the same split. It prunes directories while traversing — a
 - **THEN** the initial scan completes without invoking the embedder
 - **AND** `/readyz` reports 200 within seconds
 
+### Convergence
+
+> **Planned:** [Change 0038](../../changes/0038-index-convergence.md). Not implemented yet. A request to the provider that never answers is not a failure until [Change 0040](../../changes/0040-bounded-embedding.md) gives it a time limit, so until then the notes waiting on it are not retried and the vault's later indexing waits too.
+
+The index follows the files. Whatever order events arrive in and whatever failed on the way, once the vault stops changing and the embedder and store work, every indexable note's rows match its current bytes, without a restart.
+
+- Only content decides whether a note is reindexed. A modification time that did not move forward, as after a restored revision, a rename over an existing note, or a copy that keeps times, MUST NOT keep old rows in place. The one exception is the [initial scan](#initial-scan)'s skip of a file whose `mtime_ms` equals the stored one.
+- A path whose reindex failed MUST be retried without waiting for another change to it, with backoff (initial 1 s, factor 2, cap 10 min), until it succeeds. For a path that is no longer indexable, success is the drop of its rows, still under the drop guard, so stale rows of a deleted note do not stay searchable. This holds for the scan, the watcher and API writes alike.
+- A note that fails MUST NOT fail another note that happened to share its embedding request.
+- `IndexerStatus.unindexed` is the number of paths waiting for such a retry. The vault stays `ready`: search works, and the number says how incomplete it is.
+- A failed watcher MUST be visible in `IndexerStatus.watcherError`, and its log line names the vault.
+- A vault whose table cannot be read MUST become `failed`, with the reason in the log, and MUST NOT be reported ready with zero documents. It MUST NOT stop the other vaults or the server from starting.
+
+#### Scenario: Older revision restored
+
+- **GIVEN** an indexed note `notes/a.md`
+- **WHEN** it is replaced by different text with a modification time one day in the past
+- **THEN** a search finds the new text and no longer finds the old
+
+#### Scenario: Embedder down during the first scan
+
+- **GIVEN** a vault with 20 notes and an embedder that fails every call
+- **WHEN** the scan ends, and the embedder recovers later
+- **THEN** the vault reports `unindexed: 20` until then, and all 20 notes are indexed afterwards with no change on disk and no restart
+
+#### Scenario: One note the embedder rejects
+
+- **GIVEN** four new notes, one of which the embedder always rejects
+- **WHEN** they are indexed together
+- **THEN** the other three are indexed and the vault reports `unindexed: 1`
+
+#### Scenario: Damaged table
+
+- **GIVEN** vaults `a` and `b`, with the data files of `a`'s table truncated
+- **WHEN** the process starts
+- **THEN** `a` is `failed`, `/readyz` is 503, and `b` is indexed and searchable
+
 ### Reindex
 
 Every reindex of an [indexable](#indexable-paths) path does only the work its content change needs, whichever route called it: the watcher, the initial scan, or a direct `reindex`.
 
-- **Unchanged content.** When the file's `sha256` equals the one stored for the path, the reindex MUST stop before the note is chunked: no embedding call, no store write. The path's rows, their `mtime_ms`, `lastIndexedAt` and the chunk count stay as they were, the path still counts as a document, and the reindex resolves `{ indexed: true }`. If the stored fingerprint cannot be read, the reindex goes on as for changed content.
+- **Unchanged content.** When the file's `sha256` equals the one stored for the path, the reindex MUST stop before the note is chunked: no embedding call, no store write. The path's rows, their `mtime_ms`, `lastIndexedAt` and the chunk count stay as they were, the path still counts as a document, and the reindex resolves `{ indexed: true }`. A note whose time moved while its content did not therefore keeps its old stored time, and every later start reads it again, without embedding it, until its content changes. If the stored fingerprint cannot be read, the reindex goes on as for changed content.
 - **Changed content.** The note is chunked, and a chunk whose `embed_text` is exactly the `embed_text` of a row stored for the same path MUST reuse that row's vector. Only the other chunks are sent to the embedder. All of the path's rows are then replaced in one write, as before. Nothing is reused across paths: `embed_text` starts with the path, so a moved or copied note is embedded in full.
 - A stored vector that is all zeros, or whose length is not the embedder's dimension, MUST NOT be reused; its chunk is embedded.
 - If the path's stored vectors cannot be read, nothing is reused: every chunk is embedded and the reindex completes as usual. The failed read does not fail the reindex and is not counted in `IndexerStatus.errors`, but it MUST be logged at warn level with the vault, the path and the error, so a read that keeps failing, and the full re-embedding it causes, is visible.
+
+#### Scenario: Restart of an unchanged vault reads nothing
+
+> **Planned:** [Change 0038](../../changes/0038-index-convergence.md). Today a file whose modification time has a fraction of a millisecond is read again on every start.
+
+- **GIVEN** an indexed vault whose files have modification times with sub-millisecond precision, each indexed at the time it has on disk
+- **WHEN** the process restarts with no change on disk
+- **THEN** no note's content is read
 
 #### Scenario: Watcher event after an API write
 
@@ -131,10 +177,16 @@ Every reindex of an [indexable](#indexable-paths) path does only the work its co
 ### Chunker
 
 - The chunker MUST split a Markdown note into chunks rooted at headings.
+- Every part of a note's body that is not frontmatter MUST end up in the text of at least one chunk, so any sentence of a note can be found by search. A heading whose section is empty still gives a chunk carrying its heading-path.
+- A chunk's heading-path holds the headings that enclose it by level: a heading closes every open heading of the same or a deeper level, whatever levels the note skips. Two headings of one level are never nested in each other.
+- Splitting MUST NOT cut a character in two.
+
+  > **Planned:** [Change 0036](../../changes/0036-chunker-completeness.md) delivers the three rules above. Today text beside the list in a flat-list section is dropped, and siblings nest when a note skips a heading level.
+
 - Each chunk MUST contain: the heading-path (e.g. `["H1 Title","H2 Subsection"]`), the chunk body text, and the chunk index within the file.
-- A chunk's text MUST NOT exceed 1500 characters. If a heading section exceeds the limit, the section MUST be split into multiple chunks at paragraph boundaries.
-- A section whose root-level children are ≥ 70% top-level list items of a single list MUST be treated as a **flat-list section**. For flat-list sections, each top-level list item (together with its nested children) MUST become its own chunk rather than being packed with sibling bullets into a single ≤1500-char chunk. A single top-level item that itself exceeds 1500 chars MUST fall back to the paragraph-boundary splitter. A section with more than one top-level list is never a flat-list section. This rule prevents per-bullet signal dilution in task-list / inbox / daily-log files where unrelated bullets share a heading.
-- Frontmatter (YAML between `---` fences at the top) MUST be parsed out and stored on each chunk as `frontmatter` (object), but MUST NOT be embedded. YAML dates are stored as ISO 8601 strings.
+- A chunk's text MUST NOT exceed 1500 characters. If a heading section exceeds the limit, the section MUST be split into multiple chunks at paragraph boundaries, and a paragraph longer than the limit is cut inside itself, at the last space before the limit or else between characters. (**Planned** for the cut at a space: [Change 0036](../../changes/0036-chunker-completeness.md). Today a long paragraph is cut every 1500 characters.)
+- A section whose root-level children are ≥ 70% top-level list items of a single list MUST be treated as a **flat-list section**. For flat-list sections, each top-level list item (together with its nested children) MUST become its own chunk rather than being packed with sibling bullets into a single ≤1500-char chunk, and whatever else the section holds is chunked as ordinary paragraphs, in document order. A single top-level item that itself exceeds 1500 chars MUST fall back to the paragraph-boundary splitter. A section with more than one top-level list is never a flat-list section. This rule prevents per-bullet signal dilution in task-list / inbox / daily-log files where unrelated bullets share a heading.
+- Frontmatter, as [REST API › Frontmatter](../rest-api/index.md#frontmatter) defines it, MUST be parsed out and stored on each chunk as `frontmatter` (object), but MUST NOT be embedded. A note without valid frontmatter is chunked from its whole text. YAML dates are stored as ISO 8601 strings.
 - Wikilink targets (`[[Note Name]]`) and inline tags (`#tag`) MUST be extracted and stored on each chunk for filtered search. A wikilink's target is its text before any `|` or `#`, trimmed (`[[Name#Section|alias]]` targets `Name`); an empty target is not a link. An inline tag is a `#` at the start of a line or after whitespace, followed by a letter or digit and then any letters, digits, `_`, `-` or `/`; nothing inside inline or fenced code is a tag, and a `#` inside a URL is not one.
 - Each chunk MUST carry an `embedText` field — the text that is sent to the embedder AND indexed for full-text search. `embedText` MUST be composed as `<path>\n<headingPath joined by " > ">\n\n<text>` (heading-path line omitted when empty). The plain `text` field MUST remain the body alone so search hits return clean snippets. `embedText` is what the FTS index in [Search relevance](#search-relevance) tokenizes, so path tokens (e.g. `Alice` in `entities/Alice Example.md`) and heading tokens (e.g. `Tasks > Work`) become first-class lexical signal.
 
@@ -178,7 +230,7 @@ vector        fixed_size_list<float32, DIM>
 - Startup MUST run in this order: probe the embedder; refuse an on-disk pipeline version newer than the code's, before the model record is read or any table is touched; read the model record; drop whatever a pipeline-version or model mismatch requires; check the vector dimension of every configured vault's table that still exists against the embedder's, failing with a clear message naming both dimensions on a mismatch; write both sidecars last; only then open the vaults. A failed probe, a refused version, a failed read of the record, or a failed dimension check leaves both sidecars and every table as they were, and creates no table and writes no row.
 - A vector index MUST be created on `vector` once a vault has ≥ 256 rows.
 - A full-text index MUST be created on `embed_text` once a vault has ≥ 256 rows. The tokenizer MUST be `simple` with `lowercase`, English `stem`, and `removeStopWords` enabled. See [Search relevance](#search-relevance) below.
-- Updates to a path MUST be performed as: `DELETE WHERE path = ?` then `INSERT` the new chunks. Updates MUST be transactional from the perspective of search (no partial result visible).
+- An update of a path MUST replace all of its rows in one commit, so a search running at the same time sees either the old rows or the new ones, never none and never a mix.
 
 #### Scenario: Embedding model switched
 
@@ -238,8 +290,9 @@ The relevance evaluation (`test/relevance/`) runs a seed query set over a fixtur
 - `Indexer.search` MUST support three retrieval modes selected by an `opts.mode` argument: `"hybrid"` (default), `"vector"`, `"fts"`.
 - In `hybrid` mode the indexer MUST execute a vector search and a full-text search (over `embed_text`) in parallel, then fuse the two ranked lists via Reciprocal Rank Fusion (RRF, k=60). LanceDB's bundled RRF reranker (`@lancedb/lancedb/rerankers/rrf`) MAY be used.
 - Both arms MUST return up to `max(60, 3 × limit)` candidates so the fusion has headroom before the final cut.
-- The fused score MUST be exposed as `SearchHit.score` (already in `(0, 1]`); per-arm scores MAY be exposed in `SearchHit.scores` (object keyed by arm name) for debugging.
-- `vector` and `fts` modes MUST execute only their named arm — useful for evaluation and for clients that need one-or-the-other behavior.
+- The fused score MUST be exposed as `SearchHit.score` (already in `(0, 1]`).
+- `vector` and `fts` modes MUST execute only their named arm — useful for evaluation and for clients that need one-or-the-other behavior. `fts` therefore makes no embedding call and works while the embedder is down. (**Planned** for that: [Change 0041](../../changes/0041-search-results.md).)
+- A query without a letter or a digit (`*`, `->`) has nothing for the full-text arm to match. That arm MUST return no hits for it rather than fail, so `fts` returns an empty list and `hybrid` returns what the vector arm found. (**Planned:** [Change 0041](../../changes/0041-search-results.md). Today the search fails.)
 
 #### Diversification (MMR)
 
@@ -312,6 +365,8 @@ interface IndexerStatus {
   lastIndexedAt: number | null;
   pending: number;
   errors: number;
+  unindexed: number;             // planned, change 0038
+  watcherError: string | null;   // planned, change 0038
 }
 interface SearchHit {
   path: string;
@@ -319,7 +374,6 @@ interface SearchHit {
   headingPath: string[];
   text: string;
   score: number;
-  scores?: { vector?: number; fts?: number };
   frontmatter: Record<string, unknown>;
   links: string[];
   tags: string[];
@@ -338,7 +392,8 @@ interface Indexer {
   list(): IndexerStatus[];
   search(slug: string, query: string, opts?: SearchOptions): Promise<SearchHit[]>;
   reindex(slug: string, path: string): Promise<{ indexed: boolean }>;   // indexed: false = not indexable, rows dropped
-  drop(slug: string, path: string): Promise<void>;
+  drop(slug: string, path: string, opts?: DropOptions): Promise<void>;   // opts select the drop guard
+  dropHidden(slug: string, path: string): Promise<void>;   // rows of a hidden entry that travelled with a moved folder
   indexedPaths(slug: string, prefix: string): Promise<string[]>;   // distinct indexed paths starting with prefix
   isIndexable(slug: string, path: string): Promise<boolean>;      // isIndexablePath on the real vault root
   tags(slug: string, opts?: { pathPrefix?: string; limit?: number }): Promise<TagListing>;
@@ -350,7 +405,8 @@ interface TagListing {
 }
 ```
 
-- `search` MUST return at most `limit ?? 20` hits ordered by descending fused score (after MMR and threshold).
+- `search` MUST return at most `limit ?? 20` hits in the order MMR selects them, after the threshold. The first hit always has the highest score; later scores can rise again, because MMR prefers a new note over another chunk of one already returned.
+- Every field of a hit MUST hold the value stored for its chunk. (**Planned** for `headingPath`, `links` and `tags`, which are always empty today: [Change 0041](../../changes/0041-search-results.md).)
 - `reindex` and `drop` are imperative hooks called by REST writes, deletes, moves, and copies — they let the API skip waiting for the chokidar debounce when the API itself was the writer.
 - `reindex` MUST resolve only when the path's rows reflect its current content (including the unchanged-`sha256` short-circuit, and including dropping the rows of a path that is gone or not indexable), resolving `{ indexed: true }` when the path was indexed and `{ indexed: false }` when it is not indexable and its rows (if any) were dropped, and MUST reject when the rows could not be brought there — a read, chunk, embed, or store failure after its retries. The failure is still counted in `IndexerStatus.errors`. This is what lets every API response's `indexed` flag report a failed index update.
 - `indexedPaths` returns the distinct paths that have rows and start with `prefix` (a literal prefix, as in `filter.pathPrefix`). A recursive folder delete calls it with the folder's path followed by `/` after the removal and drops each returned path under the drop guard, so a note indexed into the folder after the delete collected its contents is dropped, while a path recreated as an indexable note after the removal keeps its rows (anything else recreated there loses them).
@@ -405,39 +461,57 @@ Known limits:
 
 ### Concurrency
 
-Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. After embedding, a reindex re-reads the path's stored fingerprint and does not commit when the store already holds a different `sha256` with a newer `mtime_ms`, so a slow write of older content (a scan racing a watcher event) cannot overwrite fresher rows. The `sha256` comparison and the read of stored vectors run under the same lock, so they see exactly the rows the previous operation on the path left.
+Every reindex and drop of a path runs under one per-path lock, in arrival order, and a failed operation does not block the next. The drop guard's indexability check runs under that same lock, so a decision taken before a writer recreated the note can never delete the writer's fresh rows. For the same reason the watcher (for `unlink` as for `add` / `change`), the startup sweep, and a folder move's drop of rows under hidden entries all go through `reindex`, which re-applies the rule under the lock and drops only a path that is still not indexable, rather than dropping directly. The note is read under that lock too, so the last reindex to run has read the latest bytes. After embedding, a reindex still re-reads the path's stored fingerprint and does not commit when the store holds a different `sha256` with a newer `mtime_ms`. That check dates from before reads were under the lock. Now it can only misfire, on content that is newer but carries an older time, and [Change 0038](../../changes/0038-index-convergence.md) removes it. The `sha256` comparison and the read of stored vectors run under the same lock, so they see exactly the rows the previous operation on the path left.
 
 ### Store writes
 
 - A drop first asks the store whether the path has any rows, and skips the delete when it has none: a LanceDB delete commits a new table version even when it matches nothing, and the watcher drops on every non-indexable event, such as each attachment write. The question goes to the store, not to in-memory counters, so rows another version wrote are still found. If the question fails, the delete runs.
-- The vector and full-text indexes are built inside the write that crosses 256 rows, one build at a time per table, because LanceDB rejects two index creations committed against the same table version even on different columns. A failed build fails that write, which the store retry repeats. Whether an index exists is read from the table on open. The full-text index keeps token positions (LanceDB's default), so phrase queries work.
+- A path's rows are replaced with one merge commit that inserts, updates, and deletes whatever the new set lacks. Deleting and then inserting would be two commits, and a search between them would find the note gone. An empty new set is the exception: merging nothing deletes nothing, so a note that now has no chunks gets an explicit delete.
+- The vector and full-text indexes are built inside the write that crosses 256 rows, one build at a time per table, because LanceDB rejects two index creations committed against the same table version even on different columns. A failed build fails that write, which the store retry repeats. Whether an index exists is read from the table on open. The full-text index stores no token positions, so phrase queries are not available.
+
+#### Upkeep
+
+> **Planned:** [Change 0039](../../changes/0039-store-maintenance.md). Not implemented yet.
+
+- The store MUST be compacted while the server runs, so that its size on disk and the time one write takes follow the amount of indexed text and not the number of writes ever made.
+- Rows added after an index was built MUST be brought into it by the same upkeep, so a growing vault does not slowly turn into an unindexed one.
+- Upkeep MUST NOT make a search or a write fail, and a failed upkeep run is logged and tried again later without failing anything else. The one exception is a search still reading a table 10 minutes after a later commit to it, whose version upkeep may already have removed.
+
+##### Scenario: One note rewritten many times
+
+- **GIVEN** an indexed note of 10 chunks
+- **WHEN** it is rewritten 500 times, and then no write follows for 15 minutes
+- **THEN** the table takes less than ten times the disk space it took after the first write
 
 ### Embedding providers
+
+- Every request to a remote provider MUST have a time limit of 60 s per attempt. A request that runs out of time counts as a network failure: it is retried, then fails its notes, and later requests go ahead. (**Planned:** [Change 0040](../../changes/0040-bounded-embedding.md). Today one silent connection blocks the vault's indexing, and API writes with it, for good.)
+- One embedding call MUST NOT carry more than 32 texts, however many chunks one note has. (**Planned:** [Change 0040](../../changes/0040-bounded-embedding.md).)
+- A reply that is not what the provider's API promises is an embedding failure like any other, and is retried like one. (**Planned:** [Change 0040](../../changes/0040-bounded-embedding.md).)
 
 - The OpenAI provider retries a network failure on the same schedule as a 429 or 5xx. It learns the vector dimension from its first response rather than from a per-model table, because the model catalogue changes and a request can set its own dimensions.
 - The Transformers.js provider sets the cache directory through the library option and through `TRANSFORMERS_CACHE` and `HF_HOME` (each only if unset), because the variable the library reads has changed between versions. A failed model load is not remembered: the next call retries it, so a network failure during the first download does not disable embedding for the life of the process.
 
 ### Startup and shutdown
 
-The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version and embedding-model sidecars are reconciled ([order](#lancedb-store)). Reconciliation drops tables and rewrites the sidecars; if it ran first and the embedder then failed, the data directory would already carry the new state and the previous binary could no longer be rolled back to. A newer pipeline version is refused before the model record is read because a newer binary may write the record differently, and reading it as malformed would drop that binary's index. A record that exists but cannot be read fails startup instead of counting as unknown, because a passing disk or permission fault must not destroy an index that may cost money to rebuild. The sidecars are written last, so a crash during a rebuild repeats the drop on the next start rather than leaving old vectors under a new record. A model switch drops every table, not only those of configured vaults, because a vault configured again later would otherwise keep the old model's vectors under the new record; the pipeline-version rebuild still drops only configured vaults' tables. The dimension check covers every configured vault before the first one opens because vaults open and start scanning one at a time: a vault with no table, listed first, would otherwise get a table at the new dimension and start writing before a later vault's table failed the check. Opening a vault checks its table's dimension again, as a backstop. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` and `/metrics` report real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
+The embedder is built and probed with one embed, which also yields its dimension for the table check, before the pipeline-version and embedding-model sidecars are reconciled ([order](#lancedb-store)). Reconciliation drops tables and rewrites the sidecars; if it ran first and the embedder then failed, the data directory would already carry the new state and the previous binary could no longer be rolled back to. A newer pipeline version is refused before the model record is read because a newer binary may write the record differently, and reading it as malformed would drop that binary's index. A record that exists but cannot be read fails startup instead of counting as unknown, because a passing disk or permission fault must not destroy an index that may cost money to rebuild. The sidecars are written last, so a crash during a rebuild repeats the drop on the next start rather than leaving old vectors under a new record. A model switch drops every table, not only those of configured vaults, because a vault configured again later would otherwise keep the old model's vectors under the new record; the pipeline-version rebuild drops only configured vaults' tables today, which leaves a vault configured again later with chunks from the old chunker; [Change 0036](../../changes/0036-chunker-completeness.md) makes it drop every table too. The dimension check covers every configured vault before the first one opens because vaults open and start scanning one at a time: a vault with no table, listed first, would otherwise get a table at the new dimension and start writing before a later vault's table failed the check. Opening a vault checks its table's dimension again, as a backstop. Per vault, the watcher starts before the initial scan so a write landing mid-scan is not missed (it does not report files that already exist; the scan does), and the document and chunk counters are loaded from the stored rows first, so `/readyz` reports real totals at once after a restart. If a vault fails to open, the vaults already started are torn down before the error propagates.
 
-Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight writes so no store closes mid-write, then closes the stores; the whole sequence is bounded by 10 s.
+Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight writes so no store closes mid-write, then closes the stores; the whole sequence is bounded by 10 s. That bound is for a fault, not a normal path: stopping while a vault is still starting or scanning also ends promptly and closes its store. [Change 0037](../../changes/0037-process-lifecycle.md) delivers this for a watcher that is not ready yet, which uses up the whole bound today.
 
 ### Error handling
 
 - A single bad file (parse error, embedder error after retries) MUST NOT halt the watcher. It MUST be logged, counted in `IndexerStatus.errors`, and the pipeline MUST continue.
-- LanceDB write errors MUST be retried 3× with linear backoff. If still failing, the vault transitions to `failed`.
+- A LanceDB write MUST be attempted up to 3 times with linear backoff. If the last attempt fails, that reindex or drop rejects and is counted in `IndexerStatus.errors`; the vault keeps its state. Only a failed initial scan, or a table that cannot be read ([Convergence](#convergence)), makes a vault `failed`.
 
 ## Constraints
 
 - The default embedder MUST run with no external network call after the initial model download.
-- Per-call embedder latency MUST NOT block HTTP request handling — search is allowed to take whatever time the embedder needs (one call to embed the query), but indexing MUST happen on background tasks.
+- Per-call embedder latency MUST NOT block HTTP request handling — search is allowed to take whatever time the embedder needs (one call to embed the query), and an API write waits for the reindex of the note it wrote, but neither stops the server from answering other requests.
 - Memory: a single in-flight scan MUST NOT load the entire vault into memory. Files MUST be processed one at a time (with concurrency `n=4`).
 
 ## Open Questions
 
-- **Chokidar under Bun.** Chokidar uses Node fs.watch APIs. Bun ships compatibility shims; we need a smoke test before committing. **Default**: chokidar; fall back to `Bun.fs.watch` if compatibility breaks.
-- **Re-chunking on Markdown spec edge cases.** Setext headings, malformed frontmatter, fenced code blocks containing `#`, etc. **Default**: use `remark`/`micromark` for parsing rather than regex.
+- **Re-chunking on Markdown spec edge cases.** Setext headings, fenced code blocks containing `#`, etc. **Default**: use `remark`/`micromark` for parsing rather than regex.
 
 ## References
 
@@ -456,5 +530,9 @@ Shutdown stops accepting pipeline work, stops the watchers, waits for in-flight 
 | 2026-11-09 | New "Tag listing" section and `Indexer.tags()`: stored inline tags with distinct-document counts, no parent roll-up, ordered by count then tag, optional path prefix. | [Change 0021](../../changes/0021-list-tags.md) |
 | 2026-11-09 | New "Indexable paths" section: one `isIndexablePath` rule (Markdown, no hidden or `node_modules` segment, regular file not reached through a symlink) and the drop guard, introduced with the deletes that use them, then adopted by the scan, the watcher (which stops following symlinks), the pipeline, and every direct reindex; `reindex` now rejects when the index could not be updated, so `indexed` reports failures. | [Change 0019](../../changes/0019-unified-list-and-delete.md), [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-11-09 | Startup reconciliation: before a vault is ready, rows whose path fails `isIndexablePath` (gone, symlinked, hidden, `node_modules`) are dropped, clearing rows indexed through symlinks by earlier versions and rows orphaned while ob was stopped. | [Change 0020](../../changes/0020-move-and-copy.md) |
+| 2026-12-16 | Planned: new Convergence section (content alone decides a reindex, failed paths are retried and counted, a damaged table fails its vault only), store upkeep, time and size limits on embedding calls, one concurrency limit for scan and watcher, complete hit fields, and `fts` without the embedder. | [0038](../../changes/0038-index-convergence.md), [0039](../../changes/0039-store-maintenance.md), [0040](../../changes/0040-bounded-embedding.md), [0041](../../changes/0041-search-results.md) |
+| 2026-12-16 | Planned: no text of a note is left out of its chunks, heading-paths follow heading levels, a split never cuts a character, and stopping during startup is prompt. | [0036](../../changes/0036-chunker-completeness.md), [0037](../../changes/0037-process-lifecycle.md) |
+| 2026-12-15 | Stale text corrected against the code: rows are replaced in one commit, not deleted then inserted; a failed write rejects after three attempts and never fails the vault; hits come in MMR order; no per-arm scores; no phrase queries; the scan does not wait for sync setup; writes await their reindex; the `Indexer` interface lists `dropHidden`. | — |
+| 2026-12-15 | Planned: only canonical paths are indexable, and frontmatter follows the one definition in the REST API spec. | [0025](../../changes/0025-frontmatter-safety.md), [0027](../../changes/0027-single-write-path.md) |
 | 2026-12-15 | Knowledge moved out of code comments: the checked read sequence and which read failures drop rows, the scan's mtime gate, tag and wikilink grammar, frontmatter dates, multi-list sections, refusal of a newer pipeline-version sidecar, absolute scores and deterministic tie-breaks, which relevance-evaluation cases fail the build; new Design notes on batching, per-path locking, store writes and index builds, embedding providers, and startup and shutdown order. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-15 | New "Reindex" section: an unchanged `sha256` stops a reindex before chunking, and changed notes reuse the path's stored vectors by exact `embed_text`, never all-zero or wrong-length ones. The embedder must return one vector per text or the batch fails. A new embedding-model sidecar rebuilds every table on a model switch, replacing the "Provider switch detected" exit with a rebuild; the dimension error stays for a store with no record and for a model id that changes dimension. LanceDB store gains the startup order. Design records the limits and settles the "Self-write loopback" open question, which assumed a pipeline short-circuit the code did not have. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |

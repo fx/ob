@@ -8,7 +8,7 @@ This spec covers project-level concerns only: runtime, layout, build, container 
 
 ## Background
 
-- The repo is greenfield — no prior implementation. Every spec describes desired behavior and is currently unimplemented; the bootstrap change documents (0001–0006) bring the system into existence.
+- The system is implemented, and the specs are normative: they describe what it does. A rule the code does not meet yet is marked **Planned** with a link to the change that delivers it, and that change removes the marker.
 - Related specs:
   - [Obsidian Sync](../obsidian-sync/) — supervising `ob` and the on-disk vault layout
   - [Vault Indexer](../vault-indexer/) — chokidar → chunker → LanceDB pipeline
@@ -19,7 +19,7 @@ This spec covers project-level concerns only: runtime, layout, build, container 
 
 ### Single-Process Topology
 
-- The container MUST run exactly one long-lived Bun process as PID 1.
+- The container MUST run exactly one long-lived Bun process.
 - That process MUST be the only owner of the HTTP listener, the LanceDB connections, the chokidar watchers, and every spawned `ob` child process.
 - The container MUST NOT use a process supervisor (`s6`, `supervisord`, `runit`). Child-process supervision MUST be implemented in TypeScript inside the Bun process.
 - `tini` MAY be used as PID 1 only as a thin signal/zombie reaper that `exec`s the Bun process; it MUST NOT be configured to launch any other service.
@@ -40,10 +40,18 @@ This spec covers project-level concerns only: runtime, layout, build, container 
 - **AND** flushes/closes all LanceDB tables
 - **AND** exits with code 0 within 10s
 
+#### Scenario: SIGTERM during startup
+
+> **Planned:** [Change 0037](../../changes/0037-process-lifecycle.md). Not implemented yet.
+
+- **GIVEN** a process that has started its `ob` children and is still loading the embedding model
+- **WHEN** it receives SIGTERM
+- **THEN** it ends every child, opens no port, and exits with code 0 within 10s
+
 ### Runtime & Language
 
 - The implementation language MUST be TypeScript with `"strict": true` and `"noUncheckedIndexedAccess": true`.
-- The runtime MUST be Bun (`oven/bun:1` base image, pinned minor version in `Dockerfile`). Source files MUST run directly under Bun without a separate transpile step in development.
+- The runtime MUST be Bun, pinned to one exact version (see [Image build and CI](#image-build-and-ci)). Source files MUST run directly under Bun without a separate transpile step in development.
 - `obsidian-headless` MUST be installed via `npm install -g obsidian-headless` against an embedded Node 22 toolchain in the same image, because the upstream CLI is published for Node and is not guaranteed to run under Bun.
 - If a chosen npm dependency is incompatible with Bun, the project MUST replace the dependency rather than introduce a second long-lived runtime in the container.
 
@@ -53,7 +61,7 @@ All runtime configuration MUST come from environment variables. The container MU
 
 | Variable | Required | Description |
 |---|---|---|
-| `OBSIDIAN_AUTH_TOKEN` | yes | Token written verbatim to `${XDG_CONFIG_HOME:-${HOME:-/home/ob}/.config}/obsidian-headless/auth_token` at startup if the file is missing. |
+| `OBSIDIAN_AUTH_TOKEN` | yes | Token written, without surrounding whitespace, to `${XDG_CONFIG_HOME:-${HOME:-/home/ob}/.config}/obsidian-headless/auth_token` at startup when the file is missing or holds another value. |
 | `VAULTS_JSON` | yes | JSON array of vault objects: `[{"name":"v","slug":"v","e2eePassword":"..."}]`. `slug` MUST default to `name` lower-cased and kebab-cased. `e2eePassword` is OPTIONAL. |
 | `DATA_DIR` | no | Root directory for vaults, LanceDB store, and model cache. Default `/data`. |
 | `HTTP_PORT` | no | HTTP listener port. Default `3000`. |
@@ -61,11 +69,14 @@ All runtime configuration MUST come from environment variables. The container MU
 | `EMBEDDING_PROVIDER` | no | `transformers` (default) or `openai`. |
 | `EMBEDDING_MODEL` | no | Provider-specific model id. Default `Xenova/all-MiniLM-L6-v2` (384-dim) for `transformers`, `text-embedding-3-small` for `openai`. |
 | `OPENAI_API_KEY` | when provider=openai | API key. |
-| `OPENAI_BASE_URL` | no | Override OpenAI base URL (for compatible endpoints). |
+| `OPENAI_BASE_URL` | no | Override OpenAI base URL (for compatible endpoints), without a trailing `/v1`: ob appends `/v1/embeddings`. |
 | `LOG_LEVEL` | no | `trace` `debug` `info` `warn` `error`. Default `info`. |
 | `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD` | no | Consecutive failed sync attempts on any one vault at which `GET /healthz` returns 503. Default `3`; `0` takes sync out of liveness. Owned by the [Obsidian Sync](../obsidian-sync/index.md#restart-ceilings-and-liveness) spec; the `/healthz` rule itself by [REST API › Health endpoints](../rest-api/index.md#health-endpoints). Validated at startup; an invalid value exits 78. |
 | `OB_SYNC_*` | no | The sync-behavior family, owned by the [Obsidian Sync](../obsidian-sync/) spec: `ob sync-config` flags (see [Sync configuration bootstrap](../obsidian-sync/index.md#sync-configuration-bootstrap)) and the sync-log watchdog knobs `OB_SYNC_STALL_TIMEOUT_SECONDS` / `OB_SYNC_STALL_POLL_SECONDS` / `OB_SYNC_LOG_TAIL` (see [Sync stall watchdog](../obsidian-sync/index.md#sync-stall-watchdog)), and the opt-in restart ceilings `OB_SYNC_MAX_CRASHES` / `OB_SYNC_MAX_STALL_KILLS` (see [Restart ceilings and liveness](../obsidian-sync/index.md#restart-ceilings-and-liveness)). Every member is optional and every member is validated at startup, before any `ob` child is spawned; an invalid value exits 78. |
 
+- A configuration mistake MUST be reported, never guessed around: a vault object in `VAULTS_JSON` with a key that is not defined fails startup naming the key, and an environment variable with the prefix `OB_SYNC_` that ob does not know is logged as a warning at startup. (**Planned:** [Change 0042](../../changes/0042-config-strictness.md).)
+- An empty value counts as unset for every variable except the six sync-config ones, where it is passed on. (**Planned:** [Change 0042](../../changes/0042-config-strictness.md).)
+- No startup message or log line may contain an `e2eePassword` from `VAULTS_JSON`, or any part of `OBSIDIAN_AUTH_TOKEN` or `OPENAI_API_KEY`. Of `VAULTS_JSON` a message may quote only key names, array positions and vault names and slugs, and never the text around a syntax error. (**Planned** for JSON syntax errors, which quote the text around the mistake and with it a password: [Change 0042](../../changes/0042-config-strictness.md).)
 - Missing `VAULTS_JSON` MUST cause the process to exit non-zero before opening any port.
 - Missing `OBSIDIAN_AUTH_TOKEN` MUST cause the process to exit non-zero **only when** no `auth_token` file is present at `${XDG_CONFIG_HOME:-${HOME:-/home/ob}/.config}/obsidian-headless/auth_token`. A pre-existing token file (e.g. mounted volume) is an acceptable substitute, per [Obsidian Sync › Auth-token bootstrap](../obsidian-sync/index.md#credential-bootstrap).
 - Invalid `VAULTS_JSON` (not a non-empty array of `{name: string}` objects) MUST cause the process to exit non-zero with an actionable message naming the offending field.
@@ -107,6 +118,7 @@ src/
   indexer/        # chokidar watcher, chunker, embedder, LanceDB writer
   embeddings/     # provider abstraction (transformers, openai)
   vault/          # SHARED CORE: file CRUD service (any file type), search wrapper, vault status, path/contentType helpers — used by both REST and MCP
+  frontmatter.ts  # SHARED CORE: the one frontmatter parser and serializer (planned, change 0025)
   errors.ts       # SHARED CORE: typed error classes (one per closed-set error code) used by both adapters
   schemas/        # SHARED CORE: Zod input/output schemas reused by REST body parsing and MCP tool inputs
   http/           # ADAPTER: Hono routes, content-type negotiation, error→HTTP-status mapping
@@ -137,23 +149,21 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 - Typed error classes MUST live in `src/errors.ts`. Each has a single canonical `code` from the closed set in [REST API › Error model](../rest-api/index.md#error-model). Both adapters MUST translate the same error class to the same `code`; only the transport envelope differs (HTTP status vs. MCP `isError` payload).
 - Input validation schemas MUST live in `src/schemas/` (Zod). REST handlers parse request bodies and query params with these schemas; MCP tool registrations derive `inputSchema` from the same Zod schemas (via Zod's native `z.toJSONSchema()`). A field MUST NOT be defined twice.
 - Adding a capability MUST be a one-place edit: a new function in `src/vault/`, a new schema in `src/schemas/`, a new error class if needed, then a thin adapter binding in each of `src/http/` and `src/mcp/`. A capability that exists in only one of the two adapters is a defect.
-- The two adapters' tasks/PRs MUST land in dependency order: the REST PR (0004) introduces the core service functions; the MCP PR (0005) only adds adapters and parity tests. The MCP PR MUST NOT modify any file under `src/vault/`, `src/errors.ts`, or `src/schemas/` (other than additive exports needed by the new tools — and even those should land in 0004 by anticipation).
+- The dependency direction MUST hold: `schemas`, `errors` and `config` import nothing from other `src/` folders; the core (`vault`, `indexer`, `embeddings`, `obsidian`) never imports an adapter; `http` may import `mcp`, because it mounts it, and never the reverse. Import cycles between modules are not allowed, type-only ones included.
+
+> **Planned:** [Change 0030](../../changes/0030-strict-static-checks.md) makes lint enforce the schema rule and the dependency direction. Today seven MCP tools still define their input schema inline, and three module cycles exist.
 
 #### Scenario: Adding a new file operation
 
-- **GIVEN** a hypothetical "rename file" capability
+- **GIVEN** a hypothetical "stat" capability
 - **WHEN** it is implemented
-- **THEN** the change adds `renameFile` to `src/vault/files.ts`, a Zod schema to `src/schemas/`, and (if needed) an error class to `src/errors.ts`
-- **AND** `src/http/` gains a new route whose body is parse → call → respond
-- **AND** `src/mcp/tools/rename_file.ts` registers a tool whose body is parse → call → wrap
-- **AND** the parity test in 0005's pattern can be extended without touching either adapter's logic
+- **THEN** the change adds one core function under `src/vault/`, its schemas under `src/schemas/`, and (if needed) an error class to `src/errors.ts`
+- **AND** `src/http/` gains a route and `src/mcp/tools/` a tool, each only parse → call → respond
+- **AND** a parity test covers both
 
 ### Build & Container
 
-- The Docker image MUST be a single multi-stage build producing one runnable image.
-- Stage 1 ("deps") MUST install npm production deps (incl. `obsidian-headless` globally) using the embedded Node 22 toolchain.
-- Stage 2 ("app") MUST install Bun deps and copy `src/`.
-- The final stage MUST be `oven/bun:1` (or smaller `-distroless`-style base if compatible) containing: Bun runtime, Node 22 binary, the global `ob` binary, our app source, and `tini` as PID 1.
+- The Docker image MUST be a single multi-stage build producing one runnable image: one stage installs `obsidian-headless` with the Node 22 toolchain, one installs the Bun production dependencies from the lockfile, and the final stage, based on the pinned Bun image, holds the Bun runtime, the Node 22 binary, the global `ob` binary, the app source, and `tini` as PID 1.
 - The image MUST `EXPOSE 3000` and define `HEALTHCHECK` against `GET /healthz`.
 - The image MUST NOT bake any secrets.
 - The runtime stage's apt packages (`tini`, `curl`, `ca-certificates`) MUST be installed unpinned. Debian removes superseded versions from the archive on every point release, so an exact `=<version>` pin turns into `E: Version '...' was not found` and breaks every build — including unrelated PRs — until someone hand-edits the string. apt-level reproducibility is deliberately traded for build resilience; image reproducibility instead rests on the base images, which MUST be pinned by multi-arch index digest (`NODE_DIGEST`, `BUN_DIGEST`), each changed together with its version ARG, and on the toolchain build ARGs (`NODE_VERSION`, `BUN_VERSION`, `OBSIDIAN_HEADLESS_VERSION`), which MUST stay pinned to an exact version.
@@ -165,14 +175,85 @@ REST and MCP MUST be two interfaces to the same functionality, not two implement
 - Coverage MUST be measured by `bun test --coverage` and MUST report 100% line and branch coverage for every file under `src/`, not only in total, for CI to pass. Bun emits no branch records today, so 100% function coverage stands in for branch coverage, and branch records are enforced as soon as Bun emits them. New code without tests is a defect.
 - Bun's `mock.restore()` does not undo a module mock, so a test that mocks a module lives in its own file and restores the real exports when it finishes.
 - Three tests are opt-in and skipped by default: the Docker image test with `DOCKER_E2E=1` (see the [README](../../../README.md#docker-e2e-test)), the end-to-end Transformers.js test with `INDEXER_E2E=1`, and the `ob` smoke test when `OB_BIN` is set or `ob` is on `PATH`.
-- Network calls to Obsidian's servers and to OpenAI MUST be mocked in unit tests. LanceDB MUST be exercised with a real store rooted in a `Bun.tmpdirSync()` directory — it is embedded, so isolation is cheap.
+- Network calls to Obsidian's servers and to OpenAI MUST be mocked in unit tests. LanceDB MUST be exercised with a real store in its own temporary directory — it is embedded, so isolation is cheap.
 - The `ob` binary MUST be exercised in at least one integration test per top-level change (a smoke test that runs `ob --help` and asserts exit 0). Tests MUST NOT call `ob login`, `ob sync-setup`, or `ob sync` against real Obsidian servers.
-- Biome MUST be the only formatter, and the only linter for TypeScript and JavaScript style and correctness. ast-grep is the one other third-party linter, used only for the comment ban (see [Code Comments](#code-comments)); hadolint lints the `Dockerfile`. `bun run lint` runs all three and the comment ban's `git grep` checks; any one failing blocks merge. `biome.json` MUST extend `recommended`, keep `noExplicitAny` an error, turn `complexity/noUselessConstructor` off, and ignore: `node_modules/`, `dist/`, `data/`, `coverage/`, `*.md`, `bun.lockb`, lockfiles, `site/`, and any path under `vault/`.
-- TypeScript MUST be type-checked in CI via `tsc --noEmit`. A failing type-check MUST block merge.
+- Biome MUST be the only formatter. It is also the only linter for TypeScript and JavaScript style and correctness until [0030](../../changes/0030-strict-static-checks.md) adds the type-aware one described in [Static checks](#static-checks). ast-grep is used only for rules specific to this repository, today the comment ban (see [Code Comments](#code-comments)); hadolint lints the `Dockerfile`. `bun run lint` runs all three and the comment ban's `git grep` checks; any one failing fails CI (see [Merge gate](#merge-gate)). `biome.json` MUST extend `recommended`, keep `noExplicitAny` an error, turn `complexity/noUselessConstructor` off, and ignore: `node_modules/`, `dist/`, `data/`, `coverage/`, `*.md`, lockfiles, and `site/`.
+- TypeScript MUST be type-checked in CI via `tsc --noEmit`. A failing type-check fails CI (see [Merge gate](#merge-gate)).
 - A lint or type error MUST be fixed in the code, or settled for the whole repo by a rule setting in `biome.json` whose reason is recorded in this section. Inline suppressions (`biome-ignore`, `@ts-expect-error`, `@ts-ignore`, `eslint-disable`) are comments and are not allowed.
 - For every capability exposed by both REST and MCP, a **parity test** MUST exist that drives both adapters with the same inputs against the same fixture vault and asserts structurally identical successful payloads (modulo each adapter's transport envelope) and identical error `code`s on failure. Parity tests live under `test/parity/`.
 
 `complexity/noUselessConstructor` is off because Bun's coverage counts a synthesised constructor as an uncovered function, so a class whose constructor only calls `super` declares it explicitly to stay at 100%.
+
+### Test trustworthiness
+
+> **Planned:** [Change 0031](../../changes/0031-test-gates.md). Not implemented yet.
+
+- A source file that no test loads MUST fail the coverage check. Files that hold only types have nothing to load and are the one exception.
+- Every test MUST make at least one assertion, and no test is committed skipped, focused, or as a to-do. The opt-in tests listed above are the only conditional ones.
+- Tests MUST pass in any order and in parallel, and MUST NOT depend on the network, on a developer's `.env`, or on tools on the `PATH`. The opt-in tests listed above are the one exception, and only when opted in.
+- A test waits for a condition, never for a fixed time, and removes the temporary files it created.
+- Supervisor fixtures keep a finite crash ceiling. Unlimited restarts with a sleep that returns at once are a microtask loop, which hangs the whole test file.
+- One test MUST compare every REST route with every MCP tool and fail when either side has no counterpart and no recorded reason, and when a capability has no parity test.
+- A mutation run MUST execute on a schedule, and fail when a module's score drops below its recorded floor. A floor is only ever raised.
+
+100% line coverage says that code ran, not that a test would notice it breaking, and Bun reports no branch data. The mutation floor is the measure of that second property.
+
+### Documentation checks
+
+> **Planned:** [Change 0043](../../changes/0043-docs-parity.md). Not implemented yet.
+
+A fact that exists both in code and in the specs, the README or `.env.example` is compared by a test, so neither side can change alone: environment variables with their defaults, REST routes, MCP tools with their inputs and hints, error codes with their HTTP status, response fields, and the links between documents. The test reads the document itself; there is no second list to keep.
+
+### Static checks
+
+> **Planned:** [Change 0030](../../changes/0030-strict-static-checks.md). Not implemented yet.
+
+Everything a tool can decide is decided by a tool, on every PR, with no warnings level: a rule either fails the build or is not enabled. A rule that is considered and left off is recorded with its reason in the change document that decided it.
+
+- The compiler MUST reject: an optional property assigned an explicit `undefined`, an unused local or parameter, a code path that returns nothing where others return a value, unreachable code, an import whose target does not resolve, and syntax that cannot be erased to JavaScript. These hold for `src/` and `test/`.
+- Lint MUST fail on a promise that is neither awaited, returned, nor explicitly discarded, in `src/` and `test/`, filesystem calls included. A fire-and-forget call is written so that the discard is visible in the code.
+- Lint MUST fail on a `switch` over a closed set that misses a member, and on calling, reading from, or returning a value of type `any` in `src/`.
+- Lint MUST fail on a package that is imported but not declared, an import cycle, and an import against the [dependency direction](#shared-service-core).
+- Lint MUST fail on an unused file, export, or dependency.
+- Function length, file length, and cognitive complexity in `src/` MUST NOT exceed the recorded maximum. Each limit starts at the worst value in the code when it is introduced and is only ever lowered.
+
+Biome is the only formatter and owns every rule that needs only syntax or imports. One type-aware linter is used beside it, limited to rules that need types, because Biome's own floating-promise rule does not see `fs` calls. ast-grep owns rules that are specific to this repository, such as the comment ban and the [vault filesystem rule](../rest-api/index.md#path-operations).
+
+#### Scenario: A dropped await fails lint
+
+- **GIVEN** a statement in `src/vault/` that awaits a filesystem rename
+- **WHEN** the `await` is removed
+- **THEN** `bun run lint` exits non-zero and names the line
+
+#### Scenario: A tool defines its own schema
+
+- **GIVEN** a file under `src/mcp/tools/` that imports the schema library directly
+- **WHEN** lint runs
+- **THEN** it fails and names the import
+
+### Merge gate
+
+> **Planned:** [Change 0032](../../changes/0032-merge-gate.md). Not implemented yet.
+
+- One command, `bun run check`, MUST run every check CI requires other than building the image, uploading coverage, and checking the PR title. CI calls the same scripts and adds no check of its own to them, so a tree that passes locally passes in CI.
+- `main` MUST accept changes only through a pull request whose required check `gate` has passed on a branch that is up to date with `main`. Force pushes to `main` are refused.
+- `gate` MUST run on every pull request, whatever files it touches and whatever its branch is called, and MUST fail unless every job it stands for succeeded. A job may be left out only because the changed files cannot affect it; a job that failed, was cancelled, or never reported is never a pass.
+- A pull request title MUST be a Conventional Commit, and the squash commit on `main` MUST carry exactly that title, because release-please reads it.
+- An image tag or a release artifact MUST be published only for a commit whose gate passed, `v*` tags included. Code from a pull request MUST NOT run in a job that can write packages, deploy, or obtain an id-token.
+- Before an image is published, that same image MUST have been started and have answered `GET /healthz` with 200, accepted a write, and returned the written note from a search.
+- Every third-party tool CI runs MUST have its version recorded once, and each copy of a toolchain version that cannot be removed MUST be checked for equality by a test.
+
+#### Scenario: Docs-only pull request
+
+- **GIVEN** a pull request that changes only files under `docs/`
+- **WHEN** CI runs
+- **THEN** the static checks and the documentation checks run, the test, image and site jobs are left out, and `gate` passes
+
+#### Scenario: Red tests never publish
+
+- **GIVEN** a commit on `main` whose tests fail
+- **WHEN** its workflows finish
+- **THEN** no image tag points at that commit
 
 ### Code Comments
 
@@ -227,11 +308,10 @@ The line check sees the allowed directives only in their bare form (`# syntax=<r
 
 ### Observability
 
-- Structured JSON logs MUST be emitted to stdout. Each log line MUST include `level`, `msg`, `vault` (when applicable), and a monotonic `ts`.
+- Structured JSON logs MUST be emitted to stdout. Each log line MUST include `level`, `msg`, `vault` (when applicable), and `ts`, the wall-clock time in ISO 8601 (UTC).
 - The HTTP server MUST expose:
   - `GET /healthz` — liveness, returns 200 once the process is up and fails only on persistent sync failure.
   - `GET /readyz` — readiness **and** the aggregate process-health surface. Returns 503 whenever any critical component is not healthy, and its body reports the state of every critical long-lived component. The exact 200/503 conditions and the body shape are owned by [REST API › Health endpoints](../rest-api/index.md#health-endpoints).
-  - `GET /metrics` — text/plain Prometheus exposition (basic counters: indexed docs, search queries, sync errors).
 - `/healthz` MUST reflect sync health only through the persistent-failure rule owned by [REST API › Health endpoints](../rest-api/index.md#health-endpoints) — a vault in `failed`, or one whose `consecutiveFailures` has reached `OB_HEALTHZ_SYNC_FAILURE_THRESHOLD` — and MUST NOT depend on indexer state or any other subsystem, nor read any state that can block. The container is a single process hosting the API and every vault child, so a liveness failure restarts all of them. In-process supervision (restarting the individual `ob` child, forever by default) remains the first line and handles transients; liveness is the backstop once those retries have demonstrably not brought sync back. [Change 0017](../../changes/0017-sync-liveness.md) records why this reverses [0015](../../changes/0015-sync-stall-watchdog.md)'s "no sync health on `/healthz`": once a ceiling made `failed` terminal, a dead sync was invisible to everything outside the process and stayed dead until someone restarted the pod by hand.
 - Sync health MUST NOT gate request handling: while `/healthz` reports a vault's sync down, the API keeps serving reads and writes for it.
 - `/readyz` MUST be the single aggregate status surface: every critical long-lived in-process component MUST be represented in its body. Today that is the per-vault `ob sync` children and the per-vault indexers. Introducing another long-lived component MUST extend the body rather than add a fourth health route — a status surface that does not enumerate everything long-lived is worse than none, because it reads as an all-clear.
@@ -274,7 +354,7 @@ remote vault ──ob sync─→ /data/vaults/<slug>/  ──chokidar─→ chun
             REST/MCP ───────┴──── write file ────────────────────────────────── search/read
 ```
 
-A REST `PUT /vaults/v/files/foo.md` writes the file to `/data/vaults/v/foo.md` and reindexes it before responding; chokidar reports the same write afterwards, and that reindex stops at the unchanged `sha256` ([Vault Indexer › Reindex](../vault-indexer/index.md#reindex)); `ob sync --continuous` pushes the change to the remote.
+A REST `PUT /v1/vaults/v/files/foo.md` writes the file to `/data/vaults/v/foo.md` and reindexes it before responding; chokidar reports the same write afterwards, and that reindex stops at the unchanged `sha256` ([Vault Indexer › Reindex](../vault-indexer/index.md#reindex)); `ob sync --continuous` pushes the change to the remote.
 
 ### Entry point shape
 
@@ -300,17 +380,17 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 ```
 
-The sketch leaves out failure handling. Startup runs in that order, and the supervisor writes the credential before it touches any vault. An invalid configuration, a missing credential, or an embedding-dimension mismatch exits 78; any other startup failure exits 1, after stopping whatever already started within the same 10-second budget as shutdown. Shutdown stops the listener, the supervisor and the indexer in parallel rather than one after another, so one failing stop never keeps the others from draining their `ob` children or watchers. It exits 0, or 1 when any stop fails or the 10 seconds run out.
+The sketch leaves out failure handling. Startup runs in that order, and the supervisor writes the credential before it touches any vault. An invalid configuration, a missing credential, or an embedding-dimension mismatch exits 78; any other startup failure exits 1, after stopping whatever already started within the same 10-second budget as shutdown. Shutdown stops the listener, the supervisor and the indexer in parallel rather than one after another, so one failing stop never keeps the others from draining their `ob` children or watchers. It exits 0, or 1 when any stop fails or the 10 seconds run out. A failed shutdown is not remembered: a second signal tries again.
 
 ### Image build and CI
 
 - **Toolchain versions move together.** Bun is pinned in `mise.toml`, in the `Dockerfile`'s `BUN_VERSION`, and in the `bun-version` of the CI, Docker and Pages workflows; Node in `mise.toml` and `NODE_VERSION`; `obsidian-headless` in `mise.toml` and `OBSIDIAN_HEADLESS_VERSION`. A bump changes every copy in one PR, so development, CI and the image run the same toolchain.
-- **The image carries linux/amd64 glibc natives only.** After the production install, the dependency stage deletes the LanceDB and sharp native packages for every other platform and libc. Building for another platform starts by taking it off that list.
+- **The image carries linux/amd64 glibc natives only.** The dependency stage installs only those natives. Today it deletes a hand-kept list of packages after the install, which misses some foreign binaries; [Change 0033](../../changes/0033-image-contents.md) has the lockfile select them instead.
 - **The health check allows a slow first start.** Its 60 s start period covers the first vault sync setup and model download, so a cold container is not marked unhealthy while they run.
 - **The Docker workflow pushes the image it tested.** It builds once into the local daemon, runs `test/docker.test.ts` against that image (`OB_IMAGE_PREBUILT=1`), and pushes the tags only after the smoke test passes.
 - **CI verifies the hadolint download.** The binary is checked against the `.sha256` file published with its release before it is installed, so a tampered or truncated download fails the job.
 - **Project code never runs next to an id-token.** The `ci` job runs the tests and hands `coverage/lcov.info` to the `coverage` job as an artifact. `coverage` runs no project code and holds the workflow's only `id-token: write`; it uploads even when the tests failed, and does not run when `ci` was skipped or the run was cancelled. Fork PRs get no id-token and fall back to Codecov's tokenless upload.
-- **Release PRs skip review and builds.** release-please PRs only bump `package.json` and `CHANGELOG.md`. The CI and Docker jobs skip pull requests from `release-please--` branches with a job-level `if`, so the check shows as skipped rather than missing; pushes to `main` still run both. CodeRabbit skips them through `ignore_title_keywords`, a case-insensitive substring match on the title that covers both `chore(main): release` and `chore: release`.
+- **Release PRs skip review and builds.** release-please PRs only bump `package.json` and `CHANGELOG.md`. The CI and Docker jobs skip pull requests from `release-please--` branches with a job-level `if`, so the check shows as skipped rather than missing; pushes to `main` still run both. [0032](../../changes/0032-merge-gate.md) removes the CI and Docker skip, because a skipped required check counts as passed and any branch can take that name. CodeRabbit skips them through `ignore_title_keywords`, a case-insensitive substring match on the title that covers both `chore(main): release` and `chore: release`.
 
 ## Constraints
 
@@ -321,8 +401,8 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 
 ## Open Questions
 
-- **Bun ↔ `obsidian-headless` compatibility.** `ob` ships as a CommonJS Node bundle. We have not yet validated that running `ob` as a child of a Bun parent works for the SIGTERM/stdio path on Alpine. **Default**: ship Node 22 alongside Bun in the image and run `ob` under `node`.
-- **Model cache warm-up.** On first run, Transformers.js downloads ~90 MB. Should the Dockerfile pre-bake the model into `/data/models` to avoid first-request latency? **Default**: no — keep the image small; warm on first start and document the latency in the README.
+- **Metrics endpoint.** A Prometheus `GET /metrics` (indexed documents, search queries, sync errors) was specified and never built; the README lists it as planned. **Default**: not exposed; `/readyz` and the logs are the operational surface until someone needs it.
+- **Model cache warm-up.** On first run, Transformers.js downloads ~90 MB. Should the Dockerfile pre-bake the model into `/data/models` to avoid the download on first start? **Default**: no — keep the image small; warm on first start and document the latency in the README.
 - **OpenAI-compatible endpoints (Ollama, vLLM).** `OPENAI_BASE_URL` covers most, but some servers diverge on the `embeddings` schema. **Default**: target the OpenAI v1 schema strictly; document which servers are known to work.
 
 ## References
@@ -348,4 +428,8 @@ The sketch leaves out failure handling. Startup runs in that order, and the supe
 | 2026-12-15 | Design gains Image build and CI, holding what the `Dockerfile`, workflow, `mise.toml` and `.coderabbit.yaml` comments recorded: the toolchain version lockstep, the amd64-glibc native prune, the health-check start period, push-what-was-tested, the hadolint checksum, the id-token isolation, and the release-PR skips. No behaviour change. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-15 | Policy change: tracked code and config files carry no comments (new [Code Comments](#code-comments) section), enforced by ast-grep plus `git grep` checks over every tracked file outside `docs/`, all run by `bun run lint` and by the Pages workflow. Inline suppressions are no longer allowed: errors are fixed in code or settled by a `biome.json` rule setting with its reason recorded here, and `complexity/noUselessConstructor` is turned off. Biome stays the only formatter and the only TypeScript style and correctness linter, and ast-grep is added for the comment ban only; the DL3008 directive is bare with its reason in Build & Container. Testing & Lint states that the coverage gate is per file with function coverage standing in for branch coverage, that a module-mocking test lives in its own file, and which tests are opt-in. Supersedes the same-comment justification rule recorded in earlier change documents, which stand as the historical record. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-15 | Directory Layout states that an empty or whitespace-only `XDG_CONFIG_HOME` or `HOME` counts as unset, and Design › Entry point shape records startup failure exit codes, cleanup after a failed start, and the parallel, time-bounded shutdown, as the entrypoint's code comments held them. No behaviour change. | [0023 — Zero code comments](../../changes/0023-zero-code-comments.md) |
+| 2026-12-15 | Stale text corrected against the code: implementation status, PID 1 and image stages, token trimming, `OPENAI_BASE_URL` form, `ts` as wall-clock time, the Biome ignore list, and the finished 0004/0005 ordering rule. `GET /metrics` moves to Open Questions because it was never built. "Blocks merge" becomes "fails CI": `main` has no required checks today. | — |
+| 2026-12-16 | Planned: documentation checks, strict configuration input with no secret in messages, and a clean stop during startup. Recorded: a failed shutdown can be tried again. | [0037](../../changes/0037-process-lifecycle.md), [0042](../../changes/0042-config-strictness.md), [0043](../../changes/0043-docs-parity.md) |
+| 2026-12-16 | New planned section [Test trustworthiness](#test-trustworthiness). | [0031 — Test gates](../../changes/0031-test-gates.md) |
+| 2026-12-15 | New planned sections [Static checks](#static-checks) and [Merge gate](#merge-gate), and an explicit dependency direction in Shared Service Core. Retires Biome as the only TypeScript linter once 0030 lands. | [0030 — Strict static checks](../../changes/0030-strict-static-checks.md), [0032 — Merge gate](../../changes/0032-merge-gate.md), [0033 — Image contents](../../changes/0033-image-contents.md) |
 | 2026-12-15 | Data flow: a REST write reindexes the note before it responds, and chokidar's later event for the same write stops at the unchanged `sha256`; the sentence had credited chokidar with the reindex. | [0024 — Incremental embedding](../../changes/0024-incremental-embedding.md) |

@@ -196,3 +196,136 @@ changes:
     spec: vault-indexer
     status: complete
     depends_on: ["0007", "0020"]
+  - id: "0025"
+    name: frontmatter-safety
+    path: changes/0025-frontmatter-safety.md
+    description: One frontmatter reader and writer for the chunker, REST and MCP that never executes a note, treats anything but a closed YAML mapping as content, and round-trips without loss; gray-matter removed.
+    spec: rest-api
+    status: draft
+    depends_on: []
+  - id: "0026"
+    name: exact-file-edits
+    path: changes/0026-exact-file-edits.md
+    description: PATCH replacement text is literal, text that is not UTF-8 is refused instead of re-encoded, and MCP write_file rejects invalid base64 and frontmatter on non-Markdown paths.
+    spec: rest-api
+    status: draft
+    depends_on: []
+  - id: "0027"
+    name: single-write-path
+    path: changes/0027-single-write-path.md
+    description: PUT, PATCH, append and folder creation get the guarded, canonical, self-cleaning write path that move and copy have; ast-grep rules over src/vault replace the containment test.
+    spec: rest-api
+    status: draft
+    depends_on: ["0026"]
+  - id: "0028"
+    name: error-contract
+    path: changes/0028-error-contract.md
+    description: One status per error code checked by the compiler, fixed messages without paths or provider text, requestId on every 5xx, enveloped body limits, and unreadable entries skipped in listings and grep.
+    spec: rest-api
+    status: draft
+    depends_on: ["0027"]
+  - id: "0029"
+    name: mcp-connection-lifecycle
+    path: changes/0029-mcp-connection-lifecycle.md
+    description: Quiet MCP event streams stay open, abandoned sessions expire and are capped, and shutdown with connected clients is clean.
+    spec: mcp-server
+    status: draft
+    depends_on: []
+  - id: "0030"
+    name: strict-static-checks
+    path: changes/0030-strict-static-checks.md
+    description: TypeScript 7 with stricter flags, Biome 2, a type-aware linter for dropped promises, enforced module boundaries, dead-code detection, and size limits that only go down.
+    spec: architecture
+    status: draft
+    depends_on: ["0025", "0027"]
+  - id: "0031"
+    name: test-gates
+    path: changes/0031-test-gates.md
+    description: Closes the coverage gate's hole, removes network, .env and timing from the suite, requires assertions, adds a route and tool contract test, and measures the suite with a scheduled mutation run.
+    spec: architecture
+    status: draft
+    depends_on: []
+  - id: "0032"
+    name: merge-gate
+    path: changes/0032-merge-gate.md
+    description: One required gate check on main for every pull request, images started before and published only after it passes, and one local command that runs the same checks.
+    spec: architecture
+    status: draft
+    depends_on: ["0031"]
+  - id: "0033"
+    name: image-contents
+    path: changes/0033-image-contents.md
+    description: Native packages selected by the lockfile instead of a stale delete list, with a build check for foreign binaries.
+    spec: architecture
+    status: draft
+    depends_on: []
+  - id: "0034"
+    name: site-gates
+    path: changes/0034-site-gates.md
+    description: The landing page joins root lint and strict compiler flags, and its tool list is tested against the server.
+    spec: landing-site
+    status: draft
+    depends_on: ["0030", "0032"]
+  - id: "0035"
+    name: move-link-scan
+    path: changes/0035-move-link-scan.md
+    description: A move parses only the notes whose links it changes, instead of every note in the vault.
+    spec: rest-api
+    status: draft
+    depends_on: ["0027"]
+  - id: "0036"
+    name: chunker-completeness
+    path: changes/0036-chunker-completeness.md
+    description: No text of a note is left out of its chunks, heading paths follow heading levels, and splits never cut a character; rebuilds the index once.
+    spec: vault-indexer
+    status: draft
+    depends_on: ["0025"]
+  - id: "0037"
+    name: process-lifecycle
+    path: changes/0037-process-lifecycle.md
+    description: Hung setup commands are ended, shutdown reaches every ob child also during startup, restarts wait for the upstream lock after a SIGKILL, and setup output is logged.
+    spec: obsidian-sync
+    status: draft
+    depends_on: ["0029"]
+  - id: "0038"
+    name: index-convergence
+    path: changes/0038-index-convergence.md
+    description: Every vault is watched from the first start, content alone decides a reindex, failed notes are retried and counted, and a damaged table fails its vault only.
+    spec: vault-indexer
+    status: draft
+    depends_on: ["0025"]
+  - id: "0039"
+    name: store-maintenance
+    path: changes/0039-store-maintenance.md
+    description: Regular compaction of the LanceDB tables, so write time and disk use stop growing with the number of writes.
+    spec: vault-indexer
+    status: draft
+    depends_on: []
+  - id: "0040"
+    name: bounded-embedding
+    path: changes/0040-bounded-embedding.md
+    description: A time limit per embedding request, at most 32 texts per call, and one concurrency limit for scan and watcher.
+    spec: vault-indexer
+    status: draft
+    depends_on: ["0038"]
+  - id: "0041"
+    name: search-results
+    path: changes/0041-search-results.md
+    description: Hits carry their stored heading path, links and tags; queries of punctuation return results instead of failing; fts works without the embedder.
+    spec: vault-indexer
+    status: draft
+    depends_on: []
+  - id: "0042"
+    name: config-strictness
+    path: changes/0042-config-strictness.md
+    description: Configuration mistakes are rejected by name, secrets stay out of messages and child environments, and a read-only token mount is accepted.
+    spec: architecture
+    status: draft
+    depends_on: []
+  - id: "0043"
+    name: docs-parity
+    path: changes/0043-docs-parity.md
+    description: Tests compare environment variables, routes, tools, error codes and links in the documents with the code; README, CONTRIBUTING and .env.example corrected.
+    spec: architecture
+    status: draft
+    depends_on: ["0028", "0031", "0032"]
