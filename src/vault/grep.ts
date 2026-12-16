@@ -1,5 +1,5 @@
 import { InvalidInputError } from "../errors.ts";
-import { type VaultServiceDeps, monotonicNow, resolveVault } from "./files.ts";
+import { type VaultServiceDeps, monotonicNow } from "./files.ts";
 import type { GrepMatch, ScanParams, WorkerMessage } from "./grepWorker.ts";
 import { guardContext } from "./guarded.ts";
 
@@ -170,11 +170,10 @@ export async function grep(
   const unsubscribe =
     args.signal === undefined ? () => {} : onAbort(args.signal, () => stop.abort());
   try {
-    const v = resolveVault(deps, slug);
+    const boundary = { ...guardContext(deps, slug), hooks: undefined };
     const { source, flags } = compile(args);
     const params: ScanParams = {
-      boundary: { ...guardContext(deps, slug), hooks: undefined },
-      root: v.root,
+      boundary,
       prefix: args.prefix ?? "",
       source,
       flags,

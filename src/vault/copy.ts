@@ -104,7 +104,7 @@ async function copyFileLocked(
   const dstSt = await lstatDestination(dstAbs, dst);
   if (dstSt !== null && (!overwrite || !dstSt.isFile())) throw new AlreadyExistsError(dst);
   await atStep(g, "copy.read", [srcAbs]);
-  const { bytes } = await guardedRead(g, root, src);
+  const { bytes } = await guardedRead(g, src);
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
   await publishWithParents(g, dstAbs, dst, async () => {
     await publishFile({
@@ -195,7 +195,7 @@ async function copyFolder(
       }
       let bytes: Uint8Array;
       try {
-        ({ bytes } = await guardedRead(g, root, ent.rel));
+        ({ bytes } = await guardedRead(g, ent.rel));
       } catch (e) {
         if (e instanceof DocNotFoundError) continue;
         throw e;

@@ -1,10 +1,10 @@
 import { promises as fs, type Stats } from "node:fs";
 import { InvalidPathError } from "../errors.ts";
 import { type VaultServiceDeps, resolveVault } from "./files.ts";
-import { guardContext, guarded } from "./guarded.ts";
+import { assertContained, guardContext, guarded } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { errnoOf } from "./parents.ts";
-import { assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
+import { safeJoin, vaultPath } from "./path.ts";
 import { lstatDestination, publishWithParents } from "./publish.ts";
 
 export interface CreateFolderResult {
@@ -29,9 +29,9 @@ export async function createFolder(
   const rel = vaultPath(path);
   const abs = safeJoin(v.root, rel);
   const g = guardContext(deps, slug);
-  await assertNotSymlinkEscape(abs, g.root);
+  await assertContained(g, abs);
   return withPathLock(pathLockKey(v.root, rel), async () => {
-    await assertNotSymlinkEscape(abs, g.root);
+    await assertContained(g, abs);
     const existing = await lstatDestination(abs, rel);
     if (existing !== null) return existingFolder(rel, existing);
     try {

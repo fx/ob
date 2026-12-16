@@ -17,6 +17,7 @@ import {
 } from "./files.ts";
 import {
   type GuardContext,
+  assertContained,
   atStep,
   dropIndexedUnder,
   dropUnlessIndexable,
@@ -28,13 +29,7 @@ import {
 import { type LinksReport, type ReindexOutcome, buildFileIndex, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
-import {
-  type VaultPath,
-  assertNotSymlinkEscape,
-  checkContainedDirectory,
-  safeJoin,
-  vaultPath,
-} from "./path.ts";
+import { type VaultPath, checkContainedDirectory, safeJoin, vaultPath } from "./path.ts";
 import {
   PostPublicationError,
   collision,
@@ -183,14 +178,13 @@ async function* walkEntries(
 async function readEntry(
   deps: VaultServiceDeps,
   g: GuardContext,
-  root: string,
   ent: WalkEntry,
 ): Promise<PathEntry | null> {
   if (ent.type === "folder") return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
   await deps.hooks?.beforeListRead?.(ent.rel);
   let read: Awaited<ReturnType<typeof guardedRead>>;
   try {
-    read = await guardedRead(g, root, ent.rel);
+    read = await guardedRead(g, ent.rel);
   } catch (e) {
     if (e instanceof DocNotFoundError || e instanceof InvalidPathError) return null;
     throw e;
@@ -235,7 +229,7 @@ export async function listPaths(
     if (items.length >= limit) {
       return { items, nextCursor: encodeCursor((items[items.length - 1] as PathEntry).path) };
     }
-    const item = await readEntry(deps, g, v.root, ent);
+    const item = await readEntry(deps, g, ent);
     if (item !== null) items.push(item);
   }
   return { items, nextCursor: null };
@@ -251,7 +245,7 @@ export async function deletePath(
   const rel = vaultPath(path);
   const abs = safeJoin(v.root, rel);
   const g = guardContext(deps, slug);
-  await assertNotSymlinkEscape(abs, g.root);
+  await assertContained(g, abs);
   const removedFolder = await withPathLock(pathLockKey(v.root, rel), async (): Promise<boolean> => {
     let st: import("node:fs").Stats;
     try {
@@ -284,7 +278,7 @@ async function removeFolder(
   recursive: boolean,
 ): Promise<void> {
   if (!recursive) {
-    await assertNotSymlinkEscape(abs, g.root);
+    await assertContained(g, abs);
     if ((await fs.readdir(abs)).length > 0) throw new FolderNotEmptyError(rel);
     await deps.hooks?.beforeRemove?.(rel);
     try {
@@ -395,8 +389,8 @@ export async function validatePair(
   if (src === dst) throw new InvalidPathError(dst, "destination equals the source");
   if (dst.startsWith(`${src}/`))
     throw new InvalidPathError(dst, "destination lies inside the source");
-  await assertNotSymlinkEscape(srcAbs, g.root);
-  await assertNotSymlinkEscape(dstAbs, g.root);
+  await assertContained(g, srcAbs);
+  await assertContained(g, dstAbs);
   return { src, dst, srcAbs, dstAbs };
 }
 

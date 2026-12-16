@@ -1173,3 +1173,84 @@ describe("per-scope surface memo", () => {
     expect(await cost("s0")).toBe(2);
   });
 });
+
+describe("scoped error envelopes", () => {
+  test("no scoped tool or resource error carries the scope prefix or the vault's location", async () => {
+    const fx = await makeScopeFixture("sc-errs");
+    cleanup.push(fx.stop);
+    const root = fx.root("v");
+    const scope = join(root, "private", "scope");
+    const out = mkdtempSync(join(tmpdir(), "ob-sc-errs-out-"));
+    write(out, "x.md", "OUTSIDE");
+    write(scope, "file.md", "hello");
+    write(scope, "existing.md", "there");
+    write(scope, "dir/inner.md", "inner");
+    mkdirSync(join(scope, "dir.md"));
+    symlinkSync(join(out, "x.md"), join(scope, "link.md"));
+    symlinkSync(out, join(scope, "linkdir"));
+    expect(Bun.spawnSync(["mkfifo", join(scope, "pipe.md")]).exitCode).toBe(0);
+    const url = "/mcp/v/private/scope";
+    const sid = await openSession(fx.app, url);
+    const edits = [{ old: "absent", new: "x" }];
+    const calls: [string, unknown][] = [
+      ...["link.md", "linkdir/x.md", "dir.md", "pipe.md", "missing.md", "file.md/x.md"].map(
+        (path): [string, unknown] => ["read_file", { path }],
+      ),
+      ...["link.md", "linkdir/x.md", "dir.md", "pipe.md", "file.md/x.md"].map(
+        (path): [string, unknown] => ["write_file", { path, content: "x" }],
+      ),
+      ...["link.md", "linkdir/x.md", "dir.md", "pipe.md", "missing.md", "file.md"].map(
+        (path): [string, unknown] => ["patch_file", { path, edits }],
+      ),
+      ...["link.md", "linkdir/x.md", "dir.md", "pipe.md", "file.md/x.md"].map(
+        (path): [string, unknown] => ["append_file", { path, content: "x" }],
+      ),
+      ...["link.md", "linkdir/new", "file.md", "file.md/x"].map((path): [string, unknown] => [
+        "create_folder",
+        { path },
+      ]),
+      ...["link.md", "linkdir/x.md", "missing.md", "dir"].map((path): [string, unknown] => [
+        "delete",
+        { path },
+      ]),
+      ...(["move", "copy"] as const).flatMap((tool): [string, unknown][] => [
+        [tool, { path: "link.md", destination: "a.md" }],
+        [tool, { path: "linkdir/x.md", destination: "a.md" }],
+        [tool, { path: "file.md", destination: "linkdir/x.md" }],
+        [tool, { path: "file.md", destination: "existing.md" }],
+        [tool, { path: "file.md", destination: "file.md" }],
+        [tool, { path: "file.md", destination: "file.md/x.md" }],
+        [tool, { path: "missing.md", destination: "a.md" }],
+        [tool, { path: "dir", destination: "dir/sub" }],
+        [tool, { path: "pipe.md", destination: "a.md" }],
+      ]),
+      ["copy", { path: "dir", destination: "dir2" }],
+      ["list", { prefix: "linkdir/" }],
+      ["list", { cursor: "not-a-cursor" }],
+      ["grep", { pattern: "OUTSIDE", prefix: "linkdir/" }],
+      ["grep", { pattern: "(", regex: true }],
+    ];
+    const answers: [string, string][] = [];
+    let errors = 0;
+    for (const [name, args] of calls) {
+      const r = await callTool(fx.app, url, sid, name, args);
+      if (r.isError) errors++;
+      answers.push([`${name} ${JSON.stringify(args)}`, JSON.stringify(r.parsed)]);
+    }
+    for (const uri of ["obvault://v/link.md", "obvault://v/linkdir/x.md", "obvault://v/dir.md"]) {
+      const res = await post(
+        fx.app,
+        url,
+        { jsonrpc: "2.0", id: nextRpcId++, method: "resources/read", params: { uri } },
+        sid,
+      );
+      answers.push([`resources/read ${uri}`, await res.text()]);
+    }
+    expect(errors).toBeGreaterThan(40);
+    const leaks = answers.filter(
+      ([, a]) =>
+        a.includes("private") || a.includes(root) || a.includes(out) || a.includes("OUTSIDE"),
+    );
+    expect(leaks).toEqual([]);
+  });
+});

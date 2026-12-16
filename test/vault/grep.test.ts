@@ -1189,7 +1189,6 @@ describe("grep — real worker", () => {
     attach(scope);
     const params: ScanParams = {
       boundary: guardAt(root),
-      root,
       prefix: "",
       source: "N",
       flags: "u",

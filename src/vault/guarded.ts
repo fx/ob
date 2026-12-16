@@ -37,11 +37,10 @@ export interface GuardedReadResult {
 
 export async function guardedRead(
   boundary: GuardContext,
-  base: string,
   rel: VaultPath,
   opts: GuardedReadOptions = {},
 ): Promise<GuardedReadResult> {
-  const abs = safeJoin(base, rel);
+  const abs = safeJoin(boundary.base, rel);
   let handle: fs.FileHandle;
   try {
     const g: GuardContext = { ...boundary, hooks: undefined, afterCheck: opts.beforeOpen };
@@ -221,14 +220,20 @@ declare const guardBrand: unique symbol;
 
 export interface GuardContext {
   readonly root: string;
+  readonly base: string;
   readonly hooks?: PathOpHooks | undefined;
   readonly afterCheck?: (() => Promise<void>) | undefined;
   readonly [guardBrand]: true;
 }
 
 export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext {
-  const root = deps.linkScope?.(slug)?.root ?? resolveVault(deps, slug).root;
-  return { root, hooks: deps.hooks } as GuardContext;
+  const base = resolveVault(deps, slug).root;
+  const root = deps.linkScope?.(slug)?.root ?? base;
+  return { root, base, hooks: deps.hooks } as GuardContext;
+}
+
+export function assertContained(g: GuardContext, abs: string): Promise<void> {
+  return assertNotSymlinkEscape(abs, g.root, g.base);
 }
 
 export async function atStep(
@@ -246,7 +251,7 @@ export async function guarded<T>(
   op: () => Promise<T>,
 ): Promise<T> {
   await atStep(g, site, paths);
-  for (const p of paths) await assertNotSymlinkEscape(p, g.root);
+  for (const p of paths) await assertContained(g, p);
   await g.afterCheck?.();
   return op();
 }

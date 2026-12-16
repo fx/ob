@@ -28,7 +28,7 @@ function readAt(
   rel: VaultPath,
   opts?: GuardedReadOptions,
 ): Promise<GuardedReadResult> {
-  return guardedRead(guardAt(root), root, rel, opts);
+  return guardedRead(guardAt(root), rel, opts);
 }
 
 function tree(): string {

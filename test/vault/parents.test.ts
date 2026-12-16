@@ -51,6 +51,24 @@ describe("ensureParents", () => {
     expect(readdirSync(out)).toEqual([]);
   });
 
+  test("a symlink above the nearest existing parent is refused under the destination's name", async () => {
+    const r = root();
+    const out = mkdtempSync(join(tmpdir(), "ob-parents-out-"));
+    mkdirSync(join(out, "sub"));
+    symlinkSync(out, join(r, "link"));
+    const err = await ensureParents(
+      guardAt(r),
+      join(r, "link", "sub", "x.md"),
+      "link/sub/x.md",
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(InvalidPathError);
+    expect((err as InvalidPathError).path).toBe("link/sub/x.md");
+    expect(readdirSync(join(out, "sub"))).toEqual([]);
+  });
+
   test("an lstat fault other than a missing level propagates", async () => {
     const r = root();
     mkdirSync(join(r, "locked"));

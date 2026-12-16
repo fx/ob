@@ -11,7 +11,6 @@ export type ScanReason = "limit" | "bytes" | null;
 
 export interface ScanParams {
   readonly boundary: GuardContext;
-  readonly root: string;
   readonly prefix: string;
   readonly source: string;
   readonly flags: string;
@@ -115,7 +114,7 @@ export async function scan(
     return p.prefix.startsWith(d) || d.startsWith(p.prefix);
   };
 
-  for await (const ent of walkVaultEntries(p.root, "", descend)) {
+  for await (const ent of walkVaultEntries(p.boundary.base, "", descend)) {
     if (ent.type !== "file" || !ent.rel.startsWith(p.prefix) || !isTextPath(ent.rel)) continue;
     const bytes = await readForScan(p, st, ent.rel, hooks);
     if (bytes === null) continue;
@@ -150,7 +149,7 @@ async function readForScan(
   const { afterStat, onRead } = hooks;
   let limit = 0;
   try {
-    const read = await guardedRead(p.boundary, p.root, rel, {
+    const read = await guardedRead(p.boundary, rel, {
       maxBytes: p.maxFileBytes,
       readLimit: (stat) => {
         const remaining = p.byteBudget - st.bytes;

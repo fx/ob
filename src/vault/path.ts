@@ -27,8 +27,13 @@ export function safeJoin(root: string, rel: VaultPath): string {
   return resolve(root, rel);
 }
 
-export async function assertNotSymlinkEscape(absPath: string, root: string): Promise<void> {
+export async function assertNotSymlinkEscape(
+  absPath: string,
+  root: string,
+  reportFrom: string = root,
+): Promise<void> {
   const absRoot = resolve(root);
+  const reported = toPosixRelative(resolve(reportFrom), absPath);
   let current = absPath;
   while (current.length >= absRoot.length && current !== absRoot) {
     let stat: import("node:fs").Stats;
@@ -41,21 +46,15 @@ export async function assertNotSymlinkEscape(absPath: string, root: string): Pro
         continue;
       }
       if (err.code === "ENOTDIR") {
-        throw new InvalidPathError(
-          toPosixRelative(absRoot, absPath),
-          "path traverses a non-directory",
-        );
+        throw new InvalidPathError(reported, "path traverses a non-directory");
       }
       if (err.code === "ENAMETOOLONG") {
-        throw new InvalidPathError(toPosixRelative(absRoot, absPath), "name too long");
+        throw new InvalidPathError(reported, "name too long");
       }
       throw e;
     }
     if (stat.isSymbolicLink()) {
-      throw new InvalidPathError(
-        toPosixRelative(absRoot, absPath),
-        "path traverses a symbolic link",
-      );
+      throw new InvalidPathError(reported, "path traverses a symbolic link");
     }
     current = dirname(current);
   }

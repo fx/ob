@@ -1,8 +1,7 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { InvalidPathError } from "../errors.ts";
-import { type GuardContext, guarded } from "./guarded.ts";
-import { assertNotSymlinkEscape } from "./path.ts";
+import { type GuardContext, assertContained, guarded } from "./guarded.ts";
 
 export class ParentVanishedError extends Error {
   constructor(message: string) {
@@ -50,7 +49,9 @@ export async function ensureParents(
         if (st.isSymbolicLink() || !st.isDirectory()) throw new InvalidPathError(dst, NOT_A_FOLDER);
       }
     }
-    await assertNotSymlinkEscape(dirname(dstAbs), g.root);
+    await assertContained(g, dirname(dstAbs)).catch((e: unknown) => {
+      throw e instanceof InvalidPathError ? new InvalidPathError(dst, e.reason) : e;
+    });
   } catch (e) {
     await removeCreatedParents(g, created);
     throw e;

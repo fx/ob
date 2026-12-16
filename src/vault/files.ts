@@ -14,9 +14,9 @@ import { serializeNote } from "../frontmatter.ts";
 import type { Indexer } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
-import { type GuardSite, atStep, guardContext, guardedRead } from "./guarded.ts";
+import { type GuardSite, assertContained, atStep, guardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
-import { type VaultPath, assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
+import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
 import { lstatDestination, publishFile, publishWithParents } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
@@ -145,7 +145,7 @@ export async function readFile(
 ): Promise<ReadFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const { bytes, stat } = await guardedRead(guardContext(deps, slug), v.root, path);
+  const { bytes, stat } = await guardedRead(guardContext(deps, slug), path);
   return {
     path,
     contentType: detectContentType(path),
@@ -184,7 +184,7 @@ async function publishLocked(
   bytes: Uint8Array,
 ): Promise<Published> {
   const g = guardContext(deps, slug);
-  await assertNotSymlinkEscape(abs, g.root);
+  await assertContained(g, abs);
   const existing = await lstatDestination(abs, path);
   if (existing !== null) refuseUnlessFile(existing, path);
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
@@ -219,7 +219,7 @@ async function refuseEntry(
   path: VaultPath,
 ): Promise<string> {
   const abs = safeJoin(root, path);
-  await assertNotSymlinkEscape(abs, guardContext(deps, slug).root);
+  await assertContained(guardContext(deps, slug), abs);
   const st = await lstatDestination(abs, path);
   if (st !== null) refuseUnlessFile(st, path);
   return abs;
@@ -228,12 +228,11 @@ async function refuseEntry(
 async function readLocked(
   deps: VaultServiceDeps,
   slug: string,
-  root: string,
   path: VaultPath,
 ): Promise<Uint8Array> {
   const g = guardContext(deps, slug);
-  await atStep(g, "write.read", [safeJoin(root, path)]);
-  return (await guardedRead(g, root, path)).bytes;
+  await atStep(g, "write.read", [safeJoin(g.base, path)]);
+  return (await guardedRead(g, path)).bytes;
 }
 
 export async function writeFile(
@@ -312,7 +311,7 @@ export async function patchFile(
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const raw = await readLocked(deps, slug, v.root, path);
+    const raw = await readLocked(deps, slug, path);
     if (raw.byteLength === 0) {
       throw new DocNotFoundError(path);
     }
@@ -350,7 +349,7 @@ export async function appendFile(
     throw new UnsupportedMediaTypeError(`append not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const original = await readLocked(deps, slug, v.root, path);
+    const original = await readLocked(deps, slug, path);
     const combined = new Uint8Array(original.byteLength + bytes.byteLength);
     combined.set(original, 0);
     combined.set(bytes, original.byteLength);
