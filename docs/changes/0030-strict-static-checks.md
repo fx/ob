@@ -5,7 +5,7 @@
 Let the compiler and linters decide everything they can: current TypeScript and Biome, stricter compiler flags, a type-aware linter for dropped promises, enforced module boundaries, dead-code detection, and size limits that only go down.
 
 **Spec:** [Architecture](../specs/architecture/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0025, 0027
 
 ## Motivation
@@ -50,6 +50,8 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 | ast-grep with `sgconfig.yml` | comment ban, vault filesystem, literal replacement | 0 after 0026 and 0027 |
 | knip 6.56.0, `ignoreExportsUsedInFile` | unused files, exports, dependencies | 13 |
 
+Measured again when the third PR landed: knip found 12 unused exports and exported types, `SetupTransientError` among them, which nothing threw; Biome reported the same three cycles and no other, the `vault` one running through eight modules; the seven tool schemas were still inline; and nothing imported against the dependency direction.
+
 All of it together takes about 2 seconds. `sgconfig.yml` replaces the file-list part of `lint:comments`; the two `git grep` checks stay, because ast-grep reads neither TOML, the Dockerfile, the Makefile nor ignore files.
 
 ### Decisions
@@ -62,6 +64,11 @@ All of it together takes about 2 seconds. `sgconfig.yml` replaces the file-list 
   - **Alternatives considered:** Common defaults (complexity 15, 50 lines) give more than 50 hits in `src/`.
 - **Decision:** Move the tool schemas to `src/schemas/` and ban the schema library in `src/mcp/tools/`.
   - **Why:** The rule exists already; the ban makes it hold.
+- **Decision:** Break each cycle by moving the shared types into a module that imports none of the cycle: `embeddings/embedder.ts`, `mcp/deps.ts`, and in `vault` `service.ts` for the service's dependencies and helpers, `hooks.ts` for the hook and guard types, `grepProtocol.ts` for the grep worker's messages.
+  - **Why:** No behaviour changes, and each importer names the module that defines what it uses.
+  - **Alternatives considered:** Merging the modules of a cycle into one file grows files past the size limit.
+- **Decision:** knip ignores `@ast-grep/cli` and `@stryker-mutator/core`, and the binaries mise installs.
+  - **Why:** They are used through `xargs ast-grep` and `node_modules/.bin/stryker`, which knip does not read, and mise, not `package.json`, owns the binaries.
 
 ### Non-Goals
 
@@ -76,9 +83,9 @@ Considered, measured, and left off:
 
 - [x] Compiler: TypeScript 7.0.2, `@types/bun` 1.4.4, the flags above; type the injected `fetch` by what is used of it; `engines.bun` becomes `1.4.4`.
 - [x] Linters: Biome 2.6.11 with the rules above (the reformat is its own commit), oxlint, `sgconfig.yml`, one `lint` script. Declare `apache-arrow` 18.1.0.
-  - [ ] Test that lint fails on one planted violation per rule family: dropped `await fs.rename`, undeclared import, cycle, adapter importing against the direction, unused export, schema in a tool file.
-- [ ] Boundaries and dead code: move the seven tool schemas to `src/schemas/`; break the three cycles (`embeddings/index`, `mcp/index` with `scope`, `vault/files` with `guarded`); remove the 13 unused exports and `SetupTransientError`; turn on the layer rules and knip.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+  - [x] Test that lint fails on one planted violation per rule family: dropped `await fs.rename`, undeclared import, cycle, adapter importing against the direction, unused export, schema in a tool file.
+- [x] Boundaries and dead code: move the seven tool schemas to `src/schemas/`; break the three cycles (`embeddings/index`, `mcp/index` with `scope`, `vault/files` with `guarded`); remove the 13 unused exports and `SetupTransientError`; turn on the layer rules and knip.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 
