@@ -155,7 +155,7 @@ Rules shared by every operation on a file or folder, on both adapters:
 
 One reading of frontmatter applies everywhere a note is interpreted: the JSON read, MCP `read_file`, writes that take a `frontmatter` object, and the [chunker](../vault-indexer/index.md#chunker).
 
-- A note has frontmatter iff its first line is exactly `---`, a later line is exactly `---`, and the text between them is YAML that parses to a mapping or is empty. Trailing spaces on the two fence lines, and a byte-order mark before the first, are ignored.
+- A note has frontmatter iff its first line is exactly `---`, a later line is exactly `---`, and the text between them is YAML that parses to a mapping or is empty. Trailing spaces on the two fence lines, and a byte-order mark before the first, are ignored. `content` is then every byte after the closing fence line.
 - Every other note has none: `frontmatter` is `{}` and `content` is the whole text. That covers a fence that is never closed, YAML that does not parse, YAML that is a list or a single value, and an opening fence with a language name such as `---js`, `---json` or `---toml`.
 - Reading a note MUST NOT execute any part of it, and MUST NOT construct anything but plain data from it.
 - A block whose aliases expand to more than 10,000 values counts as no frontmatter, because a few hundred bytes of nested aliases can otherwise expand without limit.
