@@ -44,7 +44,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Design
 
 - `VAULTS_JSON` is read with a strict schema. On a syntax error the message gives the position, not the parser's text.
-- Empty values are removed once, before anything reads the environment.
+- Empty values are removed once, before anything reads the environment, except those of the six sync-config variables, which are passed on empty.
 - The spawn helper removes the two variables. The token bootstrap changes a mode only when it is wrong, and warns if it cannot.
 - The logger survives what it cannot serialise: a `BigInt` or a cycle is written as text, an `Error` with its message.
 

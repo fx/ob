@@ -36,7 +36,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Design
 
-- A first pass over the raw text finds link candidates with a scanner that may report too much but never too little, and resolves them before and after the move. Only a note with a candidate whose target changes goes to the Markdown parser.
+- A first pass over the raw text finds link candidates with a scanner that may report too much but never too little, and resolves them before and after the move. Only a note that moved, or holds a candidate whose target or resolving step the move changes, goes to the Markdown parser; a relative link that afterwards resolves only by name is rewritten even though its target is the same.
 - The range and bracket lookups go through sorted positions once.
 
 ### Decisions

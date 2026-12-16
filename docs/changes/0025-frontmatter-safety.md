@@ -47,15 +47,15 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - New `src/frontmatter.ts` beside `src/errors.ts`, importing nothing from `src/`, because both `src/vault/` and `src/indexer/` need it. It exports one parse function (text in; `content` and `frontmatter` out) and one serialize function.
 - Parsing finds the two fence lines itself, then gives the text between them to the YAML parser's safe schema. A throw, a list, or a scalar means "no frontmatter". An empty block is an empty mapping.
-- The normalising walk counts values and gives up at the limit, which is what stops nested aliases (304 bytes took 63 ms, and seven times that per further level).
+- The normalising walk counts only the values it reaches through an alias, which the parser returns as an object the walk has already visited, and gives up when those pass the limit. That is what stops nested aliases (304 bytes took 63 ms, and seven times that per further level); a block without aliases is never cut, however many values it holds, so a large `frontmatter` written through the API reads back whole.
 - Values are normalised as `normalizeFrontmatter` in `src/indexer/chunker.ts` does today (dates to ISO 8601 strings), in this module only.
 - Callers: `src/indexer/chunker.ts`, `src/http/routes/files.ts` and `src/mcp/tools/read_file.ts` (both copies of `frontmatterToObject` go), and `serializeMarkdown` in `src/vault/files.ts`.
 - A lint rule bans importing `gray-matter` or the YAML parser anywhere else.
 
 ### Decisions
 
-- **Decision:** Split the fences in our own code and use `js-yaml` (declared, exact pin 3.15.2) for the YAML.
-  - **Why:** The rule for what is a fence is ours, and the library's answer to an unclosed or non-mapping block loses text. `js-yaml` is already installed through `gray-matter` and gives the same values as today, so stored frontmatter does not change.
+- **Decision:** Split the fences in our own code and use `js-yaml` (declared, exact pin 3.15.3) for the YAML.
+  - **Why:** The rule for what is a fence is ours, and the library's answer to an unclosed or non-mapping block loses text. `js-yaml` is already installed through `gray-matter` and gives the same values as today, so stored frontmatter does not change. 3.15.3 is the first version that limits the length of a mapping key built from an array; 3.15.2, which `gray-matter` brings today, does not, and a synced note reaches the parser.
   - **Alternatives considered:** Keep `gray-matter` with its JavaScript engines overridden to throw: closes the hole, but keeps the lost text and needs the fence check in front anyway. `Bun.YAML`: no dependency, but it returns dates as written, reads `012` as 12 instead of 10, and accepts duplicate keys, so reads would change.
 - **Decision:** Only a bare `---` opens a block. `---json` and `---toml` become content too.
   - **Why:** Obsidian knows only YAML frontmatter, and one rule with no language names leaves nothing to evaluate.
@@ -70,7 +70,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [ ] Add `src/frontmatter.ts` and move every caller to it; declare `js-yaml` and its types at exact versions; remove `gray-matter`.
-  - [ ] Table test over block shapes, each read twice: YAML mapping, empty, comment only, unclosed, scalar, list, invalid YAML, duplicate key, `---js`, `---javascript`, `---JS`, `---json`, `---toml`, CRLF line ends, byte-order mark, `---` later in the body, nested aliases past the limit, an empty block followed by a second YAML block. Every row asserts `content` and `frontmatter`. A row read as having no frontmatter also asserts that `content` is the whole note, byte for byte; a row with a block, that `content` is every byte after the closing fence line.
+  - [ ] Table test over block shapes, each read twice: YAML mapping, empty, comment only, unclosed, scalar, list, invalid YAML, duplicate key, `---js`, `---javascript`, `---JS`, `---json`, `---toml`, CRLF line ends, byte-order mark, `---` later in the body, nested aliases past the limit, a list of 20,000 values with no alias (read whole), a mapping key built from a very long array (read without hanging), an empty block followed by a second YAML block. Every row asserts `content` and `frontmatter`. A row read as having no frontmatter also asserts that `content` is the whole note, byte for byte; a row with a block, that `content` is every byte after the closing fence line.
   - [ ] Security test: a `---js` note that would set a global, sent through the indexer, the JSON read and MCP `read_file`, sets nothing.
   - [ ] Round-trip test: keys needing quotes (`see: also`, `yes`, `null`, a number, a key with a newline, an empty key), nested values, and an empty `frontmatter` with content that begins with a YAML block read back equal after a write, and three cycles leave the bytes of the third equal to the first.
   - [ ] Memory: parsing the same note in many versions keeps no reference (no module-level store in `src/frontmatter.ts`).

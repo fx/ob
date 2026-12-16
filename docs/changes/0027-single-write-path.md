@@ -41,7 +41,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ### What this change owns
 
 - **Two PRs:** the guarded publish helper with the lint rule, then canonical paths.
-- **Existing alias rows heal themselves.** The startup sweep already drops rows whose path is not indexable, so making the canonical form part of `isIndexablePath` clears them on the first start after the upgrade. No migration and no re-embed.
+- **Existing alias rows heal themselves.** The startup sweep already drops rows whose path is not indexable, so making the canonical form part of `isIndexablePath` clears them on the first start after the upgrade. No migration. A note that also has rows under its canonical path is not embedded again. A note whose only rows are under an alias, because the server stopped before the watcher indexed the canonical path, is embedded once more under that path, since vectors are reused only within a path; such notes are rare, and moving their vectors is not worth a migration.
 
 ## Design
 
@@ -76,7 +76,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 - [ ] Canonical paths everywhere.
   - [ ] `VaultPath` returned by one function and required by `safeJoin`, `pathLockKey` and the `Indexer` interface; scoped sessions canonicalise before they prefix.
   - [ ] `isIndexablePath` refuses a path that is not canonical.
-  - [ ] Parity test: every operation on `a/x.md`, `./a/x.md` and `a//x.md` answers with `a/x.md` and leaves one set of rows. Startup test: alias rows in an existing store are gone before the vault is ready, with no embedding call.
+  - [ ] Parity test: every operation on `a/x.md`, `./a/x.md` and `a//x.md` answers with `a/x.md` and leaves one set of rows. Startup test: alias rows in an existing store are gone before the vault is ready; a note that also has canonical rows makes no embedding call, and a note with only alias rows is embedded once under its canonical path.
 - [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References

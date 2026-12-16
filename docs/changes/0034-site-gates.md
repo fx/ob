@@ -40,7 +40,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - `site/` leaves Biome's ignore list. Root lint covers it without installing its dependencies, so no registry token is needed.
 - The site's `tsconfig.json` takes the root's strict flags (0 errors today).
-- The tool names move to a data file in `site/src/`. A test in `test/site/` compares it with the registry, names and count; `check:static` runs it, so a site-only pull request runs it too ([0032](0032-merge-gate.md)).
+- The tool names move to a data file in `site/src/`. A test in `test/site/` compares it with the registry, names and count; `check:static` runs it, so a site-only pull request runs it too ([0032](0032-merge-gate.md)). The page takes the number of tools it states from that file, so no count is written in its text.
 
 ### Decisions
 

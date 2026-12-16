@@ -49,7 +49,7 @@
 The site is one page. It MUST contain:
 
 - the project name and a one-sentence description of what `ob` is;
-- the canonical `docker run` invocation against the published `ghcr.io/fx/ob` image, which can be copied in one action;
+- the canonical `docker run` invocation against the published `ghcr.io/fx/ob` image, which can be copied in one action (**planned:** while the image stays private, how to build it from source and run it instead: [Change 0034](../../changes/0034-site-gates.md#open-questions));
 - a short list of core capabilities: Obsidian Sync, natural-language search, REST and MCP access, and a single container;
 - how to point an MCP client at a running server;
 - path-scoped MCP sessions — a URL that confines a session to one vault folder and presents it as the root — featured prominently, with the note that scoping is not an authentication boundary;
@@ -133,3 +133,4 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 | 2026-12-15 | Planned: the site joins the repository's static checks, and its tool list is checked against the server. A site-only change still skips the server's tests and the image, but no longer the static checks. | [0034-site-gates](../../changes/0034-site-gates.md) |
 | 2026-12-15 | Design › Architecture gains what the `pages.yml` and `site/` comments recorded: PRs build without deploying, why there is no `configure-pages` step, why Tailwind scans `@fx/ui`'s `dist`, and the dev server's host allow-list. No behaviour change. | [0023-zero-code-comments](../../changes/0023-zero-code-comments.md) |
 | 2026-12-16 | Planned: a push to `main` deploys the site only after its `gate` passed. | [0032-merge-gate](../../changes/0032-merge-gate.md) |
+| 2026-12-16 | Planned: while the image stays private, the page shows how to build it from source in place of the `docker run` against the published image. | [0034-site-gates](../../changes/0034-site-gates.md) |

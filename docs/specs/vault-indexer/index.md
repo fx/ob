@@ -101,7 +101,7 @@ The watcher follows the same split. It prunes directories while traversing — a
 
 ### Convergence
 
-> **Planned:** [Change 0038](../../changes/0038-index-convergence.md). Not implemented yet.
+> **Planned:** [Change 0038](../../changes/0038-index-convergence.md). Not implemented yet. A request to the provider that never answers is not a failure until [Change 0040](../../changes/0040-bounded-embedding.md) gives it a time limit, so until then the notes waiting on it are not retried and the vault's later indexing waits too.
 
 The index follows the files. Whatever order events arrive in and whatever failed on the way, once the vault stops changing and the embedder and store work, every indexable note's rows match its current bytes, without a restart.
 
@@ -140,7 +140,7 @@ The index follows the files. Whatever order events arrive in and whatever failed
 
 Every reindex of an [indexable](#indexable-paths) path does only the work its content change needs, whichever route called it: the watcher, the initial scan, or a direct `reindex`.
 
-- **Unchanged content.** When the file's `sha256` equals the one stored for the path, the reindex MUST stop before the note is chunked: no embedding call, no store write. The path's rows, their `mtime_ms`, `lastIndexedAt` and the chunk count stay as they were, the path still counts as a document, and the reindex resolves `{ indexed: true }`. If the stored fingerprint cannot be read, the reindex goes on as for changed content.
+- **Unchanged content.** When the file's `sha256` equals the one stored for the path, the reindex MUST stop before the note is chunked: no embedding call, no store write. The path's rows, their `mtime_ms`, `lastIndexedAt` and the chunk count stay as they were, the path still counts as a document, and the reindex resolves `{ indexed: true }`. A note whose time moved while its content did not therefore keeps its old stored time, and every later start reads it again, without embedding it, until its content changes. If the stored fingerprint cannot be read, the reindex goes on as for changed content.
 - **Changed content.** The note is chunked, and a chunk whose `embed_text` is exactly the `embed_text` of a row stored for the same path MUST reuse that row's vector. Only the other chunks are sent to the embedder. All of the path's rows are then replaced in one write, as before. Nothing is reused across paths: `embed_text` starts with the path, so a moved or copied note is embedded in full.
 - A stored vector that is all zeros, or whose length is not the embedder's dimension, MUST NOT be reused; its chunk is embedded.
 - If the path's stored vectors cannot be read, nothing is reused: every chunk is embedded and the reindex completes as usual. The failed read does not fail the reindex and is not counted in `IndexerStatus.errors`, but it MUST be logged at warn level with the vault, the path and the error, so a read that keeps failing, and the full re-embedding it causes, is visible.
@@ -149,7 +149,7 @@ Every reindex of an [indexable](#indexable-paths) path does only the work its co
 
 > **Planned:** [Change 0038](../../changes/0038-index-convergence.md). Today a file whose modification time has a fraction of a millisecond is read again on every start.
 
-- **GIVEN** an indexed vault whose files have modification times with sub-millisecond precision
+- **GIVEN** an indexed vault whose files have modification times with sub-millisecond precision, each indexed at the time it has on disk
 - **WHEN** the process restarts with no change on disk
 - **THEN** no note's content is read
 
@@ -184,7 +184,7 @@ Every reindex of an [indexable](#indexable-paths) path does only the work its co
   > **Planned:** [Change 0036](../../changes/0036-chunker-completeness.md) delivers the three rules above. Today text beside the list in a flat-list section is dropped, and siblings nest when a note skips a heading level.
 
 - Each chunk MUST contain: the heading-path (e.g. `["H1 Title","H2 Subsection"]`), the chunk body text, and the chunk index within the file.
-- A chunk's text MUST NOT exceed 1500 characters. If a heading section exceeds the limit, the section MUST be split into multiple chunks at paragraph boundaries.
+- A chunk's text MUST NOT exceed 1500 characters. If a heading section exceeds the limit, the section MUST be split into multiple chunks at paragraph boundaries, and a paragraph longer than the limit is cut inside itself, at the last space before the limit or else between characters. (**Planned** for the cut at a space: [Change 0036](../../changes/0036-chunker-completeness.md). Today a long paragraph is cut every 1500 characters.)
 - A section whose root-level children are ≥ 70% top-level list items of a single list MUST be treated as a **flat-list section**. For flat-list sections, each top-level list item (together with its nested children) MUST become its own chunk rather than being packed with sibling bullets into a single ≤1500-char chunk, and whatever else the section holds is chunked as ordinary paragraphs, in document order. A single top-level item that itself exceeds 1500 chars MUST fall back to the paragraph-boundary splitter. A section with more than one top-level list is never a flat-list section. This rule prevents per-bullet signal dilution in task-list / inbox / daily-log files where unrelated bullets share a heading.
 - Frontmatter, as [REST API › Frontmatter](../rest-api/index.md#frontmatter) defines it, MUST be parsed out and stored on each chunk as `frontmatter` (object), but MUST NOT be embedded. A note without valid frontmatter is chunked from its whole text. YAML dates are stored as ISO 8601 strings.
 - Wikilink targets (`[[Note Name]]`) and inline tags (`#tag`) MUST be extracted and stored on each chunk for filtered search. A wikilink's target is its text before any `|` or `#`, trimmed (`[[Name#Section|alias]]` targets `Name`); an empty target is not a link. An inline tag is a `#` at the start of a line or after whitespace, followed by a letter or digit and then any letters, digits, `_`, `-` or `/`; nothing inside inline or fenced code is a tag, and a `#` inside a URL is not one.
@@ -475,7 +475,7 @@ Every reindex and drop of a path runs under one per-path lock, in arrival order,
 
 - The store MUST be compacted while the server runs, so that its size on disk and the time one write takes follow the amount of indexed text and not the number of writes ever made.
 - Rows added after an index was built MUST be brought into it by the same upkeep, so a growing vault does not slowly turn into an unindexed one.
-- Upkeep MUST NOT make a search or a write fail, and a failed upkeep run is logged and tried again later without failing anything else.
+- Upkeep MUST NOT make a search or a write fail, and a failed upkeep run is logged and tried again later without failing anything else. The one exception is a search still reading a table 10 minutes after a later commit to it, whose version upkeep may already have removed.
 
 ##### Scenario: One note rewritten many times
 

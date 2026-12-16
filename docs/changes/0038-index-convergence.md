@@ -34,7 +34,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ### Behavior owned by the spec
 
-[Vault Indexer › Convergence](../specs/vault-indexer/index.md#convergence) owns the guarantee and its scenarios, and [Initial scan](../specs/vault-indexer/index.md#initial-scan) the watched folder and the unread restart. Their scenarios are this change's acceptance criteria and are not restated here. The change removes their **Planned** markers when it lands.
+[Vault Indexer › Convergence](../specs/vault-indexer/index.md#convergence) owns the guarantee and its scenarios, and [Initial scan](../specs/vault-indexer/index.md#initial-scan) the watched folder and the unread restart. Their scenarios are this change's acceptance criteria and are not restated here. The change removes their **Planned** markers when it lands, except the Convergence note on requests that never answer, which [0040](0040-bounded-embedding.md) removes.
 
 ### What this change owns
 

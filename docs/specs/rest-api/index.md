@@ -125,8 +125,8 @@ Rules shared by every operation on a file or folder, on both adapters:
 - The path is brought to the canonical form [Path operations](#path-operations) defines before anything else uses it. Locks, the index, and the response all use that form, so `al//x.md`, `./al/x.md` and `al/x.md` are one file with one set of index rows.
 - A write (`PUT`, `PATCH`, `:append`, and creating a folder) MUST meet the [containment precondition](#path-operations) at every filesystem call it makes, while it holds the path's write lock. A check made before waiting for the lock never licenses the write.
 - A read of file content MUST follow the same section's rule for content reads. An entry that is not a regular file never blocks the request.
-- A write publishes complete content in one atomic step, through a hidden, uniquely named temporary file, and MUST NOT leave that file behind when it fails. A name the filesystem accepts for the file itself is never refused because of the temporary file's name.
-- `mtimeMs`, `size` and `sha256` in a write's response describe the bytes that write published, even when another operation changes or removes the file before the response is sent.
+- A write of file content (`PUT`, `PATCH`, `:append`) publishes complete content in one atomic step, through a hidden, uniquely named temporary file, and MUST NOT leave that file behind when it fails. Creating a folder publishes no content and uses no temporary file. A name the filesystem accepts for the file itself is never refused because of the temporary file's name.
+- `mtimeMs`, `size` and `sha256` in the response to a write of file content describe the bytes that write published, even when another operation changes or removes the file before the response is sent.
 - An operation on file content whose path names a folder MUST return `400 invalid_path`.
 
 #### Scenario: Parent swapped while a write waits

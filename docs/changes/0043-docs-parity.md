@@ -19,7 +19,7 @@ Still wrong outside `docs/`:
 - `.env.example` sets `EMBEDDING_MODEL`, so switching the provider to OpenAI asks it for a model it does not have.
 - README says the model downloads on the first request; it downloads before the port opens.
 - CONTRIBUTING and README say the project is before 1.0; it is at 1.5.0. CONTRIBUTING also promises changelog sections that are not configured.
-- Nothing says that `OPENAI_BASE_URL` must not end in `/v1`, or that `OB_DOCKER_SUDO=""` and `SUDO=` run the Docker targets without `sudo`.
+- Nothing says that `OPENAI_BASE_URL` must not end in `/v1`, or that `SUDO=` runs the Makefile's Docker targets, and `OB_DOCKER_SUDO=""` the Docker smoke test in `test/docker.test.ts`, without `sudo`.
 
 ## Requirements
 

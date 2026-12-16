@@ -46,7 +46,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 - `src/http/errors.ts` maps through one table typed as a record over `ErrorCode`, so a code without a status does not compile. The one exception in the spec's table, `406` for a refused JSON read, is set by that route, not by the table. `EmbedderError` and `PdfExtractionError` join the core error classes and need no special branch.
 - One function turns any unexpected error into the fixed message and the log entry; both adapters and the resource handler use it.
-- The REST limit is enforced by middleware that also counts bodies without a declared length. The runtime's own limit is set above it.
+- The REST limit is enforced by middleware that also counts bodies without a declared length. The runtime's own limit is lifted to the largest value it accepts, so every body, whatever it declares, reaches the middleware: the runtime refuses a body over its limit itself, with an empty `413` and no envelope. Bun 1.4.4 was measured to pass a 300 MiB declaration through to the handler with the limit at `Number.MAX_SAFE_INTEGER`, and to refuse it before the handler at its default.
 - The scoped status wrapper in `src/mcp/scope.ts` clears `logPath`.
 - The walk in `src/vault/paths.ts` and the one in `src/vault/grepWorker.ts` skip what they cannot read; the link rewriter asks for the strict behaviour it has today.
 
@@ -69,7 +69,7 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
   - [ ] Query input: an invented `cursor` is `invalid_query`; `limit` is parsed by one schema on `/paths` and `/tags`; search with an empty `filter.pathPrefix` works in a scoped session as it does unscoped.
   - [ ] Contract test over both adapters: every operation against a folder, a file used as a parent, a missing path, a 300-byte name, an unreadable file and an unreadable folder. No client mistake gives a 5xx, and no body contains the data directory or the scope prefix. Permission cases are skipped for uid 0 only.
   - [ ] Provider error bodies: a marker string in a mocked 400 and 500 from the embedding provider reaches the log and no client.
-  - [ ] Limits: one byte over on REST, with and without `Content-Length`, and on MCP.
+  - [ ] Limits: one byte over on REST, with and without `Content-Length`, and on MCP. On REST also a body declared larger than the runtime's default limit, with and without `Content-Length`, gets the envelope.
   - [ ] Listing, grep and `resources/list` with one unreadable file return everything else; a move in that vault still fails before it publishes.
 - [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
