@@ -41,6 +41,15 @@ export const EMBED_BATCH_MAX_CHUNKS = 32;
 export const RETRY_BASE_MS = 1000;
 export const SINGLE_FAILURE_LIMIT = 2;
 export const RETRY_MAX_MS = 10 * 60 * 1000;
+
+export class EmbedSkippedError extends EmbedderError {
+  constructor(cause: unknown) {
+    super(
+      `not sent alone after ${SINGLE_FAILURE_LIMIT} notes in a row failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    this.name = "EmbedSkippedError";
+  }
+}
 const RETRY_CONCURRENCY = 4;
 
 function defaultSha(content: string): string {
@@ -98,6 +107,7 @@ export interface BuildPipelineOptions {
 
 interface QueuedEmbed {
   readonly chunks: readonly Chunk[];
+  readonly triedAlone: boolean;
   resolve(vectors: Float32Array[]): void;
   reject(err: unknown): void;
 }
@@ -117,10 +127,10 @@ export class EmbedBatcher {
     this.maxChunks = maxChunks;
   }
 
-  submit(chunks: readonly Chunk[]): Promise<Float32Array[]> {
+  submit(chunks: readonly Chunk[], triedAlone = false): Promise<Float32Array[]> {
     if (chunks.length === 0) return Promise.resolve([]);
     return new Promise<Float32Array[]>((resolve, reject) => {
-      this.queue.push({ chunks, resolve, reject });
+      this.queue.push({ chunks, triedAlone, resolve, reject });
       this.queuedChunks += chunks.length;
       if (this.queuedChunks >= this.maxChunks) {
         if (this.timer !== null) {
@@ -180,9 +190,13 @@ export class EmbedBatcher {
       } else {
         let failures = 0;
         let last: unknown = e;
-        for (const item of batch) {
+        const order = [
+          ...batch.filter((item) => !item.triedAlone),
+          ...batch.filter((item) => item.triedAlone),
+        ];
+        for (const item of order) {
           if (failures >= SINGLE_FAILURE_LIMIT) {
-            item.reject(last);
+            item.reject(new EmbedSkippedError(last));
             continue;
           }
           try {
@@ -339,7 +353,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
       if (!known.has(c.embedText)) missing.set(c.embedText, c);
     }
     const toEmbed = Array.from(missing.values());
-    const fresh = await batcher.submit(toEmbed);
+    const fresh = await batcher.submit(toEmbed, triedAlone.has(relPath));
     toEmbed.forEach((c, i) => {
       known.set(c.embedText, fresh[i] as Float32Array);
     });
@@ -417,6 +431,7 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
   };
 
   const failed = new Map<string, string>();
+  const triedAlone = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retrying = false;
   let retryDelayMs = retryBaseMs;
@@ -454,11 +469,16 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
   ): Promise<T> {
     return work.then(
       (result) => {
-        if (!stopped && clears(result)) failed.delete(relPath);
+        if (!stopped && clears(result)) {
+          failed.delete(relPath);
+          triedAlone.delete(relPath);
+        }
         return result;
       },
       (e: unknown) => {
         if (!stopped) {
+          if (e instanceof EmbedSkippedError) triedAlone.delete(relPath);
+          else triedAlone.add(relPath);
           failed.set(relPath, absPath);
           scheduleRetry();
         }

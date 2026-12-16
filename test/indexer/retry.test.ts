@@ -250,6 +250,57 @@ describe("failed paths are retried", () => {
     expect(await store.hasRows("gone.md")).toBe(false);
   });
 
+  test("notes skipped after two failures in a row are tried alone in a later round", async () => {
+    const emb = switchable((t) => t.includes("poison"));
+    const dir = tmpDir("skipped");
+    const root = join(dir, "vault");
+    mkdirSync(root, { recursive: true });
+    const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
+    const pipe = buildPipeline(
+      {
+        slug: "v",
+        root,
+        store,
+        embedder: emb,
+        logger: silent(),
+        readFile: async (p) => {
+          if (p.includes("good")) await new Promise<void>((r) => setTimeout(r, 15));
+          return Bun.file(p).text();
+        },
+      },
+      { sleep: async () => undefined, batchWindowMs: 50, retryBaseMs: 10, retryMaxMs: 40 },
+    );
+    cleanup.push(async () => {
+      pipe.markStopped();
+      store.close();
+    });
+    const names = ["bad1", "bad2", "good1", "good2"];
+    for (const name of names) {
+      const body = name.startsWith("bad") ? "poison" : "fine";
+      writeFileSync(join(root, `${name}.md`), `# ${name}\n\n${body}`);
+    }
+    const label = (texts: string[]): string[] => texts.map((t) => t.slice(0, t.indexOf(".")));
+    const first = await Promise.allSettled(
+      names.map((name) => pipe.upsert(join(root, `${name}.md`), `${name}.md`)),
+    );
+    expect(first.every((r) => r.status === "rejected")).toBe(true);
+    expect(emb.calls.length).toBe(3);
+    expect(label(emb.calls[0] ?? []).sort()).toEqual(names);
+    expect(
+      label(emb.calls[0] ?? [])
+        .slice(2)
+        .sort(),
+    ).toEqual(["good1", "good2"]);
+    expect(emb.calls.slice(1, 3).flatMap(label).sort()).toEqual(["bad1", "bad2"]);
+    await waitFor(() => pipe.unindexed() === 2, 5_000);
+    expect(await store.fingerprint("good1.md")).toBeDefined();
+    expect(await store.fingerprint("good2.md")).toBeDefined();
+    expect(await store.fingerprint("bad1.md")).toBeUndefined();
+    expect(await store.fingerprint("bad2.md")).toBeUndefined();
+    expect(label(emb.calls[3] ?? []).sort()).toEqual(names);
+    expect(emb.calls.slice(4, 6).flatMap(label).sort()).toEqual(["good1", "good2"]);
+  });
+
   test("a drop that keeps an indexable note leaves its failed reindex waiting", async () => {
     const emb = switchable();
     const { root, pipe } = await pipelineFixture("keep", emb, {
