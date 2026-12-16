@@ -20,7 +20,7 @@
       "!**/yarn.lock",
       "!**/pnpm-lock.yaml",
       "!**/.tailscale",
-      "!**/site"
+      "site/vite.config.ts"
     ]
   },
   "formatter": {
@@ -60,6 +60,11 @@
       "quoteStyle": "double",
       "semicolons": "always",
       "trailingCommas": "all"
+    }
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
     }
   },
   "assist": {
