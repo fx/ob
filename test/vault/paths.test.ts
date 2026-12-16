@@ -17,9 +17,7 @@ import { vaultPath } from "../../src/vault/path.ts";
 import {
   type PathEntry,
   comparePaths,
-  decodeCursor,
   deletePath,
-  encodeCursor,
   failListing,
   listPaths,
   lstatOrNull,
@@ -63,14 +61,6 @@ describe("comparePaths", () => {
     expect(comparePaths("�", "\u{1F600}")).toBe(-1);
     expect(comparePaths("\u{1F600}x", "\u{1F600}y")).toBe(-1);
     expect(comparePaths("A", "a")).toBe(-1);
-  });
-});
-
-describe("cursor encoding", () => {
-  test("round-trips a path; empty and missing cursors mean none", () => {
-    expect(decodeCursor(encodeCursor("a/x.md"))).toBe("a/x.md");
-    expect(decodeCursor("")).toBeUndefined();
-    expect(decodeCursor(undefined)).toBeUndefined();
   });
 });
 
@@ -250,31 +240,92 @@ describe("listPaths", () => {
     put(fx.root, "a/x.md");
     put(fx.root, "b.md");
     put(fx.root, "c/y.md");
-    const page = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("b.md") });
+    const first = await listPaths(fx.deps, fx.slug, { limit: 3 });
+    expect(tags(first.items)).toEqual(["folder:a", "file:a/x.md", "file:b.md"]);
+    const page = await listPaths(fx.deps, fx.slug, { cursor: first.nextCursor as string });
     expect(tags(page.items)).toEqual(["folder:c", "file:c/y.md"]);
-    const inside = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("a") });
+    const top = await listPaths(fx.deps, fx.slug, { limit: 1 });
+    const inside = await listPaths(fx.deps, fx.slug, { cursor: top.nextCursor as string });
     expect(inside.items[0]?.path).toBe("a/x.md");
     expect((await listPaths(fx.deps, fx.slug, { cursor: "" })).items).toHaveLength(5);
+  });
+
+  test("a cursor whose last entry was deleted still resumes strictly after it", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "b/x.md");
+    put(fx.root, "c.md");
+    const first = await listPaths(fx.deps, fx.slug, { limit: 3 });
+    expect(tags(first.items)).toEqual(["file:a.md", "folder:b", "file:b/x.md"]);
+    rmSync(join(fx.root, "b"), { recursive: true });
+    const next = await listPaths(fx.deps, fx.slug, {
+      limit: 3,
+      cursor: first.nextCursor as string,
+    });
+    expect(next).toEqual({ items: [expect.objectContaining({ path: "c.md" })], nextCursor: null });
   });
 
   test("a cursor no page produced is invalid_query", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "a.md");
+    put(fx.root, "b.md");
+    const real = (await listPaths(fx.deps, fx.slug, { limit: 1 })).nextCursor as string;
+    const tag = real.slice(real.indexOf("."));
+    const forged = (path: string): string => Buffer.from(path, "utf8").toString("base64url");
     const invented = [
       "!!!not base64",
       "YQ",
-      encodeCursor("/abs.md"),
-      encodeCursor("a//b.md"),
-      encodeCursor("../up.md"),
-      encodeCursor(".hidden/x.md"),
-      Buffer.from([0xff, 0xfe]).toString("base64"),
+      ".",
+      real.slice(0, real.indexOf(".")),
+      `${real}x`,
+      forged("z-never-existed.md"),
+      Buffer.from("z-never-existed.md", "utf8").toString("base64"),
+      `${forged("z-never-existed.md")}${tag}`,
+      `${forged("a.md")}.${"A".repeat(43)}`,
+      `${forged("../up.md")}${tag}`,
     ];
     for (const cursor of invented) {
       await expect(listPaths(fx.deps, fx.slug, { cursor })).rejects.toBeInstanceOf(
         InvalidQueryError,
       );
     }
-    expect(decodeCursor(encodeCursor("a.md"))).toBe("a.md");
+    expect(tags((await listPaths(fx.deps, fx.slug, { cursor: real })).items)).toEqual([
+      "file:b.md",
+    ]);
+  });
+
+  test("a cursor is bound to the vault, scope and query that produced it", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "n/a.md");
+    put(fx.root, "n/b.md");
+    const other = join(fx.root, "..", "w");
+    put(other, "n/a.md");
+    put(other, "n/b.md");
+    const twoVaults: VaultServiceDeps = {
+      ...fx.deps,
+      vault: (s) => (s === "w" ? { slug: "w", name: "w", root: other } : fx.deps.vault(s)),
+    };
+    const opts = { prefix: "n/", type: "file", recursive: true, limit: 1 } as const;
+    const real = (await listPaths(twoVaults, fx.slug, opts)).nextCursor as string;
+    const scoped: VaultServiceDeps = {
+      ...fx.deps,
+      linkScope: () => ({ root: fx.root, prefix: "n" }),
+    };
+    const reuses: [VaultServiceDeps, string, object][] = [
+      [twoVaults, "w", opts],
+      [scoped, fx.slug, opts],
+      [twoVaults, fx.slug, { ...opts, prefix: "n" }],
+      [twoVaults, fx.slug, { ...opts, type: "folder" }],
+      [twoVaults, fx.slug, { ...opts, type: undefined }],
+      [twoVaults, fx.slug, { ...opts, recursive: false }],
+    ];
+    for (const [deps, slug, o] of reuses) {
+      await expect(listPaths(deps, slug, { ...o, cursor: real })).rejects.toBeInstanceOf(
+        InvalidQueryError,
+      );
+    }
+    const next = await listPaths(twoVaults, fx.slug, { ...opts, limit: 5, cursor: real });
+    expect(tags(next.items)).toEqual(["file:n/b.md"]);
   });
 
   test("orders mixed-case and astral names by raw code point", async () => {

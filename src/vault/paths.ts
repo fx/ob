@@ -5,10 +5,9 @@ import {
   DocNotFoundError,
   FolderNotEmptyError,
   InvalidPathError,
-  InvalidQueryError,
-  assertSafeRelativePath,
 } from "../errors.ts";
 import { detectContentType } from "./contentType.ts";
+import { type CursorContext, openCursor, sealCursor } from "./cursor.ts";
 import {
   type LinkScope,
   type PathOpHooks,
@@ -32,13 +31,7 @@ import {
 import { type LinksReport, type ReindexOutcome, buildFileIndex, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
-import {
-  type VaultPath,
-  checkContainedDirectory,
-  isCanonicalPath,
-  safeJoin,
-  vaultPath,
-} from "./path.ts";
+import { type VaultPath, checkContainedDirectory, safeJoin, vaultPath } from "./path.ts";
 import {
   PostPublicationError,
   collision,
@@ -115,24 +108,20 @@ export type WalkEntry =
 
 export { comparePaths } from "./order.ts";
 
-export function decodeCursor(cursor: string | undefined): string | undefined {
-  if (cursor === undefined || cursor === "") return undefined;
-  const path = Buffer.from(cursor, "base64").toString("utf8");
-  if (encodeCursor(path) !== cursor || !isCanonicalPath(path)) throw invalidCursor();
-  try {
-    assertSafeRelativePath(path);
-  } catch {
-    throw invalidCursor();
-  }
-  return path;
-}
-
-function invalidCursor(): InvalidQueryError {
-  return new InvalidQueryError("cursor was not produced by a listing");
-}
-
-export function encodeCursor(path: string): string {
-  return Buffer.from(path, "utf8").toString("base64");
+function listingContext(
+  deps: VaultServiceDeps,
+  slug: string,
+  opts: ListPathsOptions,
+): CursorContext {
+  const shape = [
+    "paths",
+    slug,
+    linkScopeOf(deps, slug).prefix,
+    opts.prefix ?? "",
+    opts.type ?? "",
+    opts.recursive === false ? "flat" : "recursive",
+  ];
+  return () => shape;
 }
 
 export async function* walkVaultEntries(
@@ -258,7 +247,9 @@ export async function listPaths(
 ): Promise<ListPathsResult> {
   const g = guardContext(deps, slug);
   const limit = Math.min(opts.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
-  const cursor = decodeCursor(opts.cursor);
+  const context = listingContext(deps, slug, opts);
+  const cursor =
+    opts.cursor === undefined || opts.cursor === "" ? undefined : openCursor(context, opts.cursor);
   const prefix = opts.prefix ?? "";
   const recursive = opts.recursive ?? true;
   const base = prefix.slice(0, prefix.lastIndexOf("/") + 1);
@@ -283,7 +274,10 @@ export async function listPaths(
     if (!matches(ent.rel)) continue;
     if (opts.type !== undefined && ent.type !== opts.type) continue;
     if (items.length >= limit) {
-      return { items, nextCursor: encodeCursor((items[items.length - 1] as PathEntry).path) };
+      return {
+        items,
+        nextCursor: sealCursor(context, (items[items.length - 1] as PathEntry).path),
+      };
     }
     const item = await readEntry(deps, g, ent, onReadError);
     if (item !== null) items.push(item);

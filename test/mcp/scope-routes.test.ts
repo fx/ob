@@ -663,7 +663,16 @@ describe("scoped list and delete", () => {
     const p1 = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", { limit: 1 });
     const page1 = p1.parsed as { items: FileItem[]; nextCursor: string };
     expect(page1.items.map((i) => i.path)).toEqual(["one.md"]);
-    expect(Buffer.from(page1.nextCursor, "base64").toString("utf8")).toBe("one.md");
+    const carried = page1.nextCursor.slice(0, page1.nextCursor.indexOf("."));
+    expect(Buffer.from(carried, "base64url").toString("utf8")).toBe("one.md");
+    const unscoped = await openSession(fx.app, "/mcp");
+    const elsewhere = await callTool(fx.app, "/mcp", unscoped, "list", {
+      vault: "v",
+      limit: 1,
+      cursor: page1.nextCursor,
+    });
+    expect(elsewhere.isError).toBe(true);
+    expect((elsewhere.parsed as { code: string }).code).toBe("invalid_query");
     const p2 = await callTool(fx.app, "/mcp/v/agents/a", sid, "list", {
       limit: 5,
       cursor: page1.nextCursor,
