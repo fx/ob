@@ -7,7 +7,7 @@ import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import { type Embedder, EmbedderError } from "../../src/embeddings/index.ts";
 import type { Chunk } from "../../src/indexer/chunker.ts";
 import { createInFlight, startIndexer } from "../../src/indexer/index.ts";
-import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
+import { EmbedBatcher, SINGLE_FAILURE_LIMIT, buildPipeline } from "../../src/indexer/pipeline.ts";
 import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
 import type { WatcherEvent, WatcherHandle } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
@@ -111,6 +111,34 @@ describe("one note that fails does not fail its batch", () => {
       ["poison"],
       ["four"],
     ]);
+  });
+
+  test("an embedder that is down is tried alone for two notes, then the rest fail at once", async () => {
+    const emb = switchable();
+    emb.up = false;
+    const batcher = new EmbedBatcher(emb, 10, 32);
+    const texts = ["n1", "n2", "n3", "n4", "n5", "n6"];
+    const results = await Promise.allSettled(texts.map((t) => batcher.submit([chunk(t)])));
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(emb.calls).toEqual([texts, ["n1"], ["n2"]]);
+    expect(SINGLE_FAILURE_LIMIT).toBe(2);
+  });
+
+  test("a note that succeeds alone resets the count of failures in a row", async () => {
+    const emb = switchable((t) => t.startsWith("bad"));
+    const batcher = new EmbedBatcher(emb, 10, 32);
+    const texts = ["bad1", "ok1", "bad2", "ok2", "bad3", "bad4", "ok3"];
+    const results = await Promise.allSettled(texts.map((t) => batcher.submit([chunk(t)])));
+    expect(results.map((r) => r.status)).toEqual([
+      "rejected",
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+      "rejected",
+      "rejected",
+      "rejected",
+    ]);
+    expect(emb.calls.length).toBe(1 + 6);
   });
 
   test("a note whose own vector count is wrong still fails alone", async () => {

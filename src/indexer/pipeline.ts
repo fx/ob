@@ -39,6 +39,7 @@ const STORE_RETRY_BASE_MS = 200;
 export const EMBED_BATCH_WINDOW_MS = 100;
 export const EMBED_BATCH_MAX_CHUNKS = 32;
 export const RETRY_BASE_MS = 1000;
+export const SINGLE_FAILURE_LIMIT = 2;
 export const RETRY_MAX_MS = 10 * 60 * 1000;
 const RETRY_CONCURRENCY = 4;
 
@@ -177,11 +178,20 @@ export class EmbedBatcher {
       if (batch.length === 1) {
         batch[0]?.reject(e);
       } else {
+        let failures = 0;
+        let last: unknown = e;
         for (const item of batch) {
+          if (failures >= SINGLE_FAILURE_LIMIT) {
+            item.reject(last);
+            continue;
+          }
           try {
             item.resolve(await this.embedChecked(item.chunks));
+            failures = 0;
           } catch (one) {
             item.reject(one);
+            failures++;
+            last = one;
           }
         }
       }
