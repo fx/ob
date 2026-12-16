@@ -14,7 +14,7 @@ import { serializeNote } from "../frontmatter.ts";
 import type { Indexer } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
-import { type GuardContext, type GuardSite, atStep, guardedRead } from "./guarded.ts";
+import { type GuardSite, atStep, guardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { type VaultPath, assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
 import { lstatDestination, publishFile, publishWithParents } from "./publish.ts";
@@ -145,7 +145,7 @@ export async function readFile(
 ): Promise<ReadFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const { bytes, stat } = await guardedRead(v.root, path);
+  const { bytes, stat } = await guardedRead(guardContext(deps, slug), v.root, path);
   return {
     path,
     contentType: detectContentType(path),
@@ -174,11 +174,6 @@ function markdownBytes(
 interface Published {
   readonly stat: Stats;
   readonly existed: boolean;
-}
-
-export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext {
-  const root = deps.linkScope?.(slug)?.root ?? resolveVault(deps, slug).root;
-  return { root, hooks: deps.hooks };
 }
 
 async function publishLocked(
@@ -212,20 +207,34 @@ const FOLDER_IN_PLACE = "is a folder, not a file";
 
 const NOT_REGULAR = "not a regular file";
 
-async function refuseEntry(abs: string, path: VaultPath, unlessRegular: boolean): Promise<void> {
-  const st = await lstatDestination(abs, path);
-  if (st === null) return;
+function refuseUnlessFile(st: Stats, path: VaultPath, unlessRegular: boolean): void {
   if (st.isDirectory()) throw new InvalidPathError(path, FOLDER_IN_PLACE);
   if (unlessRegular && !st.isFile()) throw new InvalidPathError(path, NOT_REGULAR);
 }
 
+async function refuseEntry(
+  deps: VaultServiceDeps,
+  slug: string,
+  root: string,
+  path: VaultPath,
+  unlessRegular: boolean,
+): Promise<string> {
+  const abs = safeJoin(root, path);
+  await assertNotSymlinkEscape(abs, guardContext(deps, slug).root);
+  const st = await lstatDestination(abs, path);
+  if (st !== null) refuseUnlessFile(st, path, unlessRegular);
+  return abs;
+}
+
 async function readLocked(
   deps: VaultServiceDeps,
+  slug: string,
   root: string,
   path: VaultPath,
 ): Promise<Uint8Array> {
-  await atStep({ root, hooks: deps.hooks }, "write.read", [safeJoin(root, path)]);
-  return (await guardedRead(root, path)).bytes;
+  const g = guardContext(deps, slug);
+  await atStep(g, "write.read", [safeJoin(root, path)]);
+  return (await guardedRead(g, root, path)).bytes;
 }
 
 export async function writeFile(
@@ -236,9 +245,7 @@ export async function writeFile(
 ): Promise<WriteFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const abs = safeJoin(v.root, path);
-  await assertNotSymlinkEscape(abs, v.root);
-  await refuseEntry(abs, path, false);
+  const abs = await refuseEntry(deps, slug, v.root, path, false);
   const isMd = isMarkdownPath(path);
   if (body.kind === "markdown" && !isMd) {
     throw new UnsupportedMediaTypeError(
@@ -301,14 +308,12 @@ export async function patchFile(
 ): Promise<PatchFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const abs = safeJoin(v.root, path);
-  await assertNotSymlinkEscape(abs, v.root);
-  await refuseEntry(abs, path, true);
+  const abs = await refuseEntry(deps, slug, v.root, path, true);
   if (!isTextPath(path)) {
     throw new UnsupportedMediaTypeError(`patch not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const raw = await readLocked(deps, v.root, path);
+    const raw = await readLocked(deps, slug, v.root, path);
     if (raw.byteLength === 0) {
       throw new DocNotFoundError(path);
     }
@@ -341,14 +346,12 @@ export async function appendFile(
 ): Promise<AppendFileResult> {
   const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
-  const abs = safeJoin(v.root, path);
-  await assertNotSymlinkEscape(abs, v.root);
-  await refuseEntry(abs, path, true);
+  const abs = await refuseEntry(deps, slug, v.root, path, true);
   if (!isTextPath(path)) {
     throw new UnsupportedMediaTypeError(`append not supported on non-text path "${path}"`, path);
   }
   return withPathLock(pathLockKey(v.root, path), async () => {
-    const original = await readLocked(deps, v.root, path);
+    const original = await readLocked(deps, slug, v.root, path);
     const combined = new Uint8Array(original.byteLength + bytes.byteLength);
     combined.set(original, 0);
     combined.set(bytes, original.byteLength);

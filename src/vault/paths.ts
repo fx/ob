@@ -20,6 +20,7 @@ import {
   atStep,
   dropIndexedUnder,
   dropUnlessIndexable,
+  guardContext,
   guarded,
   guardedRead,
   tryDrop,
@@ -181,6 +182,7 @@ async function* walkEntries(
 
 async function readEntry(
   deps: VaultServiceDeps,
+  g: GuardContext,
   root: string,
   ent: WalkEntry,
 ): Promise<PathEntry | null> {
@@ -188,7 +190,7 @@ async function readEntry(
   await deps.hooks?.beforeListRead?.(ent.rel);
   let read: Awaited<ReturnType<typeof guardedRead>>;
   try {
-    read = await guardedRead(root, ent.rel);
+    read = await guardedRead(g, root, ent.rel);
   } catch (e) {
     if (e instanceof DocNotFoundError || e instanceof InvalidPathError) return null;
     throw e;
@@ -209,6 +211,7 @@ export async function listPaths(
   opts: ListPathsOptions = {},
 ): Promise<ListPathsResult> {
   const v = resolveVault(deps, slug);
+  const g = guardContext(deps, slug);
   const limit = Math.min(opts.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
   const cursor = decodeCursor(opts.cursor);
   const prefix = opts.prefix ?? "";
@@ -232,7 +235,7 @@ export async function listPaths(
     if (items.length >= limit) {
       return { items, nextCursor: encodeCursor((items[items.length - 1] as PathEntry).path) };
     }
-    const item = await readEntry(deps, v.root, ent);
+    const item = await readEntry(deps, g, v.root, ent);
     if (item !== null) items.push(item);
   }
   return { items, nextCursor: null };
@@ -247,8 +250,8 @@ export async function deletePath(
   const v = resolveVault(deps, slug);
   const rel = vaultPath(path);
   const abs = safeJoin(v.root, rel);
-  await assertNotSymlinkEscape(abs, v.root);
-  const g: GuardContext = { root: v.root, hooks: deps.hooks };
+  const g = guardContext(deps, slug);
+  await assertNotSymlinkEscape(abs, g.root);
   const removedFolder = await withPathLock(pathLockKey(v.root, rel), async (): Promise<boolean> => {
     let st: import("node:fs").Stats;
     try {
@@ -381,6 +384,7 @@ export function reindexLocked(
 
 export async function validatePair(
   root: string,
+  g: GuardContext,
   path: string,
   destination: string,
 ): Promise<{ src: VaultPath; dst: VaultPath; srcAbs: string; dstAbs: string }> {
@@ -391,8 +395,8 @@ export async function validatePair(
   if (src === dst) throw new InvalidPathError(dst, "destination equals the source");
   if (dst.startsWith(`${src}/`))
     throw new InvalidPathError(dst, "destination lies inside the source");
-  await assertNotSymlinkEscape(srcAbs, root);
-  await assertNotSymlinkEscape(dstAbs, root);
+  await assertNotSymlinkEscape(srcAbs, g.root);
+  await assertNotSymlinkEscape(dstAbs, g.root);
   return { src, dst, srcAbs, dstAbs };
 }
 
@@ -423,9 +427,9 @@ export async function movePath(
   opts: MovePathOptions,
 ): Promise<MovePathResult> {
   const v = resolveVault(deps, slug);
-  const g: GuardContext = { root: v.root, hooks: deps.hooks };
+  const g = guardContext(deps, slug);
   const scope = linkScopeOf(deps, slug);
-  const { src, dst, srcAbs, dstAbs } = await validatePair(v.root, path, opts.destination);
+  const { src, dst, srcAbs, dstAbs } = await validatePair(v.root, g, path, opts.destination);
   const updateLinks = opts.updateLinks !== false;
   return withMoveMutex(slug, async () => {
     const moved = await withPathLocks(

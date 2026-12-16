@@ -1,14 +1,14 @@
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { remark } from "remark";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
 import { OBError } from "../errors.ts";
-import { type LinkScope, type VaultServiceDeps, tryReindexResult } from "./files.ts";
+import { type LinkScope, type VaultServiceDeps, resolveVault, tryReindexResult } from "./files.ts";
 import { type GuardContext, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
-import { type VaultPath, vaultPath } from "./path.ts";
+import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
 import { publishFile } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
@@ -450,10 +450,11 @@ async function rewriteNote(
   local: VaultPath,
 ): Promise<{ links: number; reindex: ReindexOutcome } | null> {
   const { g, deps, slug } = args;
-  const abs = join(g.root, local);
-  return withPathLock(pathLockKey(g.root, local), async () => {
+  const base = resolveVault(deps, slug).root;
+  const abs = safeJoin(base, local);
+  return withPathLock(pathLockKey(base, local), async () => {
     await atStep(g, "rewrite.read", [abs]);
-    const { bytes } = await guardedRead(g.root, local);
+    const { bytes } = await guardedRead(g, base, local);
     const text = decodeUtf8(bytes);
     if (text === null) return null;
     const plan = planRewrite(text, s0, s1, args);

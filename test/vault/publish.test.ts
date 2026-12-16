@@ -30,7 +30,7 @@ import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
-import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
+import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);
@@ -319,7 +319,7 @@ describe("publishFile", () => {
     });
     await expect(
       publishFile({
-        g: { root: fx.root, hooks: deps.hooks },
+        g: guardAt(fx.root, deps.hooks),
         site: "rewrite",
         dstAbs: join(fx.root, "x.md"),
         dst: "x.md",

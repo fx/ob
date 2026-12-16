@@ -36,14 +36,15 @@ export interface GuardedReadResult {
 }
 
 export async function guardedRead(
-  root: string,
+  boundary: GuardContext,
+  base: string,
   rel: VaultPath,
   opts: GuardedReadOptions = {},
 ): Promise<GuardedReadResult> {
-  const abs = safeJoin(root, rel);
+  const abs = safeJoin(base, rel);
   let handle: fs.FileHandle;
   try {
-    const g: GuardContext = { root, afterCheck: opts.beforeOpen };
+    const g: GuardContext = { ...boundary, hooks: undefined, afterCheck: opts.beforeOpen };
     handle = await guarded(g, "read.open", [abs], () => fs.open(abs, READ_FLAGS));
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
@@ -216,10 +217,18 @@ export type GuardSite =
   | "rewrite.read"
   | `${PublishSite}.${PublishStep}`;
 
+declare const guardBrand: unique symbol;
+
 export interface GuardContext {
   readonly root: string;
   readonly hooks?: PathOpHooks | undefined;
   readonly afterCheck?: (() => Promise<void>) | undefined;
+  readonly [guardBrand]: true;
+}
+
+export function guardContext(deps: VaultServiceDeps, slug: string): GuardContext {
+  const root = deps.linkScope?.(slug)?.root ?? resolveVault(deps, slug).root;
+  return { root, hooks: deps.hooks } as GuardContext;
 }
 
 export async function atStep(

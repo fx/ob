@@ -36,7 +36,7 @@ import {
   splitLines,
   windowLine,
 } from "../../src/vault/grepWorker.ts";
-import { makeVaultFixture } from "./helpers.ts";
+import { guardAt, makeVaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content: string | Uint8Array): void {
   const abs = join(root, rel);
@@ -1188,6 +1188,7 @@ describe("grep — real worker", () => {
     };
     attach(scope);
     const params: ScanParams = {
+      boundary: guardAt(root),
       root,
       prefix: "",
       source: "N",

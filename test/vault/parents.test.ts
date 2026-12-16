@@ -13,13 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import {
-  type GuardContext,
   createdStagingRoot,
   guarded,
   releaseStagingRoot,
   stagingInterior,
 } from "../../src/vault/guarded.ts";
 import { ensureParents, errnoOf, removeCreatedParents } from "../../src/vault/parents.ts";
+import { guardAt } from "./helpers.ts";
 
 function root(): string {
   return mkdtempSync(join(tmpdir(), "ob-parents-"));
@@ -29,24 +29,24 @@ describe("ensureParents", () => {
   test("creates the missing levels top-down and records only those", async () => {
     const r = root();
     mkdirSync(join(r, "a"));
-    const created = await ensureParents({ root: r }, join(r, "a", "b", "c", "x.md"), "a/b/c/x.md");
+    const created = await ensureParents(guardAt(r), join(r, "a", "b", "c", "x.md"), "a/b/c/x.md");
     expect(created).toEqual([join(r, "a", "b"), join(r, "a", "b", "c")]);
-    expect(await ensureParents({ root: r }, join(r, "top.md"), "top.md")).toEqual([]);
+    expect(await ensureParents(guardAt(r), join(r, "top.md"), "top.md")).toEqual([]);
   });
 
   test("a parent that is a file, or a component above one, is invalid_path", async () => {
     const r = root();
     writeFileSync(join(r, "f.md"), "file");
     await expect(
-      ensureParents({ root: r }, join(r, "f.md", "x.md"), "f.md/x.md"),
+      ensureParents(guardAt(r), join(r, "f.md", "x.md"), "f.md/x.md"),
     ).rejects.toBeInstanceOf(InvalidPathError);
     await expect(
-      ensureParents({ root: r }, join(r, "f.md", "y", "x.md"), "f.md/y/x.md"),
+      ensureParents(guardAt(r), join(r, "f.md", "y", "x.md"), "f.md/y/x.md"),
     ).rejects.toBeInstanceOf(InvalidPathError);
     const out = mkdtempSync(join(tmpdir(), "ob-parents-out-"));
     symlinkSync(out, join(r, "link"));
     await expect(
-      ensureParents({ root: r }, join(r, "link", "x.md"), "link/x.md"),
+      ensureParents(guardAt(r), join(r, "link", "x.md"), "link/x.md"),
     ).rejects.toBeInstanceOf(InvalidPathError);
     expect(readdirSync(out)).toEqual([]);
   });
@@ -57,7 +57,7 @@ describe("ensureParents", () => {
     chmodSync(join(r, "locked"), 0o000);
     try {
       const err = await ensureParents(
-        { root: r },
+        guardAt(r),
         join(r, "locked", "a", "x.md"),
         "locked/a/x.md",
       ).catch((e) => e);
@@ -69,16 +69,13 @@ describe("ensureParents", () => {
 
   test("a mkdir fault removes the levels this call already created", async () => {
     const r = root();
-    const g: GuardContext = {
-      root: r,
-      hooks: {
-        beforeStep: async (site, paths) => {
-          if (site === "parents.mkdir" && (paths[0] as string).endsWith("/c")) {
-            throw Object.assign(new Error("EIO"), { code: "EIO" });
-          }
-        },
+    const g = guardAt(r, {
+      beforeStep: async (site, paths) => {
+        if (site === "parents.mkdir" && (paths[0] as string).endsWith("/c")) {
+          throw Object.assign(new Error("EIO"), { code: "EIO" });
+        }
       },
-    };
+    });
     await expect(ensureParents(g, join(r, "a", "b", "c", "x.md"), "a/b/c/x.md")).rejects.toThrow(
       "EIO",
     );
@@ -89,17 +86,17 @@ describe("ensureParents", () => {
 describe("removeCreatedParents", () => {
   test("a deepest recorded level removed by a concurrent delete counts as cleaned; empty ancestors still go", async () => {
     const r = root();
-    const created = await ensureParents({ root: r }, join(r, "a", "b", "c", "x.md"), "a/b/c/x.md");
+    const created = await ensureParents(guardAt(r), join(r, "a", "b", "c", "x.md"), "a/b/c/x.md");
     rmdirSync(join(r, "a", "b", "c"));
-    await removeCreatedParents({ root: r }, created);
+    await removeCreatedParents(guardAt(r), created);
     expect(existsSync(join(r, "a"))).toBe(false);
   });
 
   test("a middle level made non-empty stops the walk, keeping it and everything above", async () => {
     const r = root();
-    const created = await ensureParents({ root: r }, join(r, "a", "b", "c", "x.md"), "a/b/c/x.md");
+    const created = await ensureParents(guardAt(r), join(r, "a", "b", "c", "x.md"), "a/b/c/x.md");
     writeFileSync(join(r, "a", "b", "theirs.md"), "outside writer");
-    await removeCreatedParents({ root: r }, created);
+    await removeCreatedParents(guardAt(r), created);
     expect(existsSync(join(r, "a", "b", "c"))).toBe(false);
     expect(readdirSync(join(r, "a", "b"))).toEqual(["theirs.md"]);
     expect(existsSync(join(r, "a"))).toBe(true);
@@ -114,12 +111,12 @@ describe("guarded", () => {
     symlinkSync(out, join(r, "bad"));
     let ran = false;
     await expect(
-      guarded({ root: r }, "move.rename", [join(r, "ok", "a"), join(r, "bad", "b")], async () => {
+      guarded(guardAt(r), "move.rename", [join(r, "ok", "a"), join(r, "bad", "b")], async () => {
         ran = true;
       }),
     ).rejects.toBeInstanceOf(InvalidPathError);
     expect(ran).toBe(false);
-    expect(await guarded({ root: r }, "move.rename", [join(r, "ok", "a")], async () => 7)).toBe(7);
+    expect(await guarded(guardAt(r), "move.rename", [join(r, "ok", "a")], async () => 7)).toBe(7);
   });
 });
 

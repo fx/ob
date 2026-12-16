@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
-import { OversizeReadError, guardedRead } from "./guarded.ts";
+import { type GuardContext, OversizeReadError, guardedRead } from "./guarded.ts";
 import type { VaultPath } from "./path.ts";
 import { walkVaultEntries } from "./paths.ts";
 
@@ -10,6 +10,7 @@ export const MAX_LINE_CHARS = 1000;
 export type ScanReason = "limit" | "bytes" | null;
 
 export interface ScanParams {
+  readonly boundary: GuardContext;
   readonly root: string;
   readonly prefix: string;
   readonly source: string;
@@ -149,7 +150,7 @@ async function readForScan(
   const { afterStat, onRead } = hooks;
   let limit = 0;
   try {
-    const read = await guardedRead(p.root, rel, {
+    const read = await guardedRead(p.boundary, p.root, rel, {
       maxBytes: p.maxFileBytes,
       readLimit: (stat) => {
         const remaining = p.byteBudget - st.bytes;

@@ -6,6 +6,7 @@ import {
   type GuardContext,
   atStep,
   createdStagingRoot,
+  guardContext,
   guarded,
   guardedRead,
   releaseStagingRoot,
@@ -51,6 +52,7 @@ export interface CopyPathResult {
 }
 
 interface Pair {
+  readonly root: string;
   readonly src: VaultPath;
   readonly dst: VaultPath;
   readonly srcAbs: string;
@@ -64,8 +66,8 @@ export async function copyPath(
   opts: CopyPathOptions,
 ): Promise<CopyPathResult> {
   const v = resolveVault(deps, slug);
-  const g: GuardContext = { root: v.root, hooks: deps.hooks };
-  const pair = await validatePair(v.root, path, opts.destination);
+  const g = guardContext(deps, slug);
+  const pair: Pair = { ...(await validatePair(v.root, g, path, opts.destination)), root: v.root };
   const { src, dst, srcAbs, dstAbs } = pair;
   const first = await withPathLocks(
     [pathLockKey(v.root, src), pathLockKey(v.root, dst)],
@@ -96,13 +98,13 @@ async function copyFileLocked(
   deps: VaultServiceDeps,
   slug: string,
   g: GuardContext,
-  { src, dst, srcAbs, dstAbs }: Pair,
+  { root, src, dst, srcAbs, dstAbs }: Pair,
   overwrite: boolean,
 ): Promise<CopyPathResult> {
   const dstSt = await lstatDestination(dstAbs, dst);
   if (dstSt !== null && (!overwrite || !dstSt.isFile())) throw new AlreadyExistsError(dst);
   await atStep(g, "copy.read", [srcAbs]);
-  const { bytes } = await guardedRead(g.root, src);
+  const { bytes } = await guardedRead(g, root, src);
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
   await publishWithParents(g, dstAbs, dst, async () => {
     await publishFile({
@@ -147,7 +149,7 @@ async function createStaging(
   } catch (e) {
     if (errnoOf(e) !== "ENOENT") throw e;
   }
-  return withPathLock(pathLockKey(g.root, pair.dst), async () => {
+  return withPathLock(pathLockKey(pair.root, pair.dst), async () => {
     const again = await ensureParents(g, pair.dstAbs, pair.dst);
     try {
       await guarded(g, "copy.mkdirStaging", [staging], () => fs.mkdir(staging));
@@ -166,7 +168,7 @@ async function copyFolder(
   pair: Pair,
   createdParents: string[],
 ): Promise<CopyPathResult> {
-  const { src, dst, dstAbs } = pair;
+  const { root, src, dst, dstAbs } = pair;
   const uuid = deps.randomUUID ?? crypto.randomUUID.bind(crypto);
   const stagingAbs = tempSibling(dstAbs, uuid(), "copy");
   let created: string[];
@@ -180,20 +182,20 @@ async function copyFolder(
   let skipped = 0;
   const copied: VaultPath[] = [];
   try {
-    const walk = walkVaultEntries(g.root, src, undefined, {
+    const walk = walkVaultEntries(root, src, undefined, {
       onSkip: () => skipped++,
       onReadError: failListing,
     });
     for await (const ent of walk) {
       const target = join(stagingAbs, ent.rel.slice(src.length + 1));
-      await atStep(g, "copy.entry", [join(g.root, ent.rel), target]);
+      await atStep(g, "copy.entry", [join(root, ent.rel), target]);
       if (ent.type === "folder") {
         await stagingInterior(staging, target, () => fs.mkdir(target));
         continue;
       }
       let bytes: Uint8Array;
       try {
-        ({ bytes } = await guardedRead(g.root, ent.rel));
+        ({ bytes } = await guardedRead(g, root, ent.rel));
       } catch (e) {
         if (e instanceof DocNotFoundError) continue;
         throw e;
@@ -201,7 +203,7 @@ async function copyFolder(
       await stagingInterior(staging, target, () => fs.writeFile(target, bytes, { flag: "wx" }));
       copied.push(vaultPath(`${dst}${ent.rel.slice(src.length)}`));
     }
-    await withPathLock(pathLockKey(g.root, dst), async () => {
+    await withPathLock(pathLockKey(root, dst), async () => {
       if ((await lstatDestination(dstAbs, dst)) !== null) throw new AlreadyExistsError(dst);
       try {
         await guarded(g, "copy.renameStaging", [stagingAbs, dstAbs], () =>
@@ -227,7 +229,7 @@ async function copyFolder(
     releaseStagingRoot(staging);
   }
   const outcomes = await mapLimit(copied, REINDEX_CONCURRENCY, (p) =>
-    reindexLocked(deps, slug, g.root, p),
+    reindexLocked(deps, slug, root, p),
   );
   return {
     path: src,
