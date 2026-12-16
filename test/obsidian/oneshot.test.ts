@@ -9,6 +9,7 @@ import {
   runOneShot,
 } from "../../src/obsidian/oneshot.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
+import { nextMacrotask } from "../helpers/wait.ts";
 
 function captureLog(): {
   logger: ReturnType<typeof createLogger>;
@@ -116,7 +117,7 @@ describe("runOneShot", () => {
         killGraceMs: 5,
       },
     );
-    await Bun.sleep(1);
+    await nextMacrotask();
     ctrl.abort();
     expect(await run).toBe(STOPPED_EXIT);
     expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
@@ -171,7 +172,7 @@ describe("runOneShot — a stop that coincides with exit 0", () => {
       { vault: "v", args: ["sync-setup"], secrets: [] },
       { spawner: sp, logger, signal: ctrl.signal, drainMs: 5 },
     );
-    await Bun.sleep(1);
+    await nextMacrotask();
     ctrl.abort();
     expect(await run).toBe(STOPPED_EXIT);
   });
@@ -190,7 +191,7 @@ describe("runOneShot — a stop that coincides with exit 0", () => {
       { vault: "v", args: ["sync-status"], secrets: [] },
       { spawner: sp, logger, signal: ctrl.signal, drainMs: 5 },
     );
-    await Bun.sleep(1);
+    await nextMacrotask();
     exit(0);
     ctrl.abort();
     expect(await run).toBe(STOPPED_EXIT);
@@ -224,7 +225,7 @@ describe("runOneShot — a stop during the output drain", () => {
         drainMs: 200,
       },
     );
-    await Bun.sleep(30);
+    await nextMacrotask();
     ctrl.abort();
     expect(await run).toBe(STOPPED_EXIT);
   });

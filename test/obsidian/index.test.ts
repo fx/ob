@@ -14,6 +14,7 @@ import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { createFakeWatchdogFs, createPollDriver } from "../helpers/fakeWatchdogFs.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+import { nextMacrotask } from "../helpers/wait.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });
 
@@ -701,14 +702,19 @@ describe("Supervisor public surface", () => {
     const sp = createFakeSpawner();
     const raised = new AbortController();
     raised.abort();
+    const made: string[] = [];
     const sup = await startSupervisor(buildConfig(), {
       logger: silentLog,
       spawner: sp,
       sleep: noSleep,
       skipAuthBootstrap: true,
+      mkdir: async (path) => {
+        made.push(path);
+      },
       signal: raised.signal,
     });
-    await Bun.sleep(20);
+    await nextMacrotask();
+    expect(made).toEqual([]);
     expect(sp.calls).toHaveLength(0);
     await sup.stop();
   });
@@ -1445,13 +1451,14 @@ describe("startSupervisor — a stop while the auth bootstrap waits", () => {
       signal: stop.signal,
     });
     await auth.reached;
+    const began = performance.now();
     stop.abort();
-    const sup = await Promise.race([starting, Bun.sleep(1_000).then(() => null)]);
-    expect(sup).not.toBeNull();
+    const sup = await starting;
+    expect(performance.now() - began).toBeLessThan(1_000);
     auth.finish();
-    await Bun.sleep(20);
+    await nextMacrotask();
     expect(sp.calls).toHaveLength(0);
-    await sup?.stop();
+    await sup.stop();
   });
 
   test("a bootstrap that fails after the stop raises nothing", async () => {
@@ -1473,13 +1480,14 @@ describe("startSupervisor — a stop while the auth bootstrap waits", () => {
         signal: stop.signal,
       });
       await auth.reached;
+      const began = performance.now();
       stop.abort();
-      const sup = await Promise.race([starting, Bun.sleep(1_000).then(() => null)]);
-      expect(sup).not.toBeNull();
+      const sup = await starting;
+      expect(performance.now() - began).toBeLessThan(1_000);
       auth.fail(new Error("EACCES: token dir"));
-      await Bun.sleep(20);
+      await nextMacrotask();
       expect(unhandled).toEqual([]);
-      await sup?.stop();
+      await sup.stop();
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
@@ -1547,11 +1555,9 @@ describe("startSupervisor — a stop while a vault directory is being created", 
       },
     });
     await reached;
-    const stopped = await Promise.race([
-      sup.stop().then(() => "stopped" as const),
-      Bun.sleep(1_000).then(() => "waiting" as const),
-    ]);
-    expect(stopped).toBe("stopped");
+    const began = performance.now();
+    await sup.stop();
+    expect(performance.now() - began).toBeLessThan(1_000);
     expect(sp.calls).toHaveLength(0);
   });
 });

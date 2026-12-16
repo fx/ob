@@ -1,16 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { astGrep } from "./helpers/astGrep.ts";
+import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const AST_GREP = join(ROOT, "node_modules", ".bin", "ast-grep");
 const RULE = join(ROOT, "no-wall-clock.yml");
-
-const dirs: string[] = [];
-afterEach(() => {
-  while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
-});
 
 interface Finding {
   readonly file: string;
@@ -18,18 +13,12 @@ interface Finding {
 }
 
 function scan(files: Record<string, string>): { code: number; hits: string[] } {
-  const dir = mkdtempSync(join(tmpdir(), "no-wall-clock-"));
-  dirs.push(dir);
+  const dir = tempDir("no-wall-clock");
   for (const [rel, source] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     writeFileSync(join(dir, rel), source);
   }
-  const r = Bun.spawnSync(
-    [AST_GREP, "scan", "--rule", RULE, "--json=compact", ...Object.keys(files)],
-    {
-      cwd: dir,
-    },
-  );
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", ...Object.keys(files)], dir);
   const findings = JSON.parse(r.stdout.toString()) as Finding[];
   return {
     code: r.exitCode,
@@ -58,6 +47,7 @@ test("Date.now outside src/obsidian is not its concern", () => {
 });
 
 test("the supervisor's own sources are clean", () => {
-  const r = Bun.spawnSync(["bun", "run", "lint:clock"], { cwd: ROOT });
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", "src"], ROOT);
+  expect(JSON.parse(r.stdout.toString())).toEqual([]);
   expect(r.exitCode).toBe(0);
 });

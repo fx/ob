@@ -54,10 +54,29 @@ describe("sleepUnlessAborted", () => {
 
   test("an abort during the sleep ends it at once and removes its listener", async () => {
     const ctrl = new AbortController();
+    const signal = ctrl.signal;
+    const added: unknown[] = [];
+    const removed: unknown[] = [];
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = ((
+      type: string,
+      listener: () => void,
+      opts?: AddEventListenerOptions,
+    ) => {
+      added.push(listener);
+      add(type, listener, opts);
+    }) as typeof signal.addEventListener;
+    signal.removeEventListener = ((type: string, listener: () => void) => {
+      removed.push(listener);
+      remove(type, listener);
+    }) as typeof signal.removeEventListener;
     const forever = new Promise<void>(() => undefined);
-    const done = sleepUnlessAborted(() => forever, 60_000, ctrl.signal);
+    const done = sleepUnlessAborted(() => forever, 60_000, signal);
     ctrl.abort();
     await done;
+    expect(added).toHaveLength(1);
+    expect(removed).toEqual(added);
   });
 });
 

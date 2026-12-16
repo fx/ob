@@ -10,6 +10,7 @@ import {
   childBackoffDelay,
 } from "../../src/obsidian/child.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
+import { nextMacrotask, waitFor } from "../helpers/wait.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });
 const noSleep = async (_ms: number): Promise<void> => undefined;
@@ -618,11 +619,11 @@ describe("VaultChild — process lifecycle", () => {
       outputDrainMs: 200,
     });
     const loop = child.start();
-    await Bun.sleep(5);
+    await waitFor(() => child.snapshot().state === "running");
     expect(child.snapshot()).toMatchObject({ state: "running", pid: 41 });
     clock = DEFAULT_CRASH_LOOP.healthyResetMs - 500;
     exit(1);
-    await Bun.sleep(50);
+    await nextMacrotask();
     const snap = child.snapshot();
     const snapshotDuringDrain = { state: snap.state, pid: snap.pid };
     clock = DEFAULT_CRASH_LOOP.healthyResetMs + 500;
@@ -660,13 +661,13 @@ describe("VaultChild — process lifecycle", () => {
       outputDrainMs: 100,
     });
     const loop = child.start();
-    await Bun.sleep(5);
+    await waitFor(() => exits.length === 1);
     clock = 1_000;
     exits[0]?.(1);
-    await Bun.sleep(150);
+    await waitFor(() => exits.length === 2);
     clock = 1_000 + DEFAULT_CRASH_LOOP.healthyResetMs - 500;
     exits[1]?.(1);
-    await Bun.sleep(20);
+    await nextMacrotask();
     clock += 1_000;
     await loop;
     expect(child.snapshot().consecutiveFailures).toBe(2);
@@ -732,7 +733,7 @@ describe("VaultChild — process lifecycle", () => {
       signal: ctrl.signal,
     });
     const loop = child.start();
-    await Bun.sleep(1);
+    await waitFor(() => child.snapshot().state === "running");
     ctrl.abort();
     await loop;
     expect(kills).toEqual(["SIGTERM"]);

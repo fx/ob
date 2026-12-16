@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHttpService } from "../../src/http/index.ts";
 import { createLogger } from "../../src/log.ts";
 import { type Supervisor, type SupervisorDeps, startSupervisor } from "../../src/obsidian/index.ts";
+import { type Spawner, realSpawner } from "../../src/obsidian/spawn.ts";
 import { type ScriptedOb, createScriptedOb, processAlive } from "../helpers/scriptedOb.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
+import { nextMacrotask, waitFor } from "../helpers/wait.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -34,8 +35,7 @@ function scripted(): ScriptedOb {
 }
 
 function config(slugs: readonly string[], over: Partial<Config> = {}): Config {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-lifecycle-real-"));
-  cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
+  const dataDir = tempDir("lifecycle-real");
   return {
     obsidianAuthToken: "tk",
     vaults: slugs.map((slug) => ({ name: slug, slug })),
@@ -68,19 +68,6 @@ async function start(
   return sup;
 }
 
-async function waitUntil(
-  predicate: () => boolean,
-  label: string,
-  timeoutMs = 10_000,
-): Promise<void> {
-  const deadline = performance.now() + timeoutMs;
-  while (performance.now() < deadline) {
-    if (predicate()) return;
-    await Bun.sleep(20);
-  }
-  throw new Error(`timed out waiting for ${label}`);
-}
-
 function startedSync(ob: ScriptedOb, slug: string): boolean {
   return ob.invocations().some((i) => i.command === "sync" && i.slug === slug);
 }
@@ -90,7 +77,7 @@ describe("one-shot commands against a scripted ob", () => {
     const ob = scripted();
     ob.plan("sync-status", "b", ["hang"]);
     const sup = await start(config(["a", "b", "c"]), ob, { oneShotTimeoutMs: 400 });
-    await waitUntil(() => sup.get("c")?.state === "running", "vault c running");
+    await waitFor(() => sup.get("c")?.state === "running");
     expect(sup.get("a")?.state).toBe("running");
     expect(sup.get("b")?.state).toBe("running");
     const hung = ob.invocations().find((i) => i.command === "sync-status" && i.slug === "b");
@@ -103,14 +90,8 @@ describe("one-shot commands against a scripted ob", () => {
     ob.plan("sync-status", "b", ["ignore-term", "ready", "hang"]);
     ob.plan("sync", null, ["ignore-term", "ready", "hang"]);
     const sup = await start(config(["a", "b", "c"]), ob, { stopGraceMs: 500 });
-    await waitUntil(
-      () => ob.ready().some((i) => i.command === "sync-status" && i.slug === "b"),
-      "sync-status b ignoring SIGTERM",
-    );
-    await waitUntil(
-      () => ob.ready().some((i) => i.command === "sync" && i.slug === "a"),
-      "sync a ignoring SIGTERM",
-    );
+    await waitFor(() => ob.ready().some((i) => i.command === "sync-status" && i.slug === "b"));
+    await waitFor(() => ob.ready().some((i) => i.command === "sync" && i.slug === "a"));
     const began = performance.now();
     await sup.stop();
     expect(performance.now() - began).toBeLessThan(2_500);
@@ -134,7 +115,7 @@ describe("one-shot commands against a scripted ob", () => {
       { setupBackoff: { initialMs: 1, factor: 1, capMs: 1, maxAttempts: 1 } },
       log,
     );
-    await waitUntil(() => sup.get("v")?.state === "failed", "vault v failed");
+    await waitFor(() => sup.get("v")?.state === "failed");
     const reason = log
       .records()
       .find((r) => r.msg === "ob output" && r.line === "remote vault not found");
@@ -153,10 +134,7 @@ describe("a one-shot that exits 0 on the stop signal", () => {
       ob.plan(command, null, ["term-exit=0", "ready", "idle"]);
       const log = capture();
       const sup = await start(config(["v"]), ob, {}, log);
-      await waitUntil(
-        () => ob.ready().some((i) => i.command === command),
-        `${command} exiting 0 on SIGTERM`,
-      );
+      await waitFor(() => ob.ready().some((i) => i.command === command));
       await sup.stop();
       const msgs = log.records().map((r) => r.msg);
       expect(msgs).not.toContain("vault already configured");
@@ -173,12 +151,19 @@ describe("a one-shot stopped while its output drains", () => {
     const ob = scripted();
     ob.plan("sync-status", null, ["grandchild", "exit=0"]);
     const log = capture();
-    const sup = await start(config(["v"]), ob, { outputDrainMs: 1_000 }, log);
-    await waitUntil(() => {
-      const status = ob.invocations().find((i) => i.command === "sync-status");
-      return status !== undefined && !processAlive(status.pid);
-    }, "sync-status exited");
-    await Bun.sleep(50);
+    let exitSeen = false;
+    const spawner: Spawner = {
+      run: (cmd, args, opts) => {
+        const handle = realSpawner.run(cmd, args, opts);
+        void handle.exited.then(() => {
+          exitSeen = true;
+        });
+        return handle;
+      },
+    };
+    const sup = await start(config(["v"]), ob, { outputDrainMs: 1_000, spawner }, log);
+    await waitFor(() => exitSeen);
+    await nextMacrotask();
     await sup.stop();
     const msgs = log.records().map((r) => r.msg);
     expect(msgs).not.toContain("vault already configured");
@@ -195,15 +180,12 @@ describe("the continuous child against a scripted ob", () => {
       childBackoff: { initialMs: 100, factor: 2, capMs: 60_000 },
       killLockDelayMs: 2_000,
     });
-    await waitUntil(() => ob.ready().some((i) => i.command === "sync"), "lock held");
+    await waitFor(() => ob.ready().some((i) => i.command === "sync"));
     const first = sup.get("v")?.pid ?? 0;
     process.kill(first, "SIGKILL");
-    await waitUntil(
-      () => ob.invocations().filter((i) => i.command === "sync").length >= 2,
-      "second sync attempt",
-    );
-    await waitUntil(() => sup.get("v")?.state === "running", "replacement running");
-    await Bun.sleep(500);
+    await waitFor(() => ob.invocations().filter((i) => i.command === "sync").length >= 2);
+    await waitFor(() => ob.ready().filter((i) => i.command === "sync").length >= 2);
+    await waitFor(() => sup.get("v")?.state === "running");
     expect(sup.get("v")?.consecutiveFailures).toBe(1);
     expect(sup.get("v")?.restarts).toBe(1);
     const http = buildHttpService({ supervisor: sup });
@@ -218,7 +200,7 @@ describe("the continuous child against a scripted ob", () => {
       childBackoff: { initialMs: 60_000, factor: 2, capMs: 60_000 },
       outputDrainMs: 200,
     });
-    await waitUntil(() => (sup.get("v")?.restarts ?? 0) >= 1, "exit noticed", 5_000);
+    await waitFor(() => (sup.get("v")?.restarts ?? 0) >= 1, 5_000);
     expect(sup.get("v")?.state).toBe("starting");
     expect(sup.get("v")?.pid).toBeNull();
   }, 15_000);

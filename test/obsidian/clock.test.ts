@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
 import { startSupervisor } from "../../src/obsidian/index.ts";
+import type { WatchdogFs } from "../../src/obsidian/watchdog.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { createFakeWatchdogFs } from "../helpers/fakeWatchdogFs.ts";
+import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH } from "../helpers/vaultStatus.ts";
+import { waitFor } from "../helpers/wait.ts";
 
 const realDateNow = Date.now;
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -16,18 +17,8 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
-async function waitUntil(predicate: () => boolean, label: string): Promise<void> {
-  const deadline = performance.now() + 5_000;
-  while (performance.now() < deadline) {
-    if (predicate()) return;
-    await Bun.sleep(5);
-  }
-  throw new Error(`timed out waiting for ${label}`);
-}
-
 test("a wall-clock jump of an hour either way never reads as sync-log silence", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "ob-clock-"));
-  cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
+  const dataDir = tempDir("clock");
   const cfg: Config = {
     obsidianAuthToken: "tk",
     vaults: [{ name: "v", slug: "v" }],
@@ -50,6 +41,18 @@ test("a wall-clock jump of an hour either way never reads as sync-log silence", 
     1,
   );
   fs.write(join(syncDir, "aaa", "sync.log"), "", 1_000);
+  let polls = 0;
+  const counted: WatchdogFs = {
+    ...fs,
+    stat: (path) => {
+      polls++;
+      return fs.stat(path);
+    },
+  };
+  const pollsAfter = async (): Promise<void> => {
+    const from = polls;
+    await waitFor(() => polls >= from + 2);
+  };
 
   const kills: NodeJS.Signals[] = [];
   const sp = createFakeSpawner();
@@ -71,16 +74,16 @@ test("a wall-clock jump of an hour either way never reads as sync-log silence", 
     spawner: sp,
     skipAuthBootstrap: true,
     xdgConfigHome: "/cfg",
-    watchdogFs: fs,
+    watchdogFs: counted,
     stopGraceMs: 1,
   });
   cleanups.push(() => sup.stop());
-  await waitUntil(() => sup.get("v")?.watchdog.state === "armed", "watchdog armed");
+  await waitFor(() => sup.get("v")?.watchdog.state === "armed");
 
   wallClockOffsetMs = 3_600_000;
-  await Bun.sleep(150);
+  await pollsAfter();
   wallClockOffsetMs = -3_600_000;
-  await Bun.sleep(150);
+  await pollsAfter();
 
   expect(kills).toEqual([]);
   expect(sup.get("v")?.watchdog.stallKills).toBe(0);

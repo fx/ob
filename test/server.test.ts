@@ -23,6 +23,7 @@ import { createFakeSpawner } from "./helpers/fakeSpawner.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
 import { tempDir } from "./helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
+import { nextMacrotask, simulatedLatency, waitFor } from "./helpers/wait.ts";
 
 const TOKEN = "tk";
 const VAULTS = '[{"name":"v"}]';
@@ -1233,15 +1234,8 @@ describe("main — a signal during startup", () => {
     };
   }
 
-  function exitWithin(ms: number): {
-    exit: (code: number) => void;
-    code: Promise<number | "none">;
-  } {
-    let exit!: (code: number) => void;
-    const code = new Promise<number | "none">((resolve) => {
-      exit = resolve;
-      setTimeout(() => resolve("none"), ms);
-    });
+  function exitCode(): { exit: (code: number) => void; code: Promise<number> } {
+    const { promise: code, resolve: exit } = Promise.withResolvers<number>();
     return { exit, code };
   }
 
@@ -1250,7 +1244,7 @@ describe("main — a signal during startup", () => {
   };
 
   test("SIGTERM while the indexer loads stops the supervisor, opens no port and exits 0", async () => {
-    const { exit, code } = exitWithin(5_000);
+    const { exit, code } = exitCode();
     let supervisorStops = 0;
     let indexerStarted!: () => void;
     const loading = new Promise<void>((r) => {
@@ -1279,7 +1273,7 @@ describe("main — a signal during startup", () => {
   });
 
   test("an indexer that finishes loading during the stop is stopped too", async () => {
-    const { exit, code } = exitWithin(5_000);
+    const { exit, code } = exitCode();
     let finishLoading!: (idx: Indexer) => void;
     let indexerStarted!: () => void;
     const loading = new Promise<void>((r) => {
@@ -1309,13 +1303,13 @@ describe("main — a signal during startup", () => {
     );
     await loading;
     process.emit("SIGINT");
-    await Bun.sleep(1);
+    await nextMacrotask();
     finishLoading(
       fakeIndexer([], async () => {
         indexerStops++;
       }),
     );
-    await Bun.sleep(1);
+    await nextMacrotask();
     releaseSupervisor();
     expect(await code).toBe(0);
     expect(await result).toBeUndefined();
@@ -1323,7 +1317,7 @@ describe("main — a signal during startup", () => {
   });
 
   test("SIGTERM while the supervisor starts stops it once started and never starts the indexer", async () => {
-    const { exit, code } = exitWithin(5_000);
+    const { exit, code } = exitCode();
     let supervisorStops = 0;
     let indexerStarts = 0;
     let started!: () => void;
@@ -1363,14 +1357,14 @@ describe("main — a signal during startup", () => {
   test("SIGTERM while the supervisor is still starting ends its one-shots at once", async () => {
     const ob = createScriptedOb();
     ob.plan("sync-status", null, ["hang"]);
-    const { exit, code } = exitWithin(10_000);
+    const { exit, code } = exitCode();
     let release!: () => void;
     const held = new Promise<void>((r) => {
       release = r;
     });
     try {
       const result = main(
-        { ...startupEnv(), DATA_DIR: mkdtempSync(join(tmpdir(), "ob-server-data-")) },
+        { ...startupEnv(), DATA_DIR: tempDir("server-data") },
         exit,
         silentLogger(),
         refuseToServe,
@@ -1387,13 +1381,11 @@ describe("main — a signal during startup", () => {
         },
         async () => readyIndexer(),
       );
-      const deadline = Date.now() + 5_000;
-      while (ob.invocations().length === 0 && Date.now() < deadline) await Bun.sleep(10);
+      await waitFor(() => ob.invocations().length > 0, 5_000);
       const status = ob.invocations()[0];
       expect(status?.command).toBe("sync-status");
       process.emit("SIGTERM");
-      const stopBy = Date.now() + 2_000;
-      while (processAlive(status?.pid ?? 0) && Date.now() < stopBy) await Bun.sleep(10);
+      await waitFor(() => !processAlive(status?.pid ?? 0), 2_000);
       expect(processAlive(status?.pid ?? 0)).toBe(false);
       release();
       expect(await code).toBe(0);
@@ -1406,7 +1398,7 @@ describe("main — a signal during startup", () => {
   });
 
   test("a signal after the indexer has loaded but before the listener opens stops both", async () => {
-    const { exit, code } = exitWithin(5_000);
+    const { exit, code } = exitCode();
     let finishLoading!: (idx: Indexer) => void;
     let indexerStarted!: () => void;
     const loading = new Promise<void>((r) => {
@@ -1452,7 +1444,7 @@ describe("main — a signal during startup", () => {
   });
 
   test("a start that fails after the signal still exits 0", async () => {
-    const { exit, code } = exitWithin(5_000);
+    const { exit, code } = exitCode();
     let started!: () => void;
     const starting = new Promise<void>((r) => {
       started = r;
@@ -1533,14 +1525,14 @@ describe("main — startup cleanup waits for what it started", () => {
     );
     await loading;
     process.emit("SIGTERM");
-    await Bun.sleep(1);
+    await nextMacrotask();
     finishLoading(
       fakeIndexer([], async () => {
-        await Bun.sleep(50);
+        await simulatedLatency(50);
         storeClosed = true;
       }),
     );
-    await Bun.sleep(1);
+    await nextMacrotask();
     releaseSupervisor();
     expect(await exited).toBe(0);
     expect(storeClosed).toBe(true);
@@ -1593,9 +1585,9 @@ describe("main — startup cleanup failures still exit 0 after a signal", () => 
     );
     await loading;
     process.emit("SIGTERM");
-    await Bun.sleep(1);
+    await nextMacrotask();
     failLoading(new Error("model download failed"));
-    await Bun.sleep(1);
+    await nextMacrotask();
     releaseSupervisor();
     expect(await exited).toBe(0);
     expect(await result).toBeUndefined();
@@ -1703,10 +1695,10 @@ describe("main — what a cancelled startup leaves behind", () => {
     );
     await indexer.started;
     process.emit("SIGTERM");
-    await Bun.sleep(20);
+    await nextMacrotask();
     indexer.load(
       fakeIndexer([], async () => {
-        await Bun.sleep(50);
+        await simulatedLatency(50);
         stopSettled = true;
       }),
     );
@@ -1771,8 +1763,7 @@ describe("main — what a cancelled startup leaves behind", () => {
     await starting;
     const began = performance.now();
     process.emit("SIGTERM");
-    const settled = await Promise.race([code, Bun.sleep(2_000).then(() => "none" as const)]);
-    expect(settled).toBe(0);
+    expect(await code).toBe(0);
     expect(performance.now() - began).toBeLessThan(1_000);
     expect(await result).toBeUndefined();
     finishStart(
@@ -1780,7 +1771,7 @@ describe("main — what a cancelled startup leaves behind", () => {
         supervisorStops++;
       }),
     );
-    await Bun.sleep(5);
+    await waitFor(() => supervisorStops > 0);
     expect(supervisorStops).toBe(1);
     expect(indexerStarts).toBe(0);
   });
@@ -1814,11 +1805,10 @@ describe("main — what a cancelled startup leaves behind", () => {
       );
       await starting;
       process.emit("SIGTERM");
-      const settled = await Promise.race([code, Bun.sleep(2_000).then(() => "none" as const)]);
-      expect(settled).toBe(0);
+      expect(await code).toBe(0);
       await result;
       failStart(new AuthMissingError("token missing"));
-      await Bun.sleep(5);
+      await nextMacrotask();
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
@@ -1862,12 +1852,11 @@ describe("main — what a cancelled startup leaves behind", () => {
     await reached;
     const began = performance.now();
     process.emit("SIGTERM");
-    const settled = await Promise.race([code, Bun.sleep(3_000).then(() => "none" as const)]);
-    expect(settled).toBe(0);
+    expect(await code).toBe(0);
     expect(performance.now() - began).toBeLessThan(1_000);
     expect(await result).toBeUndefined();
     finishBootstrap();
-    await Bun.sleep(20);
+    await nextMacrotask();
     expect(sp.calls).toHaveLength(0);
   });
 
@@ -1895,7 +1884,7 @@ describe("main — what a cancelled startup leaves behind", () => {
     await starting;
     const began = performance.now();
     process.emit("SIGTERM");
-    await Bun.sleep(200);
+    await simulatedLatency(200);
     finishStart(fakeSupervisor([], () => new Promise<void>(() => undefined)));
     expect(await code).toBe(0);
     const elapsed = performance.now() - began;
@@ -1979,7 +1968,7 @@ describe("main — what a cancelled startup leaves behind", () => {
         indexerStops++;
       }),
     );
-    await Bun.sleep(5);
+    await waitFor(() => indexerStops > 0);
     expect(indexerStops).toBe(1);
   });
 
@@ -2003,7 +1992,7 @@ describe("main — what a cancelled startup leaves behind", () => {
       ]);
       expect(await code).toBe(0);
       indexer.fail(new Error("model download failed"));
-      await Bun.sleep(5);
+      await nextMacrotask();
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
@@ -2034,7 +2023,7 @@ describe("main — what a cancelled startup leaves behind", () => {
           throw new Error("store close failed");
         }),
       );
-      await Bun.sleep(5);
+      await nextMacrotask();
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);

@@ -8,6 +8,7 @@ import {
   ensureVaultSetup,
 } from "../../src/obsidian/setup.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
+import { nextMacrotask } from "../helpers/wait.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });
 
@@ -221,7 +222,7 @@ describe("ensureVaultSetup — a stop while sync-status drains its output", () =
       signal: ctrl.signal,
       drainMs: 200,
     });
-    await Bun.sleep(30);
+    await nextMacrotask();
     ctrl.abort();
     await setup;
     const msgs = lines.map((l) => (JSON.parse(l) as { msg: string }).msg);

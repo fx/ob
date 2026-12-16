@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { STARTUP_STOP_BUDGET_MS } from "../src/server.ts";
 import { createScriptedOb, processAlive } from "./helpers/scriptedOb.ts";
 import { tempDir } from "./helpers/tmp.ts";
+import { waitFor } from "./helpers/wait.ts";
 
 const SERVER_ENTRY = resolve(import.meta.dir, "..", "src", "server.ts");
 const DIM = 4;
@@ -185,16 +186,11 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
       await proc.exited;
     });
     await embedRequested;
-    const deadline = performance.now() + 10_000;
-    while (!ob.invocations().some((i) => i.command === "sync")) {
-      if (performance.now() > deadline) throw new Error("ob sync never started");
-      await Bun.sleep(20);
-    }
+    await waitFor(() => ob.invocations().some((i) => i.command === "sync"));
 
     const began = performance.now();
     proc.kill("SIGTERM");
-    const childrenGone = performance.now() + 3_000;
-    while (ob.pids().some(processAlive) && performance.now() < childrenGone) await Bun.sleep(20);
+    await waitFor(() => !ob.pids().some(processAlive), 3_000);
     expect(ob.pids().filter(processAlive)).toEqual([]);
     expect(proc.exitCode).toBeNull();
     await proc.exited;
