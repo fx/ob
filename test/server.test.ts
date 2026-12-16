@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import type { Config } from "../src/config/index.ts";
 import type { Indexer, IndexerStatus, SearchHit } from "../src/indexer/index.ts";
 import { type Logger, createLogger } from "../src/log.ts";
