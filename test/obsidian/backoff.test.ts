@@ -337,3 +337,28 @@ describe("runWithBackoff", () => {
     expect(lines.join("\n")).not.toMatch(/alpha|beta/);
   });
 });
+
+describe("runWithBackoff — a stop that coincides with exit 0", () => {
+  test("an attempt that exits 0 in the same tick as the stop signal is cancelled", async () => {
+    const ctrl = new AbortController();
+    const records: Record<string, unknown>[] = [];
+    const result = await runWithBackoff({
+      opName: "sync-setup",
+      vaultSlug: "v",
+      attempt: async () => {
+        ctrl.abort();
+        return 0;
+      },
+      backoff: { initialMs: 0, factor: 1, capMs: 0, maxAttempts: 3 },
+      sleep: async () => undefined,
+      logger: createLogger({
+        level: "trace",
+        write: (l) => records.push(JSON.parse(l) as Record<string, unknown>),
+      }),
+      signal: ctrl.signal,
+      secrets: [],
+    });
+    expect(result).toEqual({ ok: "cancelled" });
+    expect(records.map((r) => r.msg)).not.toContain("sync-setup succeeded");
+  });
+});

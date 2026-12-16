@@ -78,13 +78,13 @@ export async function runWithBackoff(args: RunWithBackoffArgs): Promise<RunWithB
       });
       code = -1;
     }
-    if (code === 0) {
-      logger.info(`${opName} succeeded`, { vault: vaultSlug, attempt: i });
-      return { ok: true };
-    }
     if (signal.aborted) {
       logger.info(`${opName} cancelled by stop signal`, { vault: vaultSlug, attempt: i });
       return { ok: "cancelled" };
+    }
+    if (code === 0) {
+      logger.info(`${opName} succeeded`, { vault: vaultSlug, attempt: i });
+      return { ok: true };
     }
     lastExit = code;
     logger.warn(`${opName} failed`, { vault: vaultSlug, attempt: i, exitCode: code });

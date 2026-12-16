@@ -4,6 +4,7 @@ import {
   NEVER_ABORTED,
   ONE_SHOT_KILL_GRACE_MS,
   ONE_SHOT_TIMEOUT_MS,
+  STOPPED_EXIT,
   TIMED_OUT_EXIT,
   runOneShot,
 } from "../../src/obsidian/oneshot.ts";
@@ -46,6 +47,7 @@ describe("runOneShot", () => {
     expect(ONE_SHOT_TIMEOUT_MS).toBe(120_000);
     expect(ONE_SHOT_KILL_GRACE_MS).toBe(5_000);
     expect(NEVER_ABORTED.aborted).toBe(false);
+    expect(STOPPED_EXIT).toBe(143);
   });
 
   test("returns the exit code and forwards output with the command", async () => {
@@ -116,7 +118,7 @@ describe("runOneShot", () => {
     );
     await Bun.sleep(1);
     ctrl.abort();
-    expect(await run).toBe(137);
+    expect(await run).toBe(STOPPED_EXIT);
     expect(child.signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
@@ -161,5 +163,47 @@ describe("runOneShot", () => {
       { spawner: sp, logger },
     );
     expect(records.find((r) => r.msg === "ob output")?.line).toBe("bad password [redacted]");
+  });
+});
+
+describe("runOneShot — a stop that coincides with exit 0", () => {
+  test("a run that exits 0 on the stop signal is reported as stopped, not as success", async () => {
+    const { logger } = captureLog();
+    const sp = createFakeSpawner();
+    let exit!: (code: number) => void;
+    sp.enqueue({
+      exitWhen: new Promise<number>((r) => {
+        exit = r;
+      }),
+      onKill: () => exit(0),
+    });
+    const ctrl = new AbortController();
+    const run = runOneShot(
+      { vault: "v", args: ["sync-setup"], secrets: [] },
+      { spawner: sp, logger, signal: ctrl.signal, drainMs: 5 },
+    );
+    await Bun.sleep(1);
+    ctrl.abort();
+    expect(await run).toBe(STOPPED_EXIT);
+  });
+
+  test("an exit 0 in the same tick as the stop signal is reported as stopped", async () => {
+    const { logger } = captureLog();
+    const sp = createFakeSpawner();
+    let exit!: (code: number) => void;
+    sp.enqueue({
+      exitWhen: new Promise<number>((r) => {
+        exit = r;
+      }),
+    });
+    const ctrl = new AbortController();
+    const run = runOneShot(
+      { vault: "v", args: ["sync-status"], secrets: [] },
+      { spawner: sp, logger, signal: ctrl.signal, drainMs: 5 },
+    );
+    await Bun.sleep(1);
+    exit(0);
+    ctrl.abort();
+    expect(await run).toBe(STOPPED_EXIT);
   });
 });

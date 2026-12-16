@@ -22,6 +22,8 @@ if [ -f "$plan_file" ]; then
       args-out) printf '%s\n' "$*" ;;
       exit=*) exit "${step#exit=}" ;;
       ignore-term) trap '' TERM ;;
+      term-exit=*) trap "exit ${step#term-exit=}" TERM ;;
+      idle) while :; do sleep 0.05; done ;;
       hang) exec sleep 3600 ;;
       grandchild)
         sleep 3600 &

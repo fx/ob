@@ -6,6 +6,7 @@ import type { Spawner } from "./spawn.ts";
 export const ONE_SHOT_TIMEOUT_MS = 120_000;
 export const ONE_SHOT_KILL_GRACE_MS = 5_000;
 export const TIMED_OUT_EXIT = 124;
+export const STOPPED_EXIT = 143;
 
 export const NEVER_ABORTED: AbortSignal = new AbortController().signal;
 
@@ -62,6 +63,7 @@ export async function runOneShot(run: OneShotRun, deps: OneShotDeps): Promise<nu
 
   try {
     const code = await handle.exited;
+    if (signal.aborted) return STOPPED_EXIT;
     return timedOut ? TIMED_OUT_EXIT : code;
   } finally {
     clearTimeout(limitTimer);

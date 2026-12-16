@@ -142,6 +142,30 @@ describe("one-shot commands against a scripted ob", () => {
   }, 15_000);
 });
 
+describe("a one-shot that exits 0 on the stop signal", () => {
+  for (const command of ["sync-status", "sync-setup"]) {
+    test(`${command} ended by stop is cancelled, not a success`, async () => {
+      const ob = scripted();
+      if (command === "sync-setup") ob.plan("sync-status", null, ["exit=1"]);
+      ob.plan(command, null, ["term-exit=0", "idle"]);
+      const log = capture();
+      const sup = await start(config(["v"]), ob, {}, log);
+      await waitUntil(
+        () => ob.invocations().some((i) => i.command === command),
+        `${command} running`,
+      );
+      await Bun.sleep(100);
+      await sup.stop();
+      const msgs = log.records().map((r) => r.msg);
+      expect(msgs).not.toContain("vault already configured");
+      expect(msgs).not.toContain("sync-setup succeeded");
+      expect(msgs).not.toContain("ob sync started");
+      if (command === "sync-setup") expect(msgs).toContain("sync-setup cancelled by stop signal");
+      expect(ob.invocations().map((i) => i.command)).not.toContain("sync");
+    });
+  }
+});
+
 describe("the continuous child against a scripted ob", () => {
   test("a SIGKILL while the lock is held costs one failure and keeps /healthz at 200", async () => {
     const ob = scripted();
