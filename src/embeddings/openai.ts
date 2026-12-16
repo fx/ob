@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { type Embedder, EmbedderError } from "./index.ts";
+import { EmbedderError } from "../errors.ts";
+import type { Embedder } from "./index.ts";
 
 export const OPENAI_BATCH_LIMIT = 96;
 

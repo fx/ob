@@ -70,3 +70,46 @@ test("list input validation is adapter-specific", async () => {
   expect(code(mcp.body)).toBe("invalid_input");
   expect(code(rest.body)).toBe("invalid_query");
 });
+
+test("a cursor no page produced is invalid_query on REST and MCP, and -32602 on resources/list", async () => {
+  const fx = await makeParityFixture({ label: "p-ls-cursor" });
+  cleanup.push(fx.stop);
+  writeFileSync(join(fx.vaultRoot, "a.md"), "# a");
+  writeFileSync(join(fx.vaultRoot, "b.md"), "# b");
+  const first = await callRestJson(fx, "GET", "/v1/vaults/v/paths?limit=1&type=file");
+  const real = (first.body as { nextCursor: string }).nextCursor;
+  const tag = real.slice(real.indexOf("."));
+  const forgedPath = `${Buffer.from("z-never-existed.md").toString("base64url")}${tag}`;
+  const cases: [string, Record<string, unknown>, string][] = [
+    ["not-a-cursor", {}, ""],
+    [Buffer.from("z-never-existed.md").toString("base64"), {}, ""],
+    [forgedPath, { type: "file" }, "&type=file"],
+    [real, {}, ""],
+    [real, { type: "folder" }, "&type=folder"],
+    [real, { type: "file", recursive: false }, "&type=file&recursive=false"],
+    [real, { type: "file", prefix: "a" }, "&type=file&prefix=a"],
+  ];
+  for (const [cursor, args, query] of cases) {
+    const rest = await callRestJson(
+      fx,
+      "GET",
+      `/v1/vaults/v/paths?cursor=${encodeURIComponent(cursor)}${query}`,
+    );
+    const mcp = await callMcp(fx, "list", { vault: "v", cursor, ...args });
+    expect(rest.status).toBe(400);
+    expect(code(rest.body)).toBe("invalid_query");
+    expect(mcp.isError).toBe(true);
+    expect(code(mcp.body)).toBe("invalid_query");
+  }
+  const resumed = await callMcp(fx, "list", { vault: "v", type: "file", cursor: real });
+  expect((resumed.body as { items: { path: string }[] }).items.map((i) => i.path)).toEqual([
+    "b.md",
+  ]);
+  for (const forged of [real, Buffer.from("v\0", "utf8").toString("base64")]) {
+    const failed = await fx.resources.list(forged).then(
+      () => null,
+      (e: unknown) => e as { code: number; message: string },
+    );
+    expect(failed?.code).toBe(-32602);
+  }
+});

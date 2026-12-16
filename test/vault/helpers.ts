@@ -5,6 +5,8 @@ import type { SearchHit, TagListing, TagListingOptions } from "../../src/indexer
 import { isIndexablePath } from "../../src/indexer/scanner.ts";
 import type { LogFields, Logger } from "../../src/log.ts";
 import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
+import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
+import { type ScanHooks, type WorkerMessage, scan } from "../../src/vault/grepWorker.ts";
 import { type GuardContext, guardContext } from "../../src/vault/guarded.ts";
 
 export interface FakeIndexerCalls {
@@ -194,4 +196,42 @@ export function guardAt(root: string, hooks?: PathOpHooks): GuardContext {
     ...(hooks !== undefined ? { hooks } : {}),
   };
   return guardContext(deps, "g");
+}
+
+export function permissionDenied(path: string, syscall = "open"): NodeJS.ErrnoException {
+  return Object.assign(new Error(`EACCES: permission denied, ${syscall} '${path}'`), {
+    code: "EACCES",
+    errno: -13,
+    syscall,
+    path,
+  });
+}
+
+export function inProcessGrep(hooks: ScanHooks): () => GrepWorkerHandle {
+  return () => {
+    let deliver = (_m: WorkerMessage): void => {};
+    let exit = (): void => {};
+    let stopped = false;
+    return {
+      exited: new Promise<void>((r) => {
+        exit = r;
+      }),
+      onMessage: (cb) => {
+        deliver = cb;
+      },
+      onError: () => {},
+      terminate: () => {
+        stopped = true;
+        exit();
+      },
+      start: (params) => {
+        const post = (m: WorkerMessage): void => {
+          if (!stopped) deliver(m);
+        };
+        scan(params, post, hooks).catch((e: unknown) => {
+          post({ type: "error", message: (e as Error).message });
+        });
+      },
+    };
+  };
 }

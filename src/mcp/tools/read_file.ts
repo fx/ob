@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PdfExtractionError } from "../../errors.ts";
 import { parseNote } from "../../frontmatter.ts";
 import {
   detectContentType,
@@ -7,7 +8,7 @@ import {
   isTextMimeType,
 } from "../../vault/contentType.ts";
 import { type VaultServiceDeps, readFile } from "../../vault/files.ts";
-import { PdfExtractionError, extractPdfMarkdown } from "../../vault/pdfText.ts";
+import { extractPdfMarkdown } from "../../vault/pdfText.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 const Input = z

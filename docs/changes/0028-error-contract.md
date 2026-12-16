@@ -5,7 +5,7 @@
 Make every error response follow the spec: one status per code checked by the compiler, no internal text or absolute path in any body, `requestId` on every 5xx, body limits answered in the envelope, and one unreadable file no longer failing a whole listing.
 
 **Spec:** [REST API](../specs/rest-api/), [MCP Server](../specs/mcp-server/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0027
 
 ## Motivation
@@ -65,13 +65,13 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Implement the table, the fixed messages, `requestId` on 502, `payload_too_large`, `logPath`, and skipping unreadable entries.
-  - [ ] Query input: an invented `cursor` is `invalid_query`; `limit` is parsed by one schema on `/paths` and `/tags`; search with an empty `filter.pathPrefix` works in a scoped session as it does unscoped.
-  - [ ] Contract test over both adapters: every operation against a folder, a file used as a parent, a missing path, a 300-byte name, an unreadable file and an unreadable folder. No client mistake gives a 5xx, and no body contains the data directory or the scope prefix. Permission cases are skipped for uid 0 only.
-  - [ ] Provider error bodies: a marker string in a mocked 400 and 500 from the embedding provider reaches the log and no client.
-  - [ ] Limits: one byte over on REST, with and without `Content-Length`, and on MCP. On REST also a body declared larger than the runtime's default limit, with and without `Content-Length`, gets the envelope.
-  - [ ] Listing, grep and `resources/list` with one unreadable file return everything else; a move in that vault still fails before it publishes.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Implement the table, the fixed messages, `requestId` on 502, `payload_too_large`, `logPath`, and skipping unreadable entries.
+  - [x] Query input: an invented `cursor` is `invalid_query`; `limit` is parsed by one schema on `/paths` and `/tags`; search with an empty `filter.pathPrefix` works in a scoped session as it does unscoped.
+  - [x] Contract test over both adapters: every operation against a folder, a file used as a parent, a missing path, a 300-byte name, an unreadable file and an unreadable folder. No client mistake gives a 5xx, and no body contains the data directory or the scope prefix. Permission cases are skipped for uid 0 only.
+  - [x] Provider error bodies: a marker string in a mocked 400 and 500 from the embedding provider reaches the log and no client.
+  - [x] Limits: one byte over on REST, with and without `Content-Length`, and on MCP. On REST also a body declared larger than the runtime's default limit, with and without `Content-Length`, gets the envelope.
+  - [x] Listing, grep and `resources/list` with one unreadable file return everything else; a move in that vault still fails before it publishes.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## Open Questions
 

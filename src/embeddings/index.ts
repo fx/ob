@@ -1,18 +1,11 @@
 import type { Config } from "../config/index.ts";
+import { EmbedderError } from "../errors.ts";
 import { type OpenAIDeps, buildOpenAIEmbedder } from "./openai.ts";
 import { type TransformersDeps, buildTransformersEmbedder } from "./transformers.ts";
 
 export interface Embedder {
   readonly dim: number;
   embed(texts: string[], signal?: AbortSignal): Promise<Float32Array[]>;
-}
-
-export class EmbedderError extends Error {
-  readonly code = "embedder_failed" as const;
-  constructor(message: string) {
-    super(message);
-    this.name = "EmbedderError";
-  }
 }
 
 export interface BuildEmbedderDeps {

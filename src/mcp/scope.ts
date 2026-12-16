@@ -8,9 +8,10 @@ import type {
   TagListingOptions,
 } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
+import type { VaultStatus } from "../obsidian/index.ts";
 import { type VaultPath, assertNotSymlinkEscape, vaultPath } from "../vault/path.ts";
 import type { StatusDeps } from "../vault/status.ts";
-import { mapErrorToMcpResult } from "./errors.ts";
+import { mapErrorToMcpResult, resourceFailure } from "./errors.ts";
 import type { McpRoutesDeps } from "./index.ts";
 import { URI_SCHEME, notFound } from "./resources.ts";
 import type { ResourceHandler } from "./resources.ts";
@@ -102,7 +103,7 @@ export function guardToolDefinition(
       try {
         await check();
       } catch (e) {
-        return mapErrorToMcpResult(e);
+        return mapErrorToMcpResult(e, extra?.logger, { tool: tool.name });
       }
       return tool.call(raw, extra);
     },
@@ -112,13 +113,14 @@ export function guardToolDefinition(
 export function guardResourceHandler(
   handler: ResourceHandler,
   check: () => Promise<void>,
+  logger?: Logger,
 ): ResourceHandler {
   const guard = async (uri: string): Promise<void> => {
     try {
       await check();
     } catch (e) {
       if (e instanceof InvalidPathError) throw notFound(uri);
-      throw e;
+      throw resourceFailure(e, logger, { check: "scope root" });
     }
   };
   return {
@@ -135,7 +137,8 @@ export function guardResourceHandler(
 
 function withScopedFilter(opts: SearchOptions | undefined, scope: McpScope): SearchOptions {
   const base = opts ?? {};
-  const caller = base.filter?.pathPrefix;
+  const raw = base.filter?.pathPrefix;
+  const caller = raw === "" ? undefined : raw;
   if (caller !== undefined) assertSafeRelativePath(caller);
   if (scope.prefix === "") return base;
   const pathPrefix = caller === undefined ? `${scope.prefix}/` : `${scope.prefix}/${caller}`;
@@ -202,11 +205,22 @@ export function scopeDeps(deps: McpRoutesDeps, scope: McpScope): McpRoutesDeps {
   };
 }
 
+function withoutLogPath(status: VaultStatus): VaultStatus {
+  return { ...status, watchdog: { ...status.watchdog, logPath: null } };
+}
+
 export function scopeStatusDeps(deps: StatusDeps, scope: McpScope): StatusDeps {
   return {
     supervisor: {
-      list: () => deps.supervisor.list().filter((s) => s.slug === scope.slug),
-      get: (s) => (s === scope.slug ? deps.supervisor.get(s) : null),
+      list: () =>
+        deps.supervisor
+          .list()
+          .filter((s) => s.slug === scope.slug)
+          .map(withoutLogPath),
+      get: (s) => {
+        const status = s === scope.slug ? deps.supervisor.get(s) : null;
+        return status === null ? null : withoutLogPath(status);
+      },
       stop: () => deps.supervisor.stop(),
     },
     indexer: {

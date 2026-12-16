@@ -1,4 +1,5 @@
-import { type Embedder, EmbedderError } from "./index.ts";
+import { EmbedderError } from "../errors.ts";
+import type { Embedder } from "./index.ts";
 
 function hash32(s: string): number {
   let h = 5381;

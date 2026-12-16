@@ -1,4 +1,4 @@
-import { promises as fs, type Dirent } from "node:fs";
+import { constants, promises as fs, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   AlreadyExistsError,
@@ -7,6 +7,7 @@ import {
   InvalidPathError,
 } from "../errors.ts";
 import { detectContentType } from "./contentType.ts";
+import { type CursorContext, openCursor, sealCursor } from "./cursor.ts";
 import {
   type LinkScope,
   type PathOpHooks,
@@ -79,40 +80,77 @@ function isGone(e: unknown): boolean {
 
 export type WalkHooks = Pick<PathOpHooks, "beforeReadDir"> & {
   readonly onSkip?: (rel: string) => void;
-  readonly onReadError?: (rel: string, error: unknown) => void;
+  readonly onReadError: (rel: string, error: unknown) => void;
 };
+
+export function isUnreadable(error: unknown): boolean {
+  return typeof (error as NodeJS.ErrnoException | null)?.syscall === "string";
+}
+
+export function warnUnreadable(
+  deps: VaultServiceDeps,
+  slug: string,
+): (rel: string, error: unknown) => void {
+  return (rel, error) => {
+    if (error instanceof InvalidPathError) return;
+    if (!isUnreadable(error)) throw error;
+    deps.logger?.warn("skipped an entry that could not be read", {
+      vault: slug,
+      path: rel,
+      error: (error as Error).message,
+    });
+  };
+}
 
 export type WalkEntry =
   | { readonly type: "file"; readonly rel: VaultPath }
-  | { readonly type: "folder"; readonly rel: VaultPath; readonly mtimeMs: number };
+  | {
+      readonly type: "folder";
+      readonly rel: VaultPath;
+      readonly mtimeMs: number;
+      readonly dev: number;
+      readonly ino: number;
+      readonly descended: boolean;
+    };
 
 export { comparePaths } from "./order.ts";
 
-export function decodeCursor(cursor: string | undefined): string | undefined {
-  if (cursor === undefined || cursor === "") return undefined;
-  return Buffer.from(cursor, "base64").toString("utf8");
-}
-
-export function encodeCursor(path: string): string {
-  return Buffer.from(path, "utf8").toString("base64");
+function listingContext(
+  deps: VaultServiceDeps,
+  slug: string,
+  opts: ListPathsOptions,
+): CursorContext {
+  const shape = [
+    "paths",
+    slug,
+    linkScopeOf(deps, slug).prefix,
+    opts.prefix ?? "",
+    opts.type ?? "",
+    opts.recursive === false ? "flat" : "recursive",
+  ];
+  return () => shape;
 }
 
 export async function* walkVaultEntries(
   g: GuardContext,
-  sub = "",
-  descend: (rel: string) => boolean = () => true,
-  hooks: WalkHooks = {},
+  sub: string,
+  descend: ((rel: string) => boolean) | undefined,
+  hooks: WalkHooks,
 ): AsyncIterable<WalkEntry> {
   if (!(await scopeRootContained(g, hooks))) return;
   if (sub !== "" && (await containedDirectory(g, sub, hooks)) === null) return;
   const entries = await readDirChecked(g.base, sub, hooks);
-  if (entries !== null) yield* walkEntries(g, sub, entries, descend, hooks);
+  if (entries !== null) yield* walkEntries(g, sub, entries, descend ?? descendAll, hooks);
+}
+
+function descendAll(): boolean {
+  return true;
 }
 
 async function scopeRootContained(g: GuardContext, hooks: WalkHooks): Promise<boolean> {
   if (resolve(g.base) === resolve(g.root)) return true;
   const check = await checkContainedDirectory(g.base, g.root, g.base);
-  if (check.kind === "error") hooks.onReadError?.("", check.error);
+  if (check.kind === "error") hooks.onReadError("", check.error);
   return check.kind === "dir";
 }
 
@@ -123,7 +161,7 @@ async function containedDirectory(
 ): Promise<import("node:fs").Stats | null> {
   const check = await checkContainedDirectory(join(g.base, rel), g.root, g.base);
   if (check.kind === "dir") return check.stat;
-  if (check.kind === "error") hooks.onReadError?.(rel, check.error);
+  if (check.kind === "error") hooks.onReadError(rel, check.error);
   return null;
 }
 
@@ -131,11 +169,12 @@ async function readDirChecked(
   root: string,
   sub: string,
   hooks: WalkHooks,
+  before?: () => Promise<void>,
 ): Promise<Dirent[] | null> {
   try {
+    await before?.();
     return await readDirSorted(root, sub);
   } catch (e) {
-    if (hooks.onReadError === undefined) throw e;
     hooks.onReadError(sub, e);
     return null;
   }
@@ -168,15 +207,26 @@ async function* walkEntries(
     if (ent.isDirectory()) {
       const st = await containedDirectory(g, rel, hooks);
       if (st === null) continue;
-      const folder: WalkEntry = { type: "folder", rel, mtimeMs: st.mtimeMs };
       if (!descend(rel)) {
-        yield folder;
+        yield {
+          type: "folder",
+          rel,
+          mtimeMs: st.mtimeMs,
+          dev: st.dev,
+          ino: st.ino,
+          descended: false,
+        };
         continue;
       }
-      await hooks.beforeReadDir?.(rel);
-      const children = await readDirChecked(g.base, rel, hooks);
+      const before = hooks.beforeReadDir;
+      const children = await readDirChecked(
+        g.base,
+        rel,
+        hooks,
+        before === undefined ? undefined : () => before(rel),
+      );
       if (children === null) continue;
-      yield folder;
+      yield { type: "folder", rel, mtimeMs: st.mtimeMs, dev: st.dev, ino: st.ino, descended: true };
       yield* walkEntries(g, rel, children, descend, hooks);
     } else if (ent.isFile()) {
       yield { type: "file", rel };
@@ -188,15 +238,20 @@ async function readEntry(
   deps: VaultServiceDeps,
   g: GuardContext,
   ent: WalkEntry,
+  onReadError: (rel: string, error: unknown) => void,
 ): Promise<PathEntry | null> {
-  if (ent.type === "folder") return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
-  await deps.hooks?.beforeListRead?.(ent.rel);
+  if (ent.type === "folder") {
+    if (!ent.descended && !(await folderListable(deps, g, ent, onReadError))) return null;
+    return { type: "folder", path: ent.rel, mtimeMs: ent.mtimeMs };
+  }
   let read: Awaited<ReturnType<typeof guardedRead>>;
   try {
+    await deps.hooks?.beforeListRead?.(ent.rel);
     read = await guardedRead(g, ent.rel);
   } catch (e) {
     if (e instanceof DocNotFoundError || e instanceof InvalidPathError) return null;
-    throw e;
+    onReadError(ent.rel, e);
+    return null;
   }
   return {
     type: "file",
@@ -208,6 +263,42 @@ async function readEntry(
   };
 }
 
+const DIR_FLAGS =
+  constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+async function folderListable(
+  deps: VaultServiceDeps,
+  g: GuardContext,
+  ent: Extract<WalkEntry, { type: "folder" }>,
+  onReadError: (rel: string, error: unknown) => void,
+): Promise<boolean> {
+  const abs = safeJoin(g.base, ent.rel);
+  const before = deps.hooks?.beforeReadDir;
+  const opening: GuardContext = {
+    ...g,
+    afterCheck: before === undefined ? undefined : () => before(ent.rel),
+  };
+  try {
+    const handle = await guarded(opening, "list.openDir", [abs], () => fs.open(abs, DIR_FLAGS));
+    try {
+      await deps.hooks?.afterOpenDir?.(ent.rel);
+      const st = await handle.stat();
+      return st.isDirectory() && st.dev === ent.dev && st.ino === ent.ino;
+    } finally {
+      await handle.close();
+    }
+  } catch (e) {
+    if (isGone(e) || e instanceof InvalidPathError || isNotReached(e)) return false;
+    onReadError(ent.rel, e);
+    return false;
+  }
+}
+
+function isNotReached(e: unknown): boolean {
+  const code = (e as NodeJS.ErrnoException | null)?.code;
+  return code === "ELOOP" || code === "ENOTDIR";
+}
+
 export async function listPaths(
   deps: VaultServiceDeps,
   slug: string,
@@ -215,7 +306,9 @@ export async function listPaths(
 ): Promise<ListPathsResult> {
   const g = guardContext(deps, slug);
   const limit = Math.min(opts.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
-  const cursor = decodeCursor(opts.cursor);
+  const context = listingContext(deps, slug, opts);
+  const cursor =
+    opts.cursor === undefined || opts.cursor === "" ? undefined : openCursor(context, opts.cursor);
   const prefix = opts.prefix ?? "";
   const recursive = opts.recursive ?? true;
   const base = prefix.slice(0, prefix.lastIndexOf("/") + 1);
@@ -229,16 +322,22 @@ export async function listPaths(
     return cursor === undefined || comparePaths(dir, cursor) >= 0 || cursor.startsWith(d);
   };
 
+  const onReadError = warnUnreadable(deps, slug);
+  const hooks = walkHooks(deps, onReadError);
   const items: PathEntry[] = [];
-  for await (const ent of walkVaultEntries(g, "", descend, deps.hooks)) {
+  for await (const ent of walkVaultEntries(g, "", descend, hooks)) {
     if (cursor !== undefined && comparePaths(ent.rel, cursor) <= 0) continue;
     if (!matches(ent.rel)) continue;
     if (opts.type !== undefined && ent.type !== opts.type) continue;
+    const item = await readEntry(deps, g, ent, onReadError);
+    if (item === null) continue;
     if (items.length >= limit) {
-      return { items, nextCursor: encodeCursor((items[items.length - 1] as PathEntry).path) };
+      return {
+        items,
+        nextCursor: sealCursor(context, (items[items.length - 1] as PathEntry).path),
+      };
     }
-    const item = await readEntry(deps, g, ent);
-    if (item !== null) items.push(item);
+    items.push(item);
   }
   return { items, nextCursor: null };
 }
@@ -351,13 +450,20 @@ export async function lstatOrNull(abs: string): Promise<import("node:fs").Stats 
   }
 }
 
+export function walkHooks(
+  deps: VaultServiceDeps,
+  onReadError: (rel: string, error: unknown) => void,
+): WalkHooks {
+  const beforeReadDir = deps.hooks?.beforeReadDir;
+  return { onReadError, ...(beforeReadDir !== undefined && { beforeReadDir }) };
+}
+
 export async function listFiles(
   g: GuardContext,
-  sub = "",
-  onReadError?: (rel: string, error: unknown) => void,
+  sub: string,
+  hooks: WalkHooks,
 ): Promise<VaultPath[]> {
   const out: VaultPath[] = [];
-  const hooks: WalkHooks = onReadError === undefined ? {} : { onReadError };
   for await (const ent of walkVaultEntries(g, sub, undefined, hooks)) {
     if (ent.type === "file") out.push(ent.rel);
   }
@@ -459,7 +565,9 @@ export async function movePath(
           completion = dstSt.dev === sst.dev && dstSt.ino === sst.ino;
         }
         const overwritten = dstSt !== null && !completion;
-        const before = updateLinks ? await listFiles(vaultWide(g), "", failListing) : null;
+        const before = updateLinks
+          ? await listFiles(vaultWide(g), "", walkHooks(deps, failListing))
+          : null;
         await publishWithParents(g, dstAbs, dst, async () => {
           if (completion) return removeSourceIfSame(g, srcAbs, dstAbs);
           if (type === "folder" || overwritten || opts.overwrite === true) {
@@ -495,7 +603,7 @@ export async function movePath(
         const pairs: [VaultPath, VaultPath][] =
           type === "file"
             ? [[src, dst]]
-            : (await listFiles(g, dst, skipUnlisted)).map((p) => [
+            : (await listFiles(g, dst, walkHooks(deps, skipUnlisted))).map((p) => [
                 vaultPath(`${src}${p.slice(dst.length)}`),
                 p,
               ]);
@@ -504,7 +612,9 @@ export async function movePath(
         if (type === "file") dropsOk = await dropUnlessIndexable(deps, slug, src);
         if (overwritten) dropsOk = (await tryDrop(deps, slug, dst)) && dropsOk;
         const listedBefore = unlisted;
-        const after = updateLinks ? await listFiles(vaultWide(g), "", skipUnlisted) : null;
+        const after = updateLinks
+          ? await listFiles(vaultWide(g), "", walkHooks(deps, skipUnlisted))
+          : null;
         const afterComplete = unlisted === listedBefore;
         return { type, overwritten, pairs, before, after, dropsOk, pairsComplete, afterComplete };
       },

@@ -190,12 +190,15 @@ export async function grep(
     }
     let handle: GrepWorkerHandle;
     try {
-      handle = (rt.spawn ?? spawnGrepWorker)();
+      handle = (rt.spawn ?? deps.spawnGrepWorker ?? spawnGrepWorker)();
     } catch (e) {
       release();
       throw e;
     }
-    return await run(handle, params, stop.signal, release);
+    const warn = (path: string): void => {
+      deps.logger?.warn("grep skipped an entry that could not be read", { vault: slug, path });
+    };
+    return await run(handle, params, stop.signal, release, warn);
   } finally {
     cancelTimer();
     unsubscribe();
@@ -207,6 +210,7 @@ function run(
   params: ScanParams,
   stop: AbortSignal,
   release: () => void,
+  warn: (path: string) => void,
 ): Promise<GrepResult> {
   void handle.exited.then(release);
   const matches: GrepMatch[] = [];
@@ -229,6 +233,7 @@ function run(
         return;
       }
       matches.push(...m.matches);
+      for (const path of m.unreadable ?? []) warn(path);
       filesScanned = m.filesScanned;
       filesSkipped = m.filesSkipped;
       const done = m.done;

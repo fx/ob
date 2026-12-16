@@ -12,7 +12,8 @@ import { type ResourceHandler, buildResourceHandler } from "../../src/mcp/resour
 import { type ToolRegistry, buildMcpServer } from "../../src/mcp/server.ts";
 import type { ToolDefinition } from "../../src/mcp/tool.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
-import type { VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
+import type { PathOpHooks, VaultDescriptor, VaultServiceDeps } from "../../src/vault/files.ts";
+import type { GrepWorkerHandle } from "../../src/vault/grep.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -50,6 +51,9 @@ export interface McpFixtureOptions {
   readonly label?: string;
   readonly slugs?: readonly string[];
   readonly clock?: () => number;
+  readonly hooks?: PathOpHooks;
+  readonly logger?: Logger;
+  readonly spawnGrepWorker?: () => GrepWorkerHandle;
 }
 
 export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpFixture> {
@@ -96,24 +100,33 @@ export async function makeMcpFixture(opts: McpFixtureOptions = {}): Promise<McpF
     ),
   );
 
+  const logger = opts.logger ?? silent();
   const app = buildHttpApp({
     supervisor,
     indexer,
     config: cfg,
-    logger: silent(),
+    logger,
     ...(opts.clock !== undefined && { clock: opts.clock }),
+    ...(opts.hooks !== undefined && { hooks: opts.hooks }),
+    ...(opts.spawnGrepWorker !== undefined && { spawnGrepWorker: opts.spawnGrepWorker }),
   });
 
   const lookup = (s: string): VaultDescriptor | null => {
     if (!slugs.includes(s)) return null;
     return { slug: s, name: s, root: join(dataDir, "vaults", s) };
   };
-  const serviceDeps: VaultServiceDeps = { vault: lookup, indexer, logger: silent() };
+  const serviceDeps: VaultServiceDeps = {
+    vault: lookup,
+    indexer,
+    logger,
+    ...(opts.hooks !== undefined && { hooks: opts.hooks }),
+    ...(opts.spawnGrepWorker !== undefined && { spawnGrepWorker: opts.spawnGrepWorker }),
+  };
   const registry = buildToolRegistry({
     ...serviceDeps,
     supervisor,
     indexer,
-    logger: silent(),
+    logger,
   });
   const resources = buildResourceHandler(serviceDeps, () => slugs);
 

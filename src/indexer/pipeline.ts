@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { type Embedder, EmbedderError } from "../embeddings/index.ts";
+import type { Embedder } from "../embeddings/index.ts";
+import { EmbedderError } from "../errors.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
 import {

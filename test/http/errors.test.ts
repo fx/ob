@@ -1,20 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { EmbedderError } from "../../src/embeddings/index.ts";
 import {
   AlreadyExistsError,
   DocNotFoundError,
+  ERROR_CODES,
+  EmbedderError,
   FolderNotEmptyError,
   InvalidBodyError,
   InvalidInputError,
   InvalidPathError,
   InvalidQueryError,
+  OBError,
   PatchAmbiguousError,
   PatchNoMatchError,
+  PayloadTooLargeError,
+  PdfExtractionError,
   UnsupportedMediaTypeError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
-import { mapErrorToHttp } from "../../src/http/errors.ts";
-import { PdfExtractionError } from "../../src/vault/pdfText.ts";
+import { HTTP_STATUS, mapErrorToHttp } from "../../src/http/errors.ts";
 
 describe("mapErrorToHttp", () => {
   test("VaultNotFoundError → 404 vault_not_found", () => {
@@ -84,10 +87,29 @@ describe("mapErrorToHttp", () => {
     expect(env.body.error.details).toEqual({ path: "notes/b.md" });
   });
 
-  test("EmbedderError → 502 embedder_failed", () => {
-    const env = mapErrorToHttp(new EmbedderError("provider down"));
+  test("EmbedderError → 502 embedder_failed with requestId and a fixed message", () => {
+    const logged: Record<string, unknown>[] = [];
+    const logger = { error: (_m: string, f?: Record<string, unknown>) => logged.push(f ?? {}) };
+    const env = mapErrorToHttp(new EmbedderError("provider down: SECRET"), "rid-1", logger);
     expect(env.status).toBe(502);
-    expect(env.body.error.code).toBe("embedder_failed");
+    expect(env.body.error).toEqual({
+      code: "embedder_failed",
+      message: "the embedding provider failed",
+      details: { requestId: "rid-1" },
+    });
+    expect(logged).toEqual([
+      { requestId: "rid-1", code: "embedder_failed", error: "provider down: SECRET" },
+    ]);
+  });
+
+  test("PayloadTooLargeError → 413 payload_too_large with the limit", () => {
+    const env = mapErrorToHttp(new PayloadTooLargeError(10));
+    expect(env.status).toBe(413);
+    expect(env.body.error).toEqual({
+      code: "payload_too_large",
+      message: "request body exceeds 10 bytes",
+      details: { limit: 10 },
+    });
   });
 
   test("PdfExtractionError → 422 extraction_failed", () => {
@@ -109,5 +131,42 @@ describe("mapErrorToHttp", () => {
     expect(env.status).toBe(500);
     expect(env.body.error.code).toBe("internal");
     expect(env.body.error.details).toBeUndefined();
+  });
+});
+
+describe("HTTP_STATUS", () => {
+  test("gives every code in the closed set exactly one status, as the spec's table does", () => {
+    expect(Object.keys(HTTP_STATUS).sort()).toEqual([...ERROR_CODES].sort());
+    expect(HTTP_STATUS).toEqual({
+      invalid_input: 400,
+      invalid_path: 400,
+      invalid_body: 400,
+      invalid_query: 400,
+      vault_not_found: 404,
+      not_found: 404,
+      patch_no_match: 409,
+      patch_ambiguous: 409,
+      folder_not_empty: 409,
+      already_exists: 409,
+      payload_too_large: 413,
+      unsupported_media_type: 415,
+      extraction_failed: 422,
+      internal: 500,
+      embedder_failed: 502,
+    });
+  });
+
+  test("an OBError with the internal code keeps its text out of the response", () => {
+    const env = mapErrorToHttp(new OBError("/data/vaults/v/x.md"), "rid");
+    expect(env).toEqual({
+      status: 500,
+      body: {
+        error: {
+          code: "internal",
+          message: "internal server error",
+          details: { requestId: "rid" },
+        },
+      },
+    });
   });
 });

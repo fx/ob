@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../../src/config/index.ts";
 import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
-import { type Embedder, EmbedderError } from "../../src/embeddings/index.ts";
+import type { Embedder } from "../../src/embeddings/index.ts";
 import { buildOpenAIEmbedder } from "../../src/embeddings/openai.ts";
+import { EmbedderError } from "../../src/errors.ts";
 import { type Chunk, chunkMarkdown } from "../../src/indexer/chunker.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import {

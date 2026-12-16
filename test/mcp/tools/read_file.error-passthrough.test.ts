@@ -7,7 +7,6 @@ import { makeMcpFixture } from "../helpers.ts";
 
 const PDF_TEXT_PATH = "../../../src/vault/pdfText.ts";
 const REAL_EXTRACT = pdfText.extractPdfMarkdown;
-const REAL_ERROR = pdfText.PdfExtractionError;
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -20,13 +19,11 @@ afterEach(async () => {
 afterAll(() => {
   mock.module(PDF_TEXT_PATH, () => ({
     extractPdfMarkdown: REAL_EXTRACT,
-    PdfExtractionError: REAL_ERROR,
   }));
 });
 
 test("read_file does NOT map a non-extraction error to extraction_failed", async () => {
   mock.module(PDF_TEXT_PATH, () => ({
-    PdfExtractionError: REAL_ERROR,
     extractPdfMarkdown: () => {
       throw new TypeError("unexpected boom");
     },

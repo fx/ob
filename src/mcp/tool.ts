@@ -1,6 +1,7 @@
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { type ZodType, z } from "zod";
 import { InvalidInputError } from "../errors.ts";
+import type { Logger } from "../log.ts";
 import { mapErrorToMcpResult } from "./errors.ts";
 
 export type McpSuccessResult = {
@@ -10,6 +11,7 @@ export type McpSuccessResult = {
 export interface ToolCallExtra {
   readonly signal?: AbortSignal;
   readonly arrivedAt?: number;
+  readonly logger?: Logger | undefined;
 }
 
 export type McpToolResult = McpSuccessResult | ReturnType<typeof mapErrorToMcpResult>;
@@ -49,7 +51,7 @@ export function tool<S extends ZodType, O>(
         const output = await handler(parsed.data as z.infer<S>, extra);
         return wrapSuccess(output);
       } catch (e) {
-        return mapErrorToMcpResult(e);
+        return mapErrorToMcpResult(e, extra.logger, { tool: name });
       }
     },
   };

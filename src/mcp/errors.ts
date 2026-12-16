@@ -1,5 +1,6 @@
-import { EmbedderError } from "../embeddings/index.ts";
-import { type ErrorCode, OBError } from "../errors.ts";
+import { ErrorCode as JsonRpcCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { type ErrorCode, isClientError, reportFailure } from "../errors.ts";
+import type { Logger } from "../log.ts";
 
 export type McpErrorResult = {
   readonly isError: true;
@@ -15,21 +16,29 @@ function payload(code: ErrorCode, message: string, details?: Record<string, unkn
   return JSON.stringify(body);
 }
 
-export function mapErrorToMcpResult(error: unknown): McpErrorResult {
-  if (error instanceof OBError) {
+export function mapErrorToMcpResult(
+  error: unknown,
+  logger?: Pick<Logger, "error">,
+  fields: Record<string, unknown> = {},
+): McpErrorResult {
+  if (isClientError(error)) {
     return {
       isError: true,
       content: [{ type: "text", text: payload(error.code, error.message, error.details) }],
     };
   }
-  if (error instanceof EmbedderError) {
-    return {
-      isError: true,
-      content: [{ type: "text", text: payload("embedder_failed", error.message) }],
-    };
-  }
+  const failure = reportFailure(error, logger, fields);
   return {
     isError: true,
-    content: [{ type: "text", text: payload("internal", "internal server error") }],
+    content: [{ type: "text", text: payload(failure.code, failure.message) }],
   };
+}
+
+export function resourceFailure(
+  error: unknown,
+  logger?: Pick<Logger, "error">,
+  fields: Record<string, unknown> = {},
+): McpError {
+  const failure = reportFailure(error, logger, fields);
+  return new McpError(JsonRpcCode.InternalError, failure.message);
 }

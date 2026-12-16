@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { EmbedderError } from "../../src/embeddings/index.ts";
 import {
   OPENAI_BACKOFF,
   OPENAI_BATCH_LIMIT,
@@ -9,6 +8,7 @@ import {
   buildOpenAIEmbedder,
   defaultSleep,
 } from "../../src/embeddings/openai.ts";
+import { EmbedderError } from "../../src/errors.ts";
 
 function jsonOk(vectors: number[][]): Response {
   return new Response(JSON.stringify({ data: vectors.map((embedding) => ({ embedding })) }), {

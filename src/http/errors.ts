@@ -1,23 +1,27 @@
-import { EmbedderError } from "../embeddings/index.ts";
-import {
-  AlreadyExistsError,
-  DocNotFoundError,
-  type ErrorCode,
-  FolderNotEmptyError,
-  InvalidBodyError,
-  InvalidInputError,
-  InvalidPathError,
-  InvalidQueryError,
-  type OBError,
-  PatchAmbiguousError,
-  PatchNoMatchError,
-  UnsupportedMediaTypeError,
-  VaultNotFoundError,
-} from "../errors.ts";
-import { PdfExtractionError } from "../vault/pdfText.ts";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { type ErrorCode, isClientError, reportFailure } from "../errors.ts";
+import type { Logger } from "../log.ts";
+
+export const HTTP_STATUS: Readonly<Record<ErrorCode, ContentfulStatusCode>> = Object.freeze({
+  invalid_input: 400,
+  invalid_path: 400,
+  invalid_body: 400,
+  invalid_query: 400,
+  vault_not_found: 404,
+  not_found: 404,
+  patch_no_match: 409,
+  patch_ambiguous: 409,
+  folder_not_empty: 409,
+  already_exists: 409,
+  payload_too_large: 413,
+  unsupported_media_type: 415,
+  extraction_failed: 422,
+  internal: 500,
+  embedder_failed: 502,
+});
 
 export interface HttpErrorEnvelope {
-  readonly status: number;
+  readonly status: ContentfulStatusCode;
   readonly body: {
     readonly error: {
       readonly code: ErrorCode;
@@ -27,46 +31,33 @@ export interface HttpErrorEnvelope {
   };
 }
 
-export function mapErrorToHttp(error: unknown, requestId?: string): HttpErrorEnvelope {
-  if (error instanceof VaultNotFoundError) return envelope(404, error);
-  if (error instanceof DocNotFoundError) return envelope(404, error);
-  if (error instanceof InvalidPathError) return envelope(400, error);
-  if (error instanceof InvalidInputError) return envelope(400, error);
-  if (error instanceof InvalidBodyError) return envelope(400, error);
-  if (error instanceof InvalidQueryError) return envelope(400, error);
-  if (error instanceof UnsupportedMediaTypeError) return envelope(415, error);
-  if (error instanceof PatchNoMatchError) return envelope(409, error);
-  if (error instanceof PatchAmbiguousError) return envelope(409, error);
-  if (error instanceof FolderNotEmptyError) return envelope(409, error);
-  if (error instanceof AlreadyExistsError) return envelope(409, error);
-  if (error instanceof PdfExtractionError) return envelope(422, error);
-  if (error instanceof EmbedderError) {
+export function mapErrorToHttp(
+  error: unknown,
+  requestId?: string,
+  logger?: Pick<Logger, "error">,
+  fields: Record<string, unknown> = {},
+): HttpErrorEnvelope {
+  if (isClientError(error)) {
     return {
-      status: 502,
-      body: { error: { code: "embedder_failed", message: error.message } },
+      status: HTTP_STATUS[error.code],
+      body: {
+        error: {
+          code: error.code,
+          message: error.message,
+          ...(error.details !== undefined ? { details: error.details } : {}),
+        },
+      },
     };
   }
-  const details: Record<string, unknown> = {};
-  if (requestId !== undefined) details.requestId = requestId;
+  const failure = reportFailure(error, logger, { requestId, ...fields });
   return {
-    status: 500,
+    status: HTTP_STATUS[failure.code],
     body: {
       error: {
-        code: "internal",
-        message: "internal server error",
-        ...(Object.keys(details).length > 0 ? { details } : {}),
+        code: failure.code,
+        message: failure.message,
+        ...(requestId !== undefined ? { details: { requestId } } : {}),
       },
     },
   };
-}
-
-function envelope(status: number, error: OBError): HttpErrorEnvelope {
-  const body: HttpErrorEnvelope["body"] = {
-    error: {
-      code: error.code,
-      message: error.message,
-      ...(error.details !== undefined ? { details: error.details } : {}),
-    },
-  };
-  return { status, body };
 }

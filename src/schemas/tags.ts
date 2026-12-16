@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { QueryLimit } from "./query.ts";
 
 export const MAX_TAG_PREFIX_BYTES = 1024;
 
@@ -13,12 +14,7 @@ const TagLimit = z.number().int().min(1).max(1000);
 export const ListTagsQuery = z
   .object({
     prefix: TagPrefix.optional(),
-    limit: z
-      .string()
-      .regex(/^[0-9]+$/, "limit must be a decimal integer")
-      .transform(Number)
-      .pipe(TagLimit)
-      .default(100),
+    limit: QueryLimit,
   })
   .strict();
 export type ListTagsQuery = z.infer<typeof ListTagsQuery>;

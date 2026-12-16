@@ -676,21 +676,35 @@ describe("guardResourceHandler", () => {
     expect(inner.listed.length).toBe(1);
   });
 
-  test("propagates an operational check failure instead of calling it not_found", async () => {
+  test("answers an operational check failure as an internal error, not not_found", async () => {
     const fx = makeScopeFixture();
     const root = fx.root("v");
     const inner = recordingResources();
-    const wrapped = guardResourceHandler(inner, () =>
-      failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)),
+    const logged: Record<string, unknown>[] = [];
+    const logger = {
+      trace: () => undefined,
+      debug: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: (_msg: string, fields?: Record<string, unknown>) => logged.push(fields ?? {}),
+    };
+    const wrapped = guardResourceHandler(
+      inner,
+      () => failingLstat(() => assertScopeRootSafe(join(root, SCOPE_SEGMENT), root)),
+      logger,
     );
     const err = await wrapped.read("obvault://v/note.md").then(
       () => null,
       (e: unknown) => e,
     );
-    const typed = err as Error & { data?: { code?: string } };
+    const typed = err as Error & { code?: number; data?: { code?: string } };
+    expect(typed.code).toBe(-32603);
     expect(typed.data?.code).toBeUndefined();
-    expect(typed.message).toBe("scope root check failed");
+    expect(typed.message).toContain("internal server error");
     expect(typed.message).not.toContain(root);
+    expect(logged).toEqual([
+      { check: "scope root", code: "internal", error: "scope root check failed" },
+    ]);
     expect(inner.read_).toEqual([]);
   });
 });
@@ -931,6 +945,17 @@ describe("scopeDeps indexer", () => {
     expect(fx.calls.search[0]?.opts?.filter?.pathPrefix).toBe("agents/a/journal");
   });
 
+  test("an empty caller pathPrefix searches the whole scope, as it does unscoped", async () => {
+    const fx = makeScopeFixture();
+    await scopeDeps(fx.deps, AGENTS_A).indexer.search("v", "coffee", {
+      filter: { pathPrefix: "" },
+    });
+    await scopeDeps(fx.deps, ROOT_SCOPE).indexer.search("v", "coffee", {
+      filter: { pathPrefix: "" },
+    });
+    expect(fx.calls.search.map((c) => c.opts?.filter?.pathPrefix)).toEqual(["agents/a/", ""]);
+  });
+
   test("rejects a traversing caller-supplied pathPrefix", async () => {
     const fx = makeScopeFixture();
     const scoped = scopeDeps(fx.deps, AGENTS_A);
@@ -1110,6 +1135,36 @@ describe("scopeStatusDeps", () => {
       unindexed: 0,
       watcherError: null,
     });
+  });
+
+  test("a scoped session sees watchdog.logPath as null, in the list and by slug", () => {
+    const watched = makeVaultStatus({
+      slug: "v",
+      watchdog: {
+        state: "tailing",
+        logPath: "/data/obsidian-headless/sync/v/sync.log",
+        thresholdMs: 1,
+        pollIntervalMs: 1,
+        stallKills: 0,
+      },
+    });
+    const deps: StatusDeps = {
+      supervisor: {
+        list: () => [watched],
+        get: (s) => (s === "v" ? watched : null),
+        stop: async () => undefined,
+      },
+      indexer: { list: () => [], status: () => null },
+    };
+    const scoped = scopeStatusDeps(deps, AGENTS_A);
+    expect(scoped.supervisor.list()[0]?.watchdog).toEqual({ ...watched.watchdog, logPath: null });
+    expect(scoped.supervisor.get("v")?.watchdog.logPath).toBeNull();
+    expect(scoped.supervisor.get("w")).toBeNull();
+    expect(JSON.stringify(vaultStatus(scoped, "v"))).not.toContain("/data");
+    expect(JSON.stringify(listVaults(scoped))).not.toContain("/data");
+    expect(deps.supervisor.get("v")?.watchdog.logPath).toBe(
+      "/data/obsidian-headless/sync/v/sync.log",
+    );
   });
 
   test("delegates supervisor.stop", async () => {

@@ -685,7 +685,7 @@ describe("server-error logging branch", () => {
     expect(body.error.code).toBe("internal");
     expect(typeof body.error.details.requestId).toBe("string");
     expect(calls.length).toBe(1);
-    expect(calls[0]?.msg).toBe("http error");
+    expect(calls[0]?.msg).toBe("request failed");
     expect(calls[0]?.fields?.path).toBe("/v1/vaults/v/search");
   });
 });

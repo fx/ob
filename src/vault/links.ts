@@ -3,7 +3,7 @@ import { remark } from "remark";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
-import { OBError } from "../errors.ts";
+import { OBError, isClientError, reportFailure } from "../errors.ts";
 import { type LinkScope, type VaultServiceDeps, tryReindexResult } from "./files.ts";
 import { type GuardContext, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
@@ -643,11 +643,12 @@ export async function rewriteLinks(
       updated.push({ path: local, links: out.links, indexed: out.reindex.indexed });
       reindexed.set(local, out.reindex);
     } catch (e) {
-      failed.push({
-        path: local,
-        code: e instanceof OBError ? e.code : "internal",
-        message: e instanceof OBError ? e.message : "the note could not be rewritten",
-      });
+      if (isClientError(e)) {
+        failed.push({ path: local, code: e.code, message: e.message });
+        continue;
+      }
+      reportFailure(e, args.deps.logger, { vault: args.slug, path: local, step: "rewrite" });
+      failed.push({ path: local, code: "internal", message: "the note could not be rewritten" });
     }
   }
   const byPath = (a: { path: string }, b: { path: string }): number => comparePaths(a.path, b.path);

@@ -14,6 +14,7 @@ import { serializeNote } from "../frontmatter.ts";
 import type { Indexer } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
+import type { GrepWorkerHandle } from "./grep.ts";
 import { type GuardSite, assertContained, atStep, guardContext, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { type VaultPath, safeJoin, vaultPath } from "./path.ts";
@@ -38,6 +39,7 @@ export interface VaultServiceDeps {
   readonly logger?: Logger;
   readonly hooks?: PathOpHooks;
   readonly linkScope?: (slug: string) => LinkScope | null;
+  readonly spawnGrepWorker?: () => GrepWorkerHandle;
 }
 
 export interface LinkScope {
@@ -46,7 +48,9 @@ export interface LinkScope {
 }
 
 export interface PathOpHooks {
+  readonly beforeRead?: (path: string) => Promise<void>;
   readonly beforeReadDir?: (path: string) => Promise<void>;
+  readonly afterOpenDir?: (path: string) => Promise<void>;
   readonly beforeListRead?: (path: string) => Promise<void>;
   readonly beforeRemove?: (path: string) => Promise<void>;
   readonly afterRemove?: (path: string) => Promise<void>;

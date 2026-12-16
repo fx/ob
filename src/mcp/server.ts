@@ -6,6 +6,7 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import pkg from "../../package.json" with { type: "json" };
+import type { Logger } from "../log.ts";
 import { monotonicNow } from "../vault/files.ts";
 import type { ResourceHandler } from "./resources.ts";
 import type { ToolDefinition } from "./tool.ts";
@@ -43,6 +44,7 @@ export function buildMcpServer(
   resources: ResourceHandler,
   instructions?: string,
   clock: () => number = monotonicNow,
+  logger?: Logger,
 ): Server {
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
@@ -82,7 +84,7 @@ export function buildMcpServer(
         ],
       };
     }
-    return tool.call(req.params.arguments ?? {}, { signal: extra.signal, arrivedAt });
+    return tool.call(req.params.arguments ?? {}, { signal: extra.signal, arrivedAt, logger });
   });
 
   server.setRequestHandler(ListResourcesRequestSchema, async (req) =>

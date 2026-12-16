@@ -8,6 +8,7 @@ import {
   DocNotFoundError,
   FolderNotEmptyError,
   InvalidPathError,
+  InvalidQueryError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
@@ -16,15 +17,14 @@ import { vaultPath } from "../../src/vault/path.ts";
 import {
   type PathEntry,
   comparePaths,
-  decodeCursor,
   deletePath,
-  encodeCursor,
+  failListing,
   listPaths,
   lstatOrNull,
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
-import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
+import { type VaultFixture, guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);
@@ -64,13 +64,7 @@ describe("comparePaths", () => {
   });
 });
 
-describe("cursor encoding", () => {
-  test("round-trips a path; empty and missing cursors mean none", () => {
-    expect(decodeCursor(encodeCursor("a/x.md"))).toBe("a/x.md");
-    expect(decodeCursor("")).toBeUndefined();
-    expect(decodeCursor(undefined)).toBeUndefined();
-  });
-});
+const STRICT = { onReadError: failListing };
 
 describe("walkVaultEntries", () => {
   test("a starting folder that is a symlink, a file, or missing yields nothing", async () => {
@@ -80,7 +74,8 @@ describe("walkVaultEntries", () => {
     put(fx.root, "file.md");
     for (const sub of ["link", "file.md", "missing"]) {
       const seen: string[] = [];
-      for await (const e of walkVaultEntries(guardAt(fx.root), sub)) seen.push(e.rel);
+      for await (const e of walkVaultEntries(guardAt(fx.root), sub, undefined, STRICT))
+        seen.push(e.rel);
       expect(seen).toEqual([]);
     }
   });
@@ -90,7 +85,8 @@ describe("walkVaultEntries", () => {
     put(fx.root, "a/b/c.md");
     put(fx.root, "a/z.md");
     const seen: string[] = [];
-    for await (const e of walkVaultEntries(guardAt(fx.root), "a")) seen.push(`${e.type}:${e.rel}`);
+    for await (const e of walkVaultEntries(guardAt(fx.root), "a", undefined, STRICT))
+      seen.push(`${e.type}:${e.rel}`);
     expect(seen).toEqual(["folder:a/b", "file:a/b/c.md", "file:a/z.md"]);
   });
 });
@@ -244,13 +240,92 @@ describe("listPaths", () => {
     put(fx.root, "a/x.md");
     put(fx.root, "b.md");
     put(fx.root, "c/y.md");
-    const page = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("b.md") });
+    const first = await listPaths(fx.deps, fx.slug, { limit: 3 });
+    expect(tags(first.items)).toEqual(["folder:a", "file:a/x.md", "file:b.md"]);
+    const page = await listPaths(fx.deps, fx.slug, { cursor: first.nextCursor as string });
     expect(tags(page.items)).toEqual(["folder:c", "file:c/y.md"]);
-    const inside = await listPaths(fx.deps, fx.slug, { cursor: encodeCursor("a") });
+    const top = await listPaths(fx.deps, fx.slug, { limit: 1 });
+    const inside = await listPaths(fx.deps, fx.slug, { cursor: top.nextCursor as string });
     expect(inside.items[0]?.path).toBe("a/x.md");
     expect((await listPaths(fx.deps, fx.slug, { cursor: "" })).items).toHaveLength(5);
-    const garbage = await listPaths(fx.deps, fx.slug, { cursor: "!!!not base64" });
-    expect(garbage.items.length).toBeLessThanOrEqual(5);
+  });
+
+  test("a cursor whose last entry was deleted still resumes strictly after it", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "b/x.md");
+    put(fx.root, "c.md");
+    const first = await listPaths(fx.deps, fx.slug, { limit: 3 });
+    expect(tags(first.items)).toEqual(["file:a.md", "folder:b", "file:b/x.md"]);
+    rmSync(join(fx.root, "b"), { recursive: true });
+    const next = await listPaths(fx.deps, fx.slug, {
+      limit: 3,
+      cursor: first.nextCursor as string,
+    });
+    expect(next).toEqual({ items: [expect.objectContaining({ path: "c.md" })], nextCursor: null });
+  });
+
+  test("a cursor no page produced is invalid_query", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "b.md");
+    const real = (await listPaths(fx.deps, fx.slug, { limit: 1 })).nextCursor as string;
+    const tag = real.slice(real.indexOf("."));
+    const forged = (path: string): string => Buffer.from(path, "utf8").toString("base64url");
+    const invented = [
+      "!!!not base64",
+      "YQ",
+      ".",
+      real.slice(0, real.indexOf(".")),
+      `${real}x`,
+      forged("z-never-existed.md"),
+      Buffer.from("z-never-existed.md", "utf8").toString("base64"),
+      `${forged("z-never-existed.md")}${tag}`,
+      `${forged("a.md")}.${"A".repeat(43)}`,
+      `${forged("../up.md")}${tag}`,
+    ];
+    for (const cursor of invented) {
+      await expect(listPaths(fx.deps, fx.slug, { cursor })).rejects.toBeInstanceOf(
+        InvalidQueryError,
+      );
+    }
+    expect(tags((await listPaths(fx.deps, fx.slug, { cursor: real })).items)).toEqual([
+      "file:b.md",
+    ]);
+  });
+
+  test("a cursor is bound to the vault, scope and query that produced it", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "n/a.md");
+    put(fx.root, "n/b.md");
+    const other = join(fx.root, "..", "w");
+    put(other, "n/a.md");
+    put(other, "n/b.md");
+    const twoVaults: VaultServiceDeps = {
+      ...fx.deps,
+      vault: (s) => (s === "w" ? { slug: "w", name: "w", root: other } : fx.deps.vault(s)),
+    };
+    const opts = { prefix: "n/", type: "file", recursive: true, limit: 1 } as const;
+    const real = (await listPaths(twoVaults, fx.slug, opts)).nextCursor as string;
+    const scoped: VaultServiceDeps = {
+      ...fx.deps,
+      linkScope: () => ({ root: fx.root, prefix: "n" }),
+    };
+    const reuses: [VaultServiceDeps, string, object][] = [
+      [twoVaults, "w", opts],
+      [scoped, fx.slug, opts],
+      [twoVaults, fx.slug, { ...opts, prefix: "n" }],
+      [twoVaults, fx.slug, { ...opts, type: "folder" }],
+      [twoVaults, fx.slug, { ...opts, type: undefined }],
+      [twoVaults, fx.slug, { ...opts, recursive: false }],
+    ];
+    for (const [deps, slug, o] of reuses) {
+      await expect(listPaths(deps, slug, { ...o, cursor: real })).rejects.toBeInstanceOf(
+        InvalidQueryError,
+      );
+    }
+    const next = await listPaths(twoVaults, fx.slug, { ...opts, limit: 5, cursor: real });
+    expect(tags(next.items)).toEqual(["file:n/b.md"]);
   });
 
   test("orders mixed-case and astral names by raw code point", async () => {
@@ -361,7 +436,7 @@ describe("listPaths", () => {
     expect((await listPaths(deps, fx.slug)).items.map((i) => i.path)).toEqual(["z.md"]);
   });
 
-  test("an operational read failure mid-walk fails the listing", async () => {
+  test("an operational read failure mid-walk skips the entry with a warning", async () => {
     const fx = makeVaultFixture();
     put(fx.root, "f.md");
     const server = createServer();
@@ -376,10 +451,130 @@ describe("listPaths", () => {
           });
         },
       });
-      await expect(listPaths(deps, fx.slug)).rejects.toMatchObject({ code: "ENXIO" });
+      expect((await listPaths(deps, fx.slug)).items).toEqual([]);
+      expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["f.md"]);
     } finally {
       server.close();
     }
+  });
+
+  test("an unreadable entry never makes another page: the last readable page ends the listing", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "z.md");
+    const deps = withHooks(fx, {
+      beforeListRead: async (p) => {
+        if (p === "z.md") throw permissionDenied(join(fx.root, p));
+      },
+    });
+    expect(await listPaths(deps, fx.slug, { limit: 1 })).toEqual({
+      items: [expect.objectContaining({ path: "a.md" })],
+      nextCursor: null,
+    });
+    expect(fx.logCalls.warn.map((c) => c.fields)).toEqual([
+      { vault: "v", path: "z.md", error: expect.stringContaining("EACCES") },
+    ]);
+  });
+
+  test("an unreadable folder is skipped with one warning, recursive or not", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "locked/x.md");
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p === "locked") throw permissionDenied(join(fx.root, p), "scandir");
+      },
+    });
+    for (const recursive of [true, false]) {
+      fx.logCalls.warn.length = 0;
+      expect(await listPaths(deps, fx.slug, { recursive, limit: 1 })).toEqual({
+        items: [expect.objectContaining({ path: "a.md" })],
+        nextCursor: null,
+      });
+      expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["locked"]);
+    }
+  });
+
+  test("recursive=false skips a folder whose opened handle cannot be inspected, with one warning", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    put(fx.root, "locked/x.md");
+    put(fx.root, "z/y.md");
+    const deps = withHooks(fx, {
+      afterOpenDir: async (p) => {
+        if (p === "locked") throw permissionDenied(join(fx.root, p), "fstat");
+      },
+    });
+    expect(tags((await listPaths(deps, fx.slug, { recursive: false })).items)).toEqual([
+      "file:a.md",
+      "folder:z",
+    ]);
+    expect(fx.logCalls.warn.map((c) => c.fields?.path)).toEqual(["locked"]);
+  });
+
+  test("recursive=false lists a readable folder and skips one removed before its check", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "gone/x.md");
+    put(fx.root, "kept/y.md");
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p === "gone") rmSync(join(fx.root, p), { recursive: true });
+      },
+    });
+    expect(tags((await listPaths(deps, fx.slug, { recursive: false })).items)).toEqual([
+      "folder:kept",
+    ]);
+    expect(fx.logCalls.warn).toEqual([]);
+  });
+
+  test("a read failure that is not a filesystem error still fails the listing", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a.md");
+    const deps = withHooks(fx, {
+      beforeListRead: async () => {
+        throw new Error("not a filesystem error");
+      },
+    });
+    await expect(listPaths(deps, fx.slug)).rejects.toThrow("not a filesystem error");
+  });
+
+  test("recursive=false never opens a folder swapped for an outside symlink after its check", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "a/inside.md");
+    put(fx.root, "b.md");
+    const outside = outsideDir();
+    mkdirSync(join(outside, "a"));
+    const swapped: string[] = [];
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p !== "a") return;
+        swapped.push(p);
+        rmSync(join(fx.root, "a"), { recursive: true });
+        symlinkSync(outside, join(fx.root, "a"));
+      },
+    });
+    const page = await listPaths(deps, fx.slug, { recursive: false });
+    expect(swapped).toEqual(["a"]);
+    expect(tags(page.items)).toEqual(["file:b.md"]);
+    expect(JSON.stringify([page, fx.logCalls])).not.toContain(outside);
+    expect(fx.logCalls.warn).toEqual([]);
+  });
+
+  test("recursive=false never accepts a folder reached through an ancestor swapped after its check", async () => {
+    const fx = makeVaultFixture();
+    put(fx.root, "p/a/inside.md");
+    const outside = outsideDir();
+    mkdirSync(join(outside, "a"));
+    const deps = withHooks(fx, {
+      beforeReadDir: async (p) => {
+        if (p !== "p/a") return;
+        renameSync(join(fx.root, "p"), join(fx.root, "p-real"));
+        symlinkSync(outside, join(fx.root, "p"));
+      },
+    });
+    const page = await listPaths(deps, fx.slug, { prefix: "p/", recursive: false });
+    expect(page).toEqual({ items: [], nextCursor: null });
+    expect(JSON.stringify(fx.logCalls)).not.toContain(outside);
   });
 
   test("a folder swapped for an outside symlink before its descent is skipped", async () => {

@@ -3,7 +3,7 @@ import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
 import { type GuardContext, OversizeReadError, guardedRead } from "./guarded.ts";
 import type { VaultPath } from "./path.ts";
-import { walkVaultEntries } from "./paths.ts";
+import { type WalkHooks, isUnreadable, walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
 
@@ -35,6 +35,7 @@ export interface Checkpoint {
   readonly matches: GrepMatch[];
   readonly filesScanned: number;
   readonly filesSkipped: number;
+  readonly unreadable?: string[];
   readonly done?: { readonly reason: ScanReason };
 }
 
@@ -46,8 +47,10 @@ export interface ScanFailure {
 export type WorkerMessage = Checkpoint | ScanFailure;
 
 export interface ScanHooks {
+  readonly beforeReadDir?: (path: string) => Promise<void>;
   readonly beforeRead?: (path: string) => Promise<void>;
   readonly afterStat?: (path: string) => Promise<void>;
+  readonly afterChunk?: (path: string) => Promise<void>;
   readonly onRead?: (path: string, bytesRead: number) => void;
   readonly beforeMatch?: (path: string, line: number) => Promise<void>;
 }
@@ -84,6 +87,7 @@ interface ScanState {
   bytes: number;
   found: number;
   pending: GrepMatch[];
+  unreadable: string[];
 }
 
 interface OpenMatch {
@@ -97,24 +101,44 @@ export async function scan(
   hooks: ScanHooks = {},
 ): Promise<void> {
   const re = new RegExp(p.source, p.flags);
-  const st: ScanState = { scanned: 0, skipped: 0, bytes: 0, found: 0, pending: [] };
+  const st: ScanState = {
+    scanned: 0,
+    skipped: 0,
+    bytes: 0,
+    found: 0,
+    pending: [],
+    unreadable: [],
+  };
   const checkpoint = (reason?: ScanReason): void => {
     const matches = st.pending;
+    const unreadable = st.unreadable;
     st.pending = [];
+    st.unreadable = [];
     post({
       type: "checkpoint",
       matches,
       filesScanned: st.scanned,
       filesSkipped: st.skipped,
+      ...(unreadable.length > 0 && { unreadable }),
       ...(reason !== undefined && { done: { reason } }),
     });
+  };
+  const onReadError = (rel: string, error: unknown): void => {
+    if (error instanceof InvalidPathError) return;
+    if (!isUnreadable(error)) throw error;
+    st.unreadable.push(rel);
+    checkpoint();
   };
   const descend = (dir: string): boolean => {
     const d = `${dir}/`;
     return p.prefix.startsWith(d) || d.startsWith(p.prefix);
   };
 
-  for await (const ent of walkVaultEntries(p.boundary, "", descend)) {
+  const walkHooks: WalkHooks = {
+    onReadError,
+    ...(hooks.beforeReadDir !== undefined && { beforeReadDir: hooks.beforeReadDir }),
+  };
+  for await (const ent of walkVaultEntries(p.boundary, "", descend, walkHooks)) {
     if (ent.type !== "file" || !ent.rel.startsWith(p.prefix) || !isTextPath(ent.rel)) continue;
     const bytes = await readForScan(p, st, ent.rel, hooks);
     if (bytes === null) continue;
@@ -145,10 +169,10 @@ async function readForScan(
   rel: VaultPath,
   hooks: ScanHooks,
 ): Promise<Uint8Array | "skip" | "bytes" | null> {
-  await hooks.beforeRead?.(rel);
-  const { afterStat, onRead } = hooks;
+  const { afterStat, afterChunk, onRead } = hooks;
   let limit = 0;
   try {
+    await hooks.beforeRead?.(rel);
     const read = await guardedRead(p.boundary, rel, {
       maxBytes: p.maxFileBytes,
       readLimit: (stat) => {
@@ -162,6 +186,7 @@ async function readForScan(
         onRead?.(rel, n);
       },
       ...(afterStat !== undefined && { afterStat: () => afterStat(rel) }),
+      ...(afterChunk !== undefined && { afterChunk: () => afterChunk(rel) }),
     });
     const endSize = (read.endStat as Stats).size;
     if (read.bytes.byteLength === limit && endSize > limit) return "bytes";
@@ -170,7 +195,9 @@ async function readForScan(
     if (e instanceof ByteBudgetExceeded) return "bytes";
     if (e instanceof DocNotFoundError) return null;
     if (e instanceof InvalidPathError || e instanceof OversizeReadError) return "skip";
-    throw e;
+    if (!isUnreadable(e)) throw e;
+    st.unreadable.push(rel);
+    return "skip";
   }
 }
 
