@@ -5,7 +5,7 @@
 Stop parsing every note of the vault on every move.
 
 **Spec:** [REST API](../specs/rest-api/)
-**Status:** draft
+**Status:** complete
 **Depends On:** 0027
 
 ## Motivation
@@ -53,11 +53,11 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] First pass and linear lookups in `src/vault/links.ts`.
-  - [ ] Count test: a vault of 500 notes with 3 that link to the moved file parses 3 (plus the moved note).
-  - [ ] Property test against the previous algorithm: shared names, encoded links, relative links, code blocks, embeds, folder moves.
-  - [ ] Scaling test: doubling one note's links at most doubles the steps counted in the two lookups.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] First pass and linear lookups in `src/vault/links.ts`.
+  - [x] Count test: a vault of 500 notes with 3 that link to the moved file parses 3 (plus the moved note).
+  - [x] Property test against the previous algorithm: shared names, encoded links, relative links, code blocks, embeds, folder moves.
+  - [x] Scaling test: doubling one note's links at most doubles the steps counted in the two lookups.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## References
 

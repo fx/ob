@@ -271,7 +271,7 @@ changes:
     path: changes/0035-move-link-scan.md
     description: A move parses only the notes whose links it changes, instead of every note in the vault.
     spec: rest-api
-    status: draft
+    status: complete
     depends_on: ["0027"]
   - id: "0036"
     name: chunker-completeness
