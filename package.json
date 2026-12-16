@@ -19,8 +19,9 @@
     "lint:rules": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z > \"$list\" && xargs -0 ast-grep scan < \"$list\"",
     "lint:comments": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z > \"$list\" && xargs -0 ast-grep scan --filter '^no-comments-' < \"$list\" && { git grep -nP '(^|\\s)#(?!(?<=^#)( syntax=\\S+| hadolint ignore=[A-Z]+[0-9]+(,[A-Z]+[0-9]+)*)$)' -- '*Dockerfile' '*Makefile' '*.toml' '*.yml' '*.yaml' '*.gitignore' '*.dockerignore' '*.npmrc' ':!docs'; test $? -eq 1; } && { git grep -nF ast-grep-ignore -- . ':!docs' ':!*.md' ':!package.json'; test $? -eq 1; }",
     "lint:workflows": "actionlint && zizmor --offline .",
+    "lint:links": "list=$(mktemp) && trap 'rm -f \"$list\"' EXIT && git ls-files -z '*.md' > \"$list\" && test -s \"$list\" && xargs -0 lychee --offline --include-fragments --no-progress -- < \"$list\"",
     "audit": "bun audit --audit-level=high",
-    "check:static": "bun run lint && bun run typecheck && bun run lint:workflows && bun run audit && bun run test:static",
+    "check:static": "bun run lint && bun run typecheck && bun run lint:workflows && bun run lint:links && bun run audit && bun run test:static",
     "check": "bun run check:static && bun run test:cov",
     "format": "biome format --write"
   },

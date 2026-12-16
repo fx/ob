@@ -9,6 +9,6 @@
   ],
   "project": ["src/**/*.ts", "test/**/*.ts"],
   "ignoreExportsUsedInFile": true,
-  "ignoreBinaries": ["hadolint", "actionlint", "zizmor"],
+  "ignoreBinaries": ["hadolint", "actionlint", "zizmor", "lychee"],
   "ignoreDependencies": ["@ast-grep/cli", "@stryker-mutator/core"]
 }

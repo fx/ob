@@ -57,4 +57,4 @@
 | 0040 | [bounded-embedding](changes/0040-bounded-embedding.md) | [vault-indexer](specs/vault-indexer/) | complete | 0038 |
 | 0041 | [search-results](changes/0041-search-results.md) | [vault-indexer](specs/vault-indexer/) | complete | — |
 | 0042 | [config-strictness](changes/0042-config-strictness.md) | [architecture](specs/architecture/) | complete | — |
-| 0043 | [docs-parity](changes/0043-docs-parity.md) | [architecture](specs/architecture/) | draft | 0028, 0031, 0032 |
+| 0043 | [docs-parity](changes/0043-docs-parity.md) | [architecture](specs/architecture/) | complete | 0028, 0031, 0032 |

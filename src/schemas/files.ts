@@ -41,6 +41,19 @@ export const AppendBody = z
   .strict();
 export type AppendBody = z.infer<typeof AppendBody>;
 
+export const ReadFileResponse = z.object({
+  path: z.string(),
+  contentType: z.string(),
+  encoding: z.enum(["utf-8", "base64"]),
+  content: z.string(),
+  frontmatter: z.record(z.string(), z.unknown()).optional(),
+  pdf: z.object({ pages: z.number().int().nonnegative(), hasTextLayer: z.boolean() }).optional(),
+  mtimeMs: z.number(),
+  size: z.number(),
+  sha256: z.string(),
+});
+export type ReadFileResponse = z.infer<typeof ReadFileResponse>;
+
 export const WriteFileResponse = z.object({
   path: z.string(),
   mtimeMs: z.number(),

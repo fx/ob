@@ -174,6 +174,38 @@ test("a violation in a tracked file under a hidden or an ignored folder fails li
   expect(banned.code).not.toBe(0);
 });
 
+test("lint:links hands lychee every tracked Markdown path as it is on disk", () => {
+  const { dir, sh } = repository();
+  const bin = tempDir("lint-links-bin");
+  writeFileSync(
+    join(bin, "lychee"),
+    [
+      "#!/bin/sh",
+      'for arg in "$@"; do',
+      '  case "$arg" in',
+      "    -*) ;;",
+      '    *) if [ -f "$arg" ]; then echo "file:$arg"; else echo "missing:$arg"; exit 2; fi ;;',
+      "  esac",
+      "done",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "lychee"), 0o755);
+  mkdirSync(join(dir, "docs", "notes"), { recursive: true });
+  writeFileSync(join(dir, "café.md"), "# Café\n");
+  writeFileSync(join(dir, "docs", "notes", "a b.md"), "# A b\n");
+  writeFileSync(join(dir, "docs", "notes", "skip.txt"), "x\n");
+  expect(sh("git add -A").code).toBe(0);
+  const r = sh(`PATH=${shellQuote(bin)}:"$PATH"; ${SCRIPTS["lint:links"] ?? ""}`);
+  expect(r.code).toBe(0);
+  expect(
+    r.out
+      .split("\n")
+      .filter((l) => l !== "")
+      .sort(),
+  ).toEqual(["file:café.md", "file:docs/notes/a b.md"]);
+});
+
 test("an import cycle fails lint even when every import in it is type-only", () => {
   const chain = biome({
     "src/vault/a.ts":

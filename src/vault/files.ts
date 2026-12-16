@@ -50,6 +50,7 @@ export interface AppendFileResult {
   readonly size: number;
   readonly sha256: string;
   readonly contentType: string;
+  readonly created: false;
   readonly indexed: boolean;
 }
 
@@ -294,6 +295,7 @@ export async function appendFile(
       size: stat.size,
       sha256: sha256(combined),
       contentType: detectContentType(path),
+      created: false,
       indexed,
     };
   });
