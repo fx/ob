@@ -904,6 +904,17 @@ describe("ci.yml", () => {
     }
   });
 
+  test("coverage uploads through OIDC, except from forks and Dependabot, which use the token their runs can read", () => {
+    const upload = (job("coverage").steps ?? []).find((s) =>
+      s.uses?.startsWith("codecov/codecov-action@"),
+    );
+    expect(upload?.with?.use_oidc).toBe(
+      "${{ !github.event.pull_request || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}",
+    );
+    expect(upload?.with?.token).toBe("${{ secrets.CODECOV_TOKEN }}");
+    expect(upload?.with?.fail_ci_if_error).toBe(true);
+  });
+
   test("release fails without its token and has no fallback", () => {
     const steps = job("release").steps ?? [];
     const please = steps.find((s) => s.uses?.startsWith("googleapis/release-please-action@"));

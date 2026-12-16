@@ -1,22 +1,16 @@
 # syntax=docker/dockerfile:1.7
 
-ARG NODE_VERSION=22.23.5
-ARG NODE_DIGEST=sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
-
-ARG BUN_VERSION=1.4.4
-ARG BUN_DIGEST=sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d
-
 ARG OBSIDIAN_HEADLESS_VERSION=0.0.8
 
 ARG GIT_SHA=dev
 
-FROM node:${NODE_VERSION}-bookworm-slim@${NODE_DIGEST} AS node-tools
+FROM node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS node-tools
 ARG OBSIDIAN_HEADLESS_VERSION
 
 RUN npm config set prefix /opt/node-globals \
  && npm install -g --no-fund --no-audit "obsidian-headless@${OBSIDIAN_HEADLESS_VERSION}"
 
-FROM oven/bun:${BUN_VERSION}@${BUN_DIGEST} AS bun-deps
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun-deps
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY test/check-natives.ts /tmp/check-natives.ts
@@ -26,7 +20,7 @@ RUN bun install --frozen-lockfile --production \
  && rm -rf node_modules/onnxruntime-web \
  && bun /tmp/check-natives.ts node_modules
 
-FROM oven/bun:${BUN_VERSION}@${BUN_DIGEST} AS runtime
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS runtime
 ARG GIT_SHA
 
 LABEL org.opencontainers.image.source="https://github.com/fx/ob" \

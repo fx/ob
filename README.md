@@ -286,10 +286,14 @@ project got from greenfield to today.
 Every tool version lives once, in `mise.toml`: Bun, Node, `obsidian-headless`,
 hadolint, actionlint, shellcheck, zizmor and lychee, and the minimum mise
 version. `package.json` pins the npm dependencies (`@biomejs/biome`, `oxlint`,
-`@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` keeps its own
-`BUN_VERSION`, `NODE_VERSION` and `OBSIDIAN_HEADLESS_VERSION` arguments and its
-base image digests; `test/tool-versions.test.ts` fails when any copy of a
-version differs from `mise.toml`. CI installs its tools from `mise.toml` too.
+`@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` writes the Bun
+and Node versions and digests in its `FROM` lines and keeps an
+`OBSIDIAN_HEADLESS_VERSION` argument; `test/tool-versions.test.ts` fails when
+any copy of a version differs from `mise.toml`. `bun add` and `bun update`
+take no version published less than 7 days ago (`minimumReleaseAge` in
+`bunfig.toml` and `site/bunfig.toml`), except `@fx/ui`, the owner's own
+package, which `site/` takes as soon as it is published; Dependabot proposes
+updates weekly with the same 7-day wait and the same exception. CI installs its tools from `mise.toml` too.
 
 `mise install` installs the tools but does not put them on the `PATH`. Either
 activate mise in your shell (`mise activate`, see the mise documentation), or
