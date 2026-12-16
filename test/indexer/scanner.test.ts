@@ -411,6 +411,30 @@ describe("scanVault", () => {
     expect(summary.scanned).toBe(1);
   });
 
+  test("a fingerprint the store cannot read fails the scan and stops it", async () => {
+    const root = tmpRoot();
+    for (let i = 0; i < 12; i++) writeMd(root, `n${i}.md`);
+    let lookups = 0;
+    let processed = 0;
+    await expect(
+      scanVault(
+        root,
+        async () => {
+          processed++;
+        },
+        {
+          concurrency: 2,
+          lookupFingerprint: async () => {
+            lookups++;
+            throw new Error("table unreadable");
+          },
+        },
+      ),
+    ).rejects.toThrow("table unreadable");
+    expect(processed).toBe(0);
+    expect(lookups).toBeLessThanOrEqual(2);
+  });
+
   test("uses default statMtimeMs (real fs.stat) when none injected", async () => {
     const root = tmpRoot();
     writeMd(root, "a.md", "content");

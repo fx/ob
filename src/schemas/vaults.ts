@@ -34,6 +34,8 @@ export const VaultIndexerStatus = z.object({
   lastIndexedAt: z.number().nullable(),
   pending: z.number().int().nonnegative(),
   errors: z.number().int().nonnegative(),
+  unindexed: z.number().int().nonnegative(),
+  watcherError: z.string().nullable(),
 });
 export type VaultIndexerStatus = z.infer<typeof VaultIndexerStatus>;
 

@@ -29,6 +29,8 @@ const IDX_READY: IndexerStatus = {
   lastIndexedAt: 100,
   pending: 0,
   errors: 0,
+  unindexed: 0,
+  watcherError: null,
 };
 
 describe("listVaults", () => {

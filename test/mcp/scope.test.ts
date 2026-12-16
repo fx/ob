@@ -80,6 +80,8 @@ function idxStatus(slug: string): IndexerStatus {
     lastIndexedAt: 1,
     pending: 0,
     errors: 0,
+    unindexed: 0,
+    watcherError: null,
   };
 }
 
@@ -1105,6 +1107,8 @@ describe("scopeStatusDeps", () => {
       lastIndexedAt: null,
       pending: 0,
       errors: 0,
+      unindexed: 0,
+      watcherError: null,
     });
   });
 

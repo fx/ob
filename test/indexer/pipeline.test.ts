@@ -881,7 +881,7 @@ describe("hydrateCounters (LDKZ)", () => {
     store.close();
   });
 
-  test("hydrate failure leaves counters at 0 (best-effort)", async () => {
+  test("a hydrate that cannot read the table rejects and leaves counters at 0", async () => {
     const failing: VaultStore = {
       dim: 4,
       upsert: async () => undefined,
@@ -906,7 +906,7 @@ describe("hydrateCounters (LDKZ)", () => {
       embedder: fakeEmbedder(4),
       logger: silent(),
     });
-    await pipe.hydrateCounters();
+    await expect(pipe.hydrateCounters()).rejects.toThrow("disk on fire");
     expect(pipe.counters.documents.size).toBe(0);
   });
 });

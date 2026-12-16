@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { type Embedder, EmbedderError } from "../embeddings/index.ts";
 import type { Logger } from "../log.ts";
 import { type Chunk, chunkMarkdown } from "./chunker.ts";
@@ -37,6 +38,9 @@ const STORE_RETRY_BASE_MS = 200;
 
 export const EMBED_BATCH_WINDOW_MS = 100;
 export const EMBED_BATCH_MAX_CHUNKS = 32;
+export const RETRY_BASE_MS = 1000;
+export const RETRY_MAX_MS = 10 * 60 * 1000;
+const RETRY_CONCURRENCY = 4;
 
 function defaultSha(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -77,6 +81,7 @@ export interface Pipeline {
   upsert(absPath: string, relPath: string): Promise<UpsertResult>;
   remove(relPath: string, opts?: DropOptions): Promise<void>;
   readonly counters: PipelineCounters;
+  unindexed(): number;
   markStopped(): void;
   hydrateCounters(): Promise<void>;
 }
@@ -85,6 +90,9 @@ export interface BuildPipelineOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   readonly batchWindowMs?: number;
   readonly batchMaxChunks?: number;
+  readonly retryBaseMs?: number;
+  readonly retryMaxMs?: number;
+  readonly track?: (work: Promise<unknown>) => void;
 }
 
 interface QueuedEmbed {
@@ -140,6 +148,16 @@ export class EmbedBatcher {
     await this.flush();
   }
 
+  private async embedChecked(chunks: readonly Chunk[]): Promise<Float32Array[]> {
+    const vectors = await this.embedder.embed(chunks.map((c) => c.embedText));
+    if (vectors.length !== chunks.length) {
+      throw new EmbedderError(
+        `embedder returned ${vectors.length} vectors for ${chunks.length} texts`,
+      );
+    }
+    return vectors;
+  }
+
   private async flush(): Promise<void> {
     if (this.flushing) return;
     if (this.queue.length === 0) return;
@@ -148,16 +166,7 @@ export class EmbedBatcher {
     this.queue = [];
     this.queuedChunks = 0;
     try {
-      const allTexts: string[] = [];
-      for (const item of batch) {
-        for (const c of item.chunks) allTexts.push(c.embedText);
-      }
-      const vectors = await this.embedder.embed(allTexts);
-      if (vectors.length !== allTexts.length) {
-        throw new EmbedderError(
-          `embedder returned ${vectors.length} vectors for ${allTexts.length} texts`,
-        );
-      }
+      const vectors = await this.embedChecked(batch.flatMap((item) => item.chunks));
       let cursor = 0;
       for (const item of batch) {
         const slice = vectors.slice(cursor, cursor + item.chunks.length);
@@ -165,7 +174,17 @@ export class EmbedBatcher {
         item.resolve(slice);
       }
     } catch (e) {
-      for (const item of batch) item.reject(e);
+      if (batch.length === 1) {
+        batch[0]?.reject(e);
+      } else {
+        for (const item of batch) {
+          try {
+            item.resolve(await this.embedChecked(item.chunks));
+          } catch (one) {
+            item.reject(one);
+          }
+        }
+      }
     } finally {
       this.flushing = false;
       if (this.queue.length > 0 && this.timer === null) {
@@ -202,6 +221,8 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const windowMs = opts.batchWindowMs ?? EMBED_BATCH_WINDOW_MS;
   const maxChunks = opts.batchMaxChunks ?? EMBED_BATCH_MAX_CHUNKS;
+  const retryBaseMs = opts.retryBaseMs ?? RETRY_BASE_MS;
+  const retryMaxMs = opts.retryMaxMs ?? RETRY_MAX_MS;
 
   const counters: PipelineCounters = {
     errors: 0,
@@ -385,31 +406,90 @@ export function buildPipeline(deps: PipelineDeps, opts: BuildPipelineOptions = {
     return { indexed: true };
   };
 
+  const failed = new Map<string, string>();
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retrying = false;
+  let retryDelayMs = retryBaseMs;
+
+  function scheduleRetry(): void {
+    if (stopped || retrying || retryTimer !== null || failed.size === 0) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      const round = retryRound();
+      opts.track?.(round);
+    }, retryDelayMs);
+  }
+
+  async function retryRound(): Promise<void> {
+    retrying = true;
+    const queue = Array.from(failed);
+    const worker = async (): Promise<void> => {
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        if (stopped) return;
+        const [relPath, absPath] = next;
+        await upsert(absPath, relPath).catch(() => undefined);
+      }
+    };
+    await Promise.all(Array.from({ length: RETRY_CONCURRENCY }, worker));
+    retrying = false;
+    retryDelayMs = failed.size === 0 ? retryBaseMs : Math.min(retryDelayMs * 2, retryMaxMs);
+    scheduleRetry();
+  }
+
+  function settled<T>(relPath: string, absPath: string, work: Promise<T>): Promise<T> {
+    return work.then(
+      (result) => {
+        failed.delete(relPath);
+        return result;
+      },
+      (e: unknown) => {
+        if (!stopped) {
+          failed.set(relPath, absPath);
+          scheduleRetry();
+        }
+        throw e;
+      },
+    );
+  }
+
   const upsert = (absPath: string, relPath: string): Promise<UpsertResult> =>
-    runLocked(relPath, lockTails, () => upsertImpl(absPath, relPath));
+    settled(
+      relPath,
+      absPath,
+      runLocked(relPath, lockTails, () => upsertImpl(absPath, relPath)),
+    );
   const remove = (relPath: string, opts: DropOptions = {}): Promise<void> =>
-    runLocked(relPath, lockTails, async () => {
-      const keep =
-        opts.unlessIndexable === true &&
-        deps.root !== undefined &&
-        (await isIndexablePath(deps.root, relPath));
-      if (!keep) await removeImpl(relPath);
-    });
+    settled(
+      relPath,
+      deps.root === undefined ? relPath : join(deps.root, relPath),
+      runLocked(relPath, lockTails, async () => {
+        const keep =
+          opts.unlessIndexable === true &&
+          deps.root !== undefined &&
+          (await isIndexablePath(deps.root, relPath));
+        if (!keep) await removeImpl(relPath);
+      }),
+    );
 
   return {
     upsert,
     remove,
     counters,
+    unindexed(): number {
+      return failed.size;
+    },
     markStopped(): void {
       stopped = true;
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
       void batcher.drain();
     },
     async hydrateCounters(): Promise<void> {
-      try {
-        const fps = await deps.store.fingerprints();
-        counters.documents = new Set(fps.keys());
-        counters.chunks = await deps.store.chunkCount();
-      } catch {}
+      const fps = await deps.store.fingerprints();
+      counters.documents = new Set(fps.keys());
+      counters.chunks = await deps.store.chunkCount();
     },
   };
 }

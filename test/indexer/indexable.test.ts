@@ -31,11 +31,18 @@ function silent(): Logger {
   return createLogger({ level: "error", write: () => undefined });
 }
 
-function capture(): { logger: Logger; warns: { msg: string; fields?: LogFields }[] } {
-  const warns: { msg: string; fields?: LogFields }[] = [];
+interface Captured {
+  msg: string;
+  fields?: LogFields;
+}
+
+function capture(): { logger: Logger; warns: Captured[]; errors: Captured[] } {
+  const warns: Captured[] = [];
+  const errors: Captured[] = [];
   const noop = (): void => undefined;
   return {
     warns,
+    errors,
     logger: {
       trace: noop,
       debug: noop,
@@ -43,7 +50,9 @@ function capture(): { logger: Logger; warns: { msg: string; fields?: LogFields }
       warn: (msg, fields) => {
         warns.push(fields === undefined ? { msg } : { msg, fields });
       },
-      error: noop,
+      error: (msg, fields) => {
+        errors.push(fields === undefined ? { msg } : { msg, fields });
+      },
     },
   };
 }
@@ -221,10 +230,10 @@ describe("startup sweep", () => {
     expect(await indexer.indexedPaths("v", "")).toEqual(["gone.md"]);
   }, 30_000);
 
-  test("a store that cannot list its paths is warned about and the scan still runs", async () => {
+  test("a store that cannot list its paths fails the vault and logs why", async () => {
     const { dataDir, root } = fixtureDirs("sweep-fail");
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
-    const { logger, warns } = capture();
+    const { logger, errors } = capture();
     const indexer = await start(dataDir, {
       logger,
       openStore: async () => {
@@ -237,16 +246,17 @@ describe("startup sweep", () => {
         };
       },
     });
-    await waitFor(() => indexer.status("v")?.state === "ready");
-    expect(warns.map((w) => w.msg)).toContain(
-      "indexer: startup sweep could not list indexed paths",
-    );
-    expect(await indexer.indexedPaths("v", "")).toEqual(["a.md"]);
+    expect(indexer.status("v")?.state).toBe("failed");
+    expect(errors).toContainEqual({
+      msg: "indexer: vault failed",
+      fields: { vault: "v", error: "listing unavailable" },
+    });
+    await expect(indexer.indexedPaths("v", "")).rejects.toThrow("listing unavailable");
   }, 20_000);
 
-  test("an Error from the listing is reported by its message", async () => {
+  test("a listing that fails in the sweep fails the vault with the error's message", async () => {
     const { dataDir } = fixtureDirs("sweep-fail-err");
-    const { logger, warns } = capture();
+    const { logger, errors } = capture();
     const indexer = await start(dataDir, {
       logger,
       openStore: async () => {
@@ -262,9 +272,9 @@ describe("startup sweep", () => {
         };
       },
     });
-    await waitFor(() => indexer.status("v")?.state === "ready");
-    const warn = warns.find((w) => w.msg.includes("startup sweep"));
-    expect(warn?.fields?.error).toBe("boom");
+    await waitFor(() => indexer.status("v")?.state === "failed");
+    const failed = errors.find((e) => e.msg === "indexer: vault failed");
+    expect(failed?.fields?.error).toBe("boom");
   }, 20_000);
 });
 

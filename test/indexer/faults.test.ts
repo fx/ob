@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Config } from "../../src/config/index.ts";
+import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
+import { buildHttpApp } from "../../src/http/index.ts";
+import { type Indexer, startIndexer } from "../../src/indexer/index.ts";
+import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
+import { type Logger, createLogger } from "../../src/log.ts";
+import type { Supervisor } from "../../src/obsidian/index.ts";
+import { vaultPath } from "../../src/vault/path.ts";
+import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
+
+function silent(): Logger {
+  return createLogger({ level: "error", write: () => undefined });
+}
+
+function makeConfig(dataDir: string): Config {
+  return {
+    obsidianAuthToken: undefined,
+    vaults: [
+      { name: "a", slug: "a" },
+      { name: "b", slug: "b" },
+    ],
+    dataDir,
+    httpPort: 0,
+    httpHost: "127.0.0.1",
+    embeddingProvider: "transformers",
+    embeddingModel: "x",
+    logLevel: "error",
+    syncConfigEnv: {},
+    syncWatchdog: TEST_WATCHDOG_OFF,
+    syncHealth: TEST_SYNC_HEALTH,
+  };
+}
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  while (cleanup.length > 0) {
+    const f = cleanup.pop();
+    if (f !== undefined) await f();
+  }
+});
+
+async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
+  const start = Date.now();
+  while (!(await predicate())) {
+    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
+    await new Promise<void>((r) => setTimeout(r, 25));
+  }
+}
+
+function runningSupervisor(): Supervisor {
+  const statuses = ["a", "b"].map((slug) => makeVaultStatus({ slug, state: "running" }));
+  return {
+    list: () => statuses.slice(),
+    get: (slug) => statuses.find((s) => s.slug === slug) ?? null,
+    stop: async () => undefined,
+  };
+}
+
+async function seededDataDir(label: string): Promise<string> {
+  const dataDir = mkdtempSync(join(tmpdir(), `ob-faults-${label}-`));
+  for (const slug of ["a", "b"]) {
+    mkdirSync(join(dataDir, "vaults", slug), { recursive: true });
+    writeFileSync(
+      join(dataDir, "vaults", slug, `${slug}.md`),
+      `# ${slug}\n\nnote of vault ${slug}\n`,
+    );
+  }
+  const first = await startIndexer(makeConfig(dataDir), {
+    logger: silent(),
+    embedder: buildHashEmbedder(4),
+  });
+  await waitFor(() => first.list().every((s) => s.state === "ready" && s.documents === 1));
+  await first.stop();
+  return dataDir;
+}
+
+function tableDir(dataDir: string, slug: string): string {
+  return join(dataDir, "lancedb", `${slug}.lance`);
+}
+
+type StoreMethod = "fingerprints" | "chunkCount" | "fingerprint";
+
+function failing(store: VaultStore, method: StoreMethod): VaultStore {
+  return {
+    ...store,
+    [method]: async () => {
+      throw new Error(`${method} unreadable`);
+    },
+  };
+}
+
+async function expectOnlyAFails(dataDir: string, indexer: Indexer): Promise<void> {
+  await waitFor(() => {
+    const a = indexer.status("a")?.state;
+    const b = indexer.status("b")?.state;
+    return (a === "failed" || a === "ready") && b === "ready";
+  });
+  expect(indexer.status("a")?.state).toBe("failed");
+  expect(indexer.status("b")?.state).toBe("ready");
+  expect(indexer.status("b")?.documents).toBe(1);
+  const hits = await indexer.search("b", "note of vault b");
+  expect(hits.map((h) => h.path)).toEqual(["b.md"]);
+  writeFileSync(join(dataDir, "vaults", "b", "new.md"), "# new\n\nfresh in b\n");
+  expect(await indexer.reindex("b", vaultPath("new.md"))).toEqual({ indexed: true });
+  const app = buildHttpApp({ supervisor: runningSupervisor(), indexer });
+  const res = await app.request("/readyz");
+  expect(res.status).toBe(503);
+}
+
+describe("fault table: a store that cannot be read fails its vault and only its vault", () => {
+  const injected: ("open" | StoreMethod)[] = ["open", "fingerprints", "chunkCount", "fingerprint"];
+  for (const method of injected) {
+    test(`store ${method} fails`, async () => {
+      const dataDir = await seededDataDir(`inject-${method}`);
+      writeFileSync(join(dataDir, "vaults", "a", "changed.md"), "# changed\n\nnew\n");
+      const indexer = await startIndexer(makeConfig(dataDir), {
+        logger: silent(),
+        embedder: buildHashEmbedder(4),
+        openStore: async (c, v, d) => {
+          if (v.slug === "a" && method === "open") throw new Error("open unreadable");
+          const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+          return v.slug === "a" && method !== "open" ? failing(store, method) : store;
+        },
+      });
+      cleanup.push(() => indexer.stop());
+      await expectOnlyAFails(dataDir, indexer);
+    }, 30_000);
+  }
+
+  const damage: Record<string, (dataDir: string) => void> = {
+    "truncated data": (dataDir) => {
+      const data = join(tableDir(dataDir, "a"), "data");
+      for (const f of readdirSync(data)) {
+        const p = join(data, f);
+        truncateSync(p, Math.floor(statSync(p).size / 2));
+      }
+    },
+    "missing data": (dataDir) => {
+      rmSync(join(tableDir(dataDir, "a"), "data"), { recursive: true });
+    },
+    "missing versions": (dataDir) => {
+      rmSync(join(tableDir(dataDir, "a"), "_versions"), { recursive: true });
+    },
+  };
+  for (const [label, harm] of Object.entries(damage)) {
+    test(`a table with ${label}`, async () => {
+      const dataDir = await seededDataDir(label.replace(/ /g, "-"));
+      harm(dataDir);
+      const indexer = await startIndexer(makeConfig(dataDir), {
+        logger: silent(),
+        embedder: buildHashEmbedder(4),
+      });
+      cleanup.push(() => indexer.stop());
+      await expectOnlyAFails(dataDir, indexer);
+    }, 30_000);
+  }
+
+  test("a vault folder that cannot be created fails that vault", async () => {
+    const dataDir = await seededDataDir("mkdir");
+    rmSync(join(dataDir, "vaults", "a"), { recursive: true });
+    writeFileSync(join(dataDir, "vaults", "a"), "not a folder");
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+    });
+    cleanup.push(() => indexer.stop());
+    await expectOnlyAFails(dataDir, indexer);
+  }, 30_000);
+});

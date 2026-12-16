@@ -779,7 +779,12 @@ export interface ReconcileStoreOptions {
 }
 
 async function assertTableDim(db: lancedb.Connection, slug: string, dim: number): Promise<void> {
-  const table = await db.openTable(slug);
+  let table: lancedb.Table;
+  try {
+    table = await db.openTable(slug);
+  } catch {
+    return;
+  }
   try {
     const tableDim = getTableDim(await table.schema());
     if (tableDim !== dim) throw new StoreDimensionMismatchError(tableDim ?? 0, dim);

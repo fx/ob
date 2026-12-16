@@ -10,6 +10,7 @@ import {
   InvalidPathError,
   PipelineVersionMismatchError,
   StoreDimensionMismatchError,
+  VaultIndexUnavailableError,
   compareCodePoints,
   startIndexer,
 } from "../../src/indexer/index.ts";
@@ -405,23 +406,52 @@ describe("startIndexer round-trip", () => {
     expect((err as Error).message).toContain("1536");
   }, 30_000);
 
-  test("non-mismatch openStore errors are re-thrown unchanged", async () => {
+  test("a store that fails to open fails only its vault and refuses its index calls", async () => {
     const dataDir = tmpDataDir("openerr");
-    const cfg = makeConfig({ dataDir });
-    let thrown: Error | undefined;
-    try {
-      await startIndexer(cfg, {
-        logger: silent(),
-        embedder: buildHashEmbedder(4),
-        openStore: async () => {
-          throw new Error("disk on fire");
-        },
-      });
-    } catch (e) {
-      thrown = e as Error;
-    }
-    expect(thrown?.message).toBe("disk on fire");
-  });
+    const cfg = makeConfig({
+      dataDir,
+      vaults: [
+        { name: "good", slug: "good" },
+        { name: "bad", slug: "bad" },
+      ],
+    });
+    mkdirSync(join(dataDir, "vaults", "good"), { recursive: true });
+    writeFileSync(join(dataDir, "vaults", "good", "a.md"), "# A\n\ncoffee");
+    const indexer = await startIndexer(cfg, {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, v, d) => {
+        if (v.slug === "bad") throw new Error("disk on fire");
+        return openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+      },
+    });
+    cleanup.push(async () => indexer.stop());
+    expect(indexer.status("bad")).toEqual({
+      slug: "bad",
+      state: "failed",
+      documents: 0,
+      chunks: 0,
+      lastIndexedAt: null,
+      pending: 0,
+      errors: 0,
+      unindexed: 0,
+      watcherError: null,
+    });
+    await waitFor(() => indexer.status("good")?.state === "ready");
+    expect((await indexer.search("good", "coffee")).map((h) => h.path)).toEqual(["a.md"]);
+    await expect(indexer.search("bad", "coffee")).rejects.toBeInstanceOf(
+      VaultIndexUnavailableError,
+    );
+    await expect(indexer.reindex("bad", vaultPath("a.md"))).rejects.toThrow(
+      "index of vault bad is unavailable: disk on fire",
+    );
+    await expect(indexer.drop("bad", vaultPath("a.md"))).rejects.toThrow("disk on fire");
+    await expect(indexer.dropHidden("bad", vaultPath(".x/a.md"))).rejects.toThrow("disk on fire");
+    await expect(indexer.tags("bad")).rejects.toThrow("disk on fire");
+    await expect(indexer.indexedPaths("bad", "")).rejects.toThrow("disk on fire");
+    expect(await indexer.isIndexable("bad", vaultPath("a.md"))).toBe(false);
+    expect(indexer.status("bad")?.errors).toBe(3);
+  }, 20_000);
 
   test("warmup is invoked when embedder.dim starts at 0", async () => {
     const dataDir = tmpDataDir("warmup-fired");
@@ -730,7 +760,7 @@ describe("startIndexer round-trip", () => {
         logger: silent(),
         embedder: buildHashEmbedder(4),
         openStore: async (_cfg, vault) => {
-          if (vault.slug === "second") throw new Error("second store fails");
+          if (vault.slug === "second") throw new StoreDimensionMismatchError(8, 4);
           return {
             dim: 4,
             upsert: async () => undefined,
@@ -760,7 +790,7 @@ describe("startIndexer round-trip", () => {
     } catch (e) {
       err = e;
     }
-    expect((err as Error)?.message).toBe("second store fails");
+    expect(err).toBeInstanceOf(StoreDimensionMismatchError);
     expect(firstStoreClosed).toBe(true);
   });
 
@@ -783,7 +813,7 @@ describe("startIndexer round-trip", () => {
         logger: silent(),
         embedder: buildHashEmbedder(4),
         openStore: async (_cfg, vault) => {
-          if (vault.slug === "second") throw new Error("second store fails");
+          if (vault.slug === "second") throw new StoreDimensionMismatchError(8, 4);
           return {
             dim: 4,
             upsert: async () => undefined,
@@ -814,7 +844,7 @@ describe("startIndexer round-trip", () => {
     } catch (e) {
       err = e;
     }
-    expect((err as Error)?.message).toBe("second store fails");
+    expect(err).toBeInstanceOf(StoreDimensionMismatchError);
     expect(closeCalls).toBe(1);
   });
 
@@ -866,7 +896,7 @@ describe("startIndexer round-trip", () => {
         embedder: buildHashEmbedder(4),
         openStore: async (_cfg, vault) => {
           openCount++;
-          if (vault.slug === "second") throw new Error("second store fails");
+          if (vault.slug === "second") throw new StoreDimensionMismatchError(8, 4);
           return fakeStore(vault.slug);
         },
         startWatcher: () => ({
@@ -884,7 +914,7 @@ describe("startIndexer round-trip", () => {
     } catch (e) {
       err = e;
     }
-    expect((err as Error)?.message).toBe("second store fails");
+    expect(err).toBeInstanceOf(StoreDimensionMismatchError);
     expect(openCount).toBe(2);
     expect(firstWatcherStopped).toBe(true);
     expect(firstStoreClosed).toBe(true);

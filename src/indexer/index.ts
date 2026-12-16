@@ -34,6 +34,8 @@ export interface IndexerStatus {
   readonly lastIndexedAt: number | null;
   readonly pending: number;
   readonly errors: number;
+  readonly unindexed: number;
+  readonly watcherError: string | null;
 }
 
 export interface SearchOptions {
@@ -90,21 +92,57 @@ export interface IndexerDeps {
   readonly buildPipeline?: typeof buildPipeline;
   readonly now?: () => number;
   readonly stopTimeoutMs?: number;
+  readonly retryBaseMs?: number;
+  readonly retryMaxMs?: number;
 }
 
-interface VaultProgress {
-  state: IndexerState;
-  pending: number;
+export class VaultIndexUnavailableError extends Error {
+  constructor(slug: string, reason: string) {
+    super(`index of vault ${slug} is unavailable: ${reason}`);
+    this.name = "VaultIndexUnavailableError";
+  }
+}
+
+export interface InFlight {
+  track<T>(work: Promise<T>): Promise<T>;
+  size(): number;
+  drain(): Promise<void>;
+}
+
+export function createInFlight(): InFlight {
+  const pending = new Set<Promise<unknown>>();
+  return {
+    track<T>(work: Promise<T>): Promise<T> {
+      const settled = work.finally(() => {
+        pending.delete(settled);
+      });
+      pending.add(settled);
+      return settled;
+    },
+    size(): number {
+      return pending.size;
+    },
+    async drain(): Promise<void> {
+      await Promise.allSettled(Array.from(pending));
+    },
+  };
+}
+
+interface LiveVault {
+  readonly store: VaultStore;
+  readonly pipeline: Pipeline;
+  readonly watcher: WatcherHandle;
 }
 
 interface VaultRuntime {
   readonly slug: string;
-  readonly progress: VaultProgress;
-  readonly store: VaultStore;
-  readonly pipeline: Pipeline;
-  readonly watcher: WatcherHandle;
-  readonly inFlight: Set<Promise<unknown>>;
-  readonly readyPromise: Promise<void>;
+  state: IndexerState;
+  pending: number;
+  refused: number;
+  live: LiveVault | null;
+  unavailable: string | null;
+  readonly inFlight: InFlight;
+  readyPromise: Promise<void>;
 }
 
 const WARMUP_TEXT = "ob:embedder-dim-warmup";
@@ -138,27 +176,19 @@ export function assertHiddenRowPath(path: string): string {
   return path;
 }
 
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 async function sweepUnindexable(
   root: string,
   store: VaultStore,
   pipeline: Pipeline,
-  track: (p: Promise<unknown>) => Promise<unknown>,
-  log: Logger,
-  slug: string,
+  inFlight: InFlight,
 ): Promise<void> {
-  let paths: Iterable<string>;
-  try {
-    paths = (await store.fingerprints()).keys();
-  } catch (e) {
-    log.warn("indexer: startup sweep could not list indexed paths", {
-      vault: slug,
-      error: e instanceof Error ? e.message : String(e),
-    });
-    return;
-  }
-  for (const path of paths) {
+  for (const path of (await store.fingerprints()).keys()) {
     if (await isIndexablePath(root, path)) continue;
-    await track(pipeline.upsert(join(root, path), path).catch(() => undefined));
+    await inFlight.track(pipeline.upsert(join(root, path), path).catch(() => undefined));
   }
 }
 
@@ -184,114 +214,157 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
   const buildPipelineImpl = deps.buildPipeline ?? buildPipeline;
 
   const runtimes = new Map<string, VaultRuntime>();
-  const started: VaultRuntime[] = [];
 
-  const teardownAll = async (): Promise<void> => {
-    await Promise.allSettled(
-      started.map(async (rt) => {
-        rt.pipeline.markStopped();
-        await rt.watcher.stop().catch(() => undefined);
-        await Promise.allSettled(Array.from(rt.inFlight));
-        try {
-          await rt.store.close();
-        } catch {}
-      }),
-    );
+  const failVault = (rt: VaultRuntime, e: unknown): void => {
+    rt.state = "failed";
+    log.error("indexer: vault failed", { vault: rt.slug, error: errorMessage(e) });
   };
 
-  try {
-    for (const vault of cfg.vaults) {
-      const root = join(cfg.dataDir, "vaults", vault.slug);
+  const makeUnavailable = (rt: VaultRuntime, e: unknown): void => {
+    rt.unavailable = errorMessage(e);
+    failVault(rt, e);
+  };
+
+  const teardown = async (rt: VaultRuntime): Promise<void> => {
+    const live = rt.live;
+    if (live === null) return;
+    live.pipeline.markStopped();
+    await live.watcher.stop().catch(() => undefined);
+    await rt.inFlight.drain();
+    try {
+      await live.store.close();
+    } catch {}
+  };
+
+  const startVault = async (vault: VaultConfig, rt: VaultRuntime): Promise<void> => {
+    const root = join(cfg.dataDir, "vaults", vault.slug);
+    let store: VaultStore;
+    try {
       await mkdir(root, { recursive: true, mode: 0o700 });
-      const store = await openStore(cfg, vault, dim);
-      const pipeline = buildPipelineImpl({
+      store = await openStore(cfg, vault, dim);
+    } catch (e) {
+      if (e instanceof StoreDimensionMismatchError) throw e;
+      makeUnavailable(rt, e);
+      return;
+    }
+    const pipeline = buildPipelineImpl(
+      {
         slug: vault.slug,
         root,
         store,
         embedder,
         logger: log,
         ...(deps.now !== undefined ? { now: deps.now } : {}),
-      });
-
-      const inFlight = new Set<Promise<unknown>>();
-
-      const trackInFlight = (p: Promise<unknown>): Promise<unknown> => {
-        inFlight.add(p);
-        const settled = p.finally(() => {
-          inFlight.delete(settled);
-        });
-        return settled;
-      };
-
-      const progress: VaultProgress = { state: "starting", pending: 0 };
-
-      const watcher = startWatcherImpl(
-        root,
-        (ev) => {
-          progress.pending++;
-          const task = pipeline.upsert(ev.absPath, ev.relPath);
-          trackInFlight(task.catch(() => undefined)).finally(() => {
-            progress.pending = Math.max(0, progress.pending - 1);
-          });
+      },
+      {
+        track: (work) => {
+          void rt.inFlight.track(work);
         },
-        { logger: log },
-      );
-
+        ...(deps.retryBaseMs !== undefined ? { retryBaseMs: deps.retryBaseMs } : {}),
+        ...(deps.retryMaxMs !== undefined ? { retryMaxMs: deps.retryMaxMs } : {}),
+      },
+    );
+    const watcher = startWatcherImpl(
+      root,
+      (ev) => {
+        rt.pending++;
+        const task = pipeline.upsert(ev.absPath, ev.relPath);
+        rt.inFlight.track(task.catch(() => undefined)).finally(() => {
+          rt.pending = Math.max(0, rt.pending - 1);
+        });
+      },
+      { logger: log, vault: vault.slug },
+    );
+    rt.live = { store, pipeline, watcher };
+    try {
       await pipeline.hydrateCounters();
+    } catch (e) {
+      await teardown(rt);
+      rt.live = null;
+      makeUnavailable(rt, e);
+      return;
+    }
+    rt.readyPromise = (async (): Promise<void> => {
+      try {
+        await watcher.ready();
+        rt.state = "scanning";
+        await sweepUnindexable(root, store, pipeline, rt.inFlight);
+        await scanVaultImpl(
+          root,
+          async (file, _content, _sha) => {
+            await rt.inFlight.track(
+              pipeline.upsert(file.absPath, file.relPath).catch(() => undefined),
+            );
+          },
+          {
+            lookupFingerprint: (relPath) => store.fingerprint(relPath),
+          },
+        );
+        rt.state = "ready";
+        await store.upkeep?.();
+      } catch (e) {
+        failVault(rt, e);
+      }
+    })();
+  };
 
-      const readyPromise = (async (): Promise<void> => {
-        try {
-          await watcher.ready();
-          progress.state = "scanning";
-          await sweepUnindexable(root, store, pipeline, trackInFlight, log, vault.slug);
-          await scanVaultImpl(
-            root,
-            async (file, _content, _sha) => {
-              await trackInFlight(
-                pipeline.upsert(file.absPath, file.relPath).catch(() => undefined),
-              );
-            },
-            {
-              lookupFingerprint: (relPath) => store.fingerprint(relPath),
-            },
-          );
-          progress.state = "ready";
-          await store.upkeep?.();
-        } catch (e) {
-          progress.state = "failed";
-          log.error("indexer: scan failed", {
-            vault: vault.slug,
-            error: e instanceof Error ? e.message : String(e),
-          });
-        }
-      })();
-      const runtime: VaultRuntime = {
+  try {
+    for (const vault of cfg.vaults) {
+      const rt: VaultRuntime = {
         slug: vault.slug,
-        progress,
-        store,
-        pipeline,
-        watcher,
-        inFlight,
-        readyPromise,
+        state: "starting",
+        pending: 0,
+        refused: 0,
+        live: null,
+        unavailable: null,
+        inFlight: createInFlight(),
+        readyPromise: Promise.resolve(),
       };
-      runtimes.set(vault.slug, runtime);
-      started.push(runtime);
+      runtimes.set(vault.slug, rt);
+      await startVault(vault, rt);
     }
   } catch (e) {
-    await teardownAll();
+    await Promise.allSettled(Array.from(runtimes.values(), teardown));
     throw e;
   }
 
   function snapshot(rt: VaultRuntime): IndexerStatus {
+    const live = rt.live;
+    if (live === null) {
+      return {
+        slug: rt.slug,
+        state: rt.state,
+        documents: 0,
+        chunks: 0,
+        lastIndexedAt: null,
+        pending: 0,
+        errors: rt.refused,
+        unindexed: 0,
+        watcherError: null,
+      };
+    }
+    const counters = live.pipeline.counters;
     return {
       slug: rt.slug,
-      state: rt.progress.state,
-      documents: rt.pipeline.counters.documents.size,
-      chunks: rt.pipeline.counters.chunks,
-      lastIndexedAt: rt.pipeline.counters.lastIndexedAt,
-      pending: rt.progress.pending,
-      errors: rt.pipeline.counters.errors,
+      state: rt.state,
+      documents: counters.documents.size,
+      chunks: counters.chunks,
+      lastIndexedAt: counters.lastIndexedAt,
+      pending: rt.pending,
+      errors: counters.errors,
+      unindexed: live.pipeline.unindexed(),
+      watcherError: live.watcher.lastError()?.message ?? null,
     };
+  }
+
+  function liveVault(slug: string, refusal = false): LiveVault | undefined {
+    const rt = runtimes.get(slug);
+    if (rt === undefined) return undefined;
+    if (rt.live === null) {
+      if (refusal) rt.refused++;
+      throw new VaultIndexUnavailableError(slug, rt.unavailable ?? "not started");
+    }
+    return rt.live;
   }
 
   function resolveVaultPath(slug: string, relPath: string): { abs: string; rel: string } {
@@ -311,7 +384,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       return Array.from(runtimes.values(), snapshot);
     },
     async search(slug: string, query: string, opts: SearchOptions = {}): Promise<SearchHit[]> {
-      const rt = runtimes.get(slug);
+      const rt = liveVault(slug);
       if (rt === undefined) return [];
       const mode = opts.mode ?? "hybrid";
       let vec: Float32Array | null = null;
@@ -336,25 +409,25 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       return filtered.slice(0, limit);
     },
     async reindex(slug: string, path: string): Promise<{ indexed: boolean }> {
-      const rt = runtimes.get(slug);
+      const rt = liveVault(slug, true);
       if (rt === undefined) return { indexed: false };
       const { abs, rel } = resolveVaultPath(slug, path);
       return rt.pipeline.upsert(abs, rel);
     },
     async drop(slug: string, path: string, opts?: DropOptions): Promise<void> {
-      const rt = runtimes.get(slug);
+      const rt = liveVault(slug, true);
       if (rt === undefined) return;
       const { rel } = resolveVaultPath(slug, path);
       await rt.pipeline.remove(rel, opts);
     },
     async dropHidden(slug: string, path: string): Promise<void> {
-      const rt = runtimes.get(slug);
+      const rt = liveVault(slug, true);
       if (rt === undefined) return;
       const rel = assertHiddenRowPath(path);
       await rt.pipeline.upsert(join(cfg.dataDir, "vaults", slug, rel), rel);
     },
     async tags(slug: string, opts: TagListingOptions = {}): Promise<TagListing> {
-      const rt = runtimes.get(slug);
+      const rt = liveVault(slug);
       if (rt === undefined) return { items: [], total: 0 };
       const counts = await rt.store.tagCounts(opts.pathPrefix);
       const items = Array.from(counts, ([tag, count]) => ({ tag, count }));
@@ -362,7 +435,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       return { items: items.slice(0, opts.limit ?? DEFAULT_TAG_LIMIT), total: items.length };
     },
     async indexedPaths(slug: string, prefix: string): Promise<string[]> {
-      const rt = runtimes.get(slug);
+      const rt = liveVault(slug);
       if (rt === undefined) return [];
       return rt.store.indexedPaths(prefix);
     },
@@ -373,14 +446,16 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     stop(): Promise<void> {
       if (stopPromise !== undefined) return stopPromise;
       stopPromise = (async () => {
-        for (const rt of runtimes.values()) rt.pipeline.markStopped();
+        for (const rt of runtimes.values()) rt.live?.pipeline.markStopped();
         await withTimeout(
           Promise.allSettled(
             Array.from(runtimes.values(), async (rt) => {
-              await rt.watcher.stop();
-              await Promise.allSettled(Array.from(rt.inFlight));
+              const live = rt.live;
+              if (live === null) return;
+              await live.watcher.stop();
+              await rt.inFlight.drain();
               await rt.readyPromise;
-              await rt.store.close();
+              await live.store.close();
             }),
           ),
           stopTimeoutMs,

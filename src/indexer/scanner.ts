@@ -199,15 +199,25 @@ export async function scanVault(
   let scanned = 0;
   let skipped = 0;
   let errors = 0;
+  let storeFault: { readonly error: unknown } | undefined;
+
+  async function lookupOrFault(relPath: string): Promise<ScanFingerprint | undefined> {
+    try {
+      return await lookup(relPath);
+    } catch (e) {
+      storeFault ??= { error: e };
+      throw e;
+    }
+  }
 
   async function worker(): Promise<void> {
-    while (true) {
+    while (storeFault === undefined) {
       const next = iterator.next();
       if (next.done === true) return;
       const file = next.value;
       try {
         if (!(await isIndexablePath(root, file.relPath))) continue;
-        const prev = await lookup(file.relPath);
+        const prev = await lookupOrFault(file.relPath);
         if (prev !== undefined) {
           let onDiskMtime: number | undefined;
           try {
@@ -236,5 +246,6 @@ export async function scanVault(
   const workers: Promise<void>[] = [];
   for (let i = 0; i < concurrency; i++) workers.push(worker());
   await Promise.all(workers);
+  if (storeFault !== undefined) throw storeFault.error;
   return { scanned, skipped, errors };
 }

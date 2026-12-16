@@ -166,10 +166,46 @@ async function startVault(label: string, embedder: Embedder = buildHashEmbedder(
   const dataDir = tmpDataDir(label);
   const root = join(dataDir, "vaults", "v");
   mkdirSync(root, { recursive: true });
-  const indexer = await startIndexer(makeConfig({ dataDir }), { logger: silent(), embedder });
+  const indexer = await startIndexer(makeConfig({ dataDir }), {
+    logger: silent(),
+    embedder,
+    retryBaseMs: 50,
+    retryMaxMs: 400,
+  });
   cleanup.push(async () => indexer.stop());
   await waitFor(() => indexer.status("v")?.state === "ready");
   return { dataDir, root, indexer };
+}
+
+async function expectConverged(dataDir: string, root: string): Promise<void> {
+  let disk = new Map<string, string>();
+  let stored = new Map<string, string>();
+  try {
+    await waitFor(
+      async () => {
+        disk = diskHashes(root);
+        stored = await storedHashes(dataDir, "v");
+        return sameMap(disk, stored);
+      },
+      15_000,
+      200,
+    );
+  } catch {
+    expect(Object.fromEntries(stored)).toEqual(Object.fromEntries(disk));
+  }
+}
+
+function outage(): Embedder & { up: boolean } {
+  const base = buildHashEmbedder(4);
+  const e = {
+    dim: 4,
+    up: true,
+    embed(texts: string[]): Promise<Float32Array[]> {
+      if (!e.up) return Promise.reject(new Error("embedder down"));
+      return base.embed(texts);
+    },
+  };
+  return e;
 }
 
 describe("convergence: the index follows the files", () => {
@@ -177,21 +213,22 @@ describe("convergence: the index follows the files", () => {
     test(`random outside edits converge without a restart (seed ${seed})`, async () => {
       const { dataDir, root } = await startVault(`seed-${seed}`);
       await editFromOutside(root, seed, 40);
-      let disk = new Map<string, string>();
-      let stored = new Map<string, string>();
-      try {
-        await waitFor(
-          async () => {
-            disk = diskHashes(root);
-            stored = await storedHashes(dataDir, "v");
-            return sameMap(disk, stored);
-          },
-          15_000,
-          200,
-        );
-      } catch {
-        expect(Object.fromEntries(stored)).toEqual(Object.fromEntries(disk));
+      await expectConverged(dataDir, root);
+    }, 60_000);
+
+    test(`edits during an embedder outage longer than the edits converge (seed ${seed})`, async () => {
+      const embedder = outage();
+      const { dataDir, root, indexer } = await startVault(`outage-${seed}`, embedder);
+      embedder.up = false;
+      await editFromOutside(root, seed, 40);
+      if (diskHashes(root).size > 0) {
+        await waitFor(() => (indexer.status("v")?.unindexed ?? 0) > 0);
       }
+      await sleep(500);
+      expect(indexer.status("v")?.state).toBe("ready");
+      embedder.up = true;
+      await expectConverged(dataDir, root);
+      await waitFor(() => indexer.status("v")?.unindexed === 0);
     }, 60_000);
   }
 

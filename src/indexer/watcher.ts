@@ -17,6 +17,7 @@ export interface WatcherOptions {
   readonly setTimer?: (cb: () => void, ms: number) => unknown;
   readonly clearTimer?: (handle: unknown) => void;
   readonly logger?: Logger;
+  readonly vault?: string;
   readonly onError?: (err: Error) => void;
 }
 
@@ -81,7 +82,7 @@ export function startWatcher(
     const e = err instanceof Error ? err : new Error(String(err));
     lastError = e;
     if (opts.logger !== undefined) {
-      opts.logger.warn("indexer: chokidar error", { error: e.message });
+      opts.logger.warn("indexer: chokidar error", { vault: opts.vault, error: e.message });
     }
     if (opts.onError !== undefined) opts.onError(e);
   });
