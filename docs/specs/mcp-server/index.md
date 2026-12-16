@@ -16,11 +16,38 @@ The MCP server exposes the same multi-vault CRUD and search surface as the REST 
 
 - The MCP server MUST be mounted at `/mcp` on the existing Hono app (plus the scoped variants in [Session scoping](#session-scoping)), handling three methods:
   - `POST /mcp` — client → server JSON-RPC. The response MUST be `Content-Type: application/json` for a single response, or `Content-Type: text/event-stream` when the server needs to stream notifications/responses related to that request.
-  - `GET /mcp` — opens a long-lived server → client SSE stream for messages not tied to an in-flight request (server-initiated notifications, late tool results). MAY return `405 Method Not Allowed` if the server has nothing to push, but the implementation SHOULD support it.
+  - `GET /mcp` — opens a long-lived server → client SSE stream for messages not tied to an in-flight request (server-initiated notifications, late tool results). MAY return `405 Method Not Allowed` if the server has nothing to push, but the implementation SHOULD support it. The stream MUST stay open for as long as the client holds it, however long the server has nothing to send. (**Planned:** [Change 0029](../../changes/0029-mcp-connection-lifecycle.md). Today it is cut after about 12 seconds.)
   - `DELETE /mcp` — explicit session termination by the client.
 - The server MUST issue a session id in the `Mcp-Session-Id` response header on the first request of a session and MUST require that header on every subsequent request for the session.
 - The server MUST NOT bind a separate port; it shares `HTTP_PORT`.
 - The server MUST emit `tools/list_changed` notifications only when vault membership actually changes (which today is only at startup; this is a forward hook).
+
+### Session lifetime
+
+> **Planned:** [Change 0029](../../changes/0029-mcp-connection-lifecycle.md). Not implemented yet.
+
+- A session with no request running, no open `GET` stream, and no request for 24 hours MUST be ended by the server.
+- At most 1000 sessions exist at once. An `initialize` beyond that ends the session idle for longest. If every session has a request running or a stream open, the `initialize` is refused with HTTP `503` and JSON-RPC error `-32000`, and allocates nothing.
+- Ending a session, for whatever reason, releases everything it held. A later request with its id gets the unknown-session answer (HTTP `404`, `-32001`), on which a conforming client starts a new session.
+- Shutdown MUST end every session and its streams before it waits for the listener, so a connected MCP client never delays the exit or changes the exit code.
+
+#### Scenario: Quiet stream survives
+
+- **GIVEN** an MCP client holding `GET /mcp` open with nothing to receive
+- **WHEN** 60 seconds pass
+- **THEN** the stream is still open
+
+#### Scenario: Shutdown with a connected client
+
+- **GIVEN** an MCP client holding `GET /mcp` open
+- **WHEN** the process receives SIGTERM
+- **THEN** the stream ends and the process exits 0 within the shutdown budget
+
+#### Scenario: Abandoned sessions do not accumulate
+
+- **GIVEN** 1000 idle sessions
+- **WHEN** a client sends `initialize`
+- **THEN** it gets a new session, and the session idle for longest is answered as unknown from then on
 
 ### Session scoping
 
@@ -40,7 +67,7 @@ A session MAY be confined to one vault and one folder prefix, so a client (typic
 - In a scoped session the `vault` argument MUST become optional (defaulting to the scoped slug) and the advertised `inputSchema` MUST drop `"vault"` from `required`. A different slug MUST surface `vault_not_found`.
 - A scoped session's `initialize` result MUST carry an `instructions` string stating that all paths are relative to a scoped root, that `vault` may be omitted, and that nothing outside that root is reachable through the session. It MUST NOT describe the root as private — the server has no auth, and the same files stay reachable through the unscoped mount.
 - The path tools, `list_tags`, and `grep` follow the same confinement: `list`, `delete`, `copy`, and `grep` address and report only paths inside the scope; both paths of a `move` or `copy` are scope-relative, so neither can leave the scope; `list_tags` counts only documents inside the scope, with a `prefix` nested under it. Link rewriting after a `move` resolves links against the whole vault but rewrites only notes inside the scope, as [Link rewriting › Notes scanned](../rest-api/link-rewriting.md#notes-scanned) defines; rewritten link text is note content and, like all content, is not path-translated.
-- Vault-level counts reported by `vault_status` (`documents`, `chunks`, `pending`, `errors`) remain vault-wide in a scoped session; the tool description MUST say so.
+- Vault-level counts reported by `vault_status` (`documents`, `chunks`, `pending`, `errors`) remain vault-wide in a scoped session; the tool description MUST say so. `watchdog.logPath` is an absolute path outside the scope, so a scoped session MUST see it as `null`. (**Planned** for `logPath`: [Change 0028](../../changes/0028-error-contract.md).)
 - Scoping is a **containment** mechanism for a cooperating client, NOT an authentication or authorization boundary — see [Constraints](#constraints).
 
 ### Tool design rules
@@ -63,7 +90,7 @@ These rules govern the current tool set and every tool added later.
 
 > Every tool in the table below is implemented: `list` and `delete` by [0019](../../changes/0019-unified-list-and-delete.md), `move` and `copy` by [0020](../../changes/0020-move-and-copy.md), `list_tags` by [0021](../../changes/0021-list-tags.md), and `grep` by [0022](../../changes/0022-grep.md).
 
-The server MUST register exactly these tools. Argument schemas are JSON Schema; every error result MUST set `isError: true` and contain a single text content block with the JSON `{ code, message }`. The read tools (`list_vaults`, `vault_status`, `list`, `read_file`, `search`, `list_tags`, `grep`) MUST advertise `annotations: { readOnlyHint: true }` in `tools/list`, scoped sessions included, so clients can call them without treating them as mutating; no other tool sets it.
+The server MUST register exactly these tools. Argument schemas are JSON Schema; every error result MUST set `isError: true` and contain a single text content block with the JSON `{ code, message, details? }`. The read tools (`list_vaults`, `vault_status`, `list`, `read_file`, `search`, `list_tags`, `grep`) MUST advertise `annotations: { readOnlyHint: true }` in `tools/list`, scoped sessions included, so clients can call them without treating them as mutating; no other tool sets it.
 
 | Name | Input | Output | Mirrors |
 |---|---|---|---|
@@ -71,9 +98,9 @@ The server MUST register exactly these tools. Argument schemas are JSON Schema; 
 | `vault_status` | `{ vault: string }` | `VaultSummary` | `GET /v1/vaults/:slug` |
 | `list` | `{ vault, prefix?, limit?, cursor?, type?, recursive? }` — `type` is `"file"` or `"folder"`; `recursive` defaults to `true` | `{ items: PathEntry[], nextCursor }` | `GET /v1/vaults/:slug/paths` |
 | `read_file` | `{ vault, path, format? }` — `format` is `"text"` (default) or `"binary"` | `{ path, contentType, content, encoding, frontmatter?, pdf?, mtimeMs, size, sha256 }` where `encoding` is `"utf-8"` for text files and extracted-PDF reads, `"base64"` for binary | `GET /v1/vaults/:slug/files/*path` |
-| `write_file` | `{ vault, path, content, encoding?, contentType?, frontmatter? }` — `encoding` defaults to `"utf-8"`; `frontmatter` is only valid when path is Markdown | `{ path, contentType, mtimeMs, size, sha256, created, indexed }` | `PUT /v1/vaults/:slug/files/*path` |
-| `patch_file` | `{ vault, path, edits: [{ old, new, replaceAll? }] }` — text files only | `{ path, contentType, mtimeMs, size, sha256, indexed, edits: number }` | `PATCH /v1/vaults/:slug/files/*path` |
-| `append_file` | `{ vault, path, content }` — text files only | `{ path, contentType, mtimeMs, size, sha256, indexed }` | `POST /v1/vaults/:slug/files/*path:append` |
+| `write_file` | `{ vault, path, content, encoding?, contentType?, frontmatter? }` — `encoding` defaults to `"utf-8"`; `frontmatter` is only valid when path is Markdown (`unsupported_media_type` otherwise, as on REST), and `content` that is not valid base64 under `encoding: "base64"` is `invalid_input` (**planned**, [0026](../../changes/0026-exact-file-edits.md)) | `{ path, contentType, mtimeMs, size, sha256, created, indexed }` | `PUT /v1/vaults/:slug/files/*path` |
+| `patch_file` | `{ vault, path, edits: [{ old, new, replaceAll? }] }` — text files only | `{ path, contentType, mtimeMs, size, sha256, created: false, indexed, edits: number }` | `PATCH /v1/vaults/:slug/files/*path` |
+| `append_file` | `{ vault, path, content }` — text files only | `{ path, contentType, mtimeMs, size, sha256, created: false, indexed }` | `POST /v1/vaults/:slug/files/*path:append` |
 | `create_folder` | `{ vault, path }` — idempotent (mkdir -p) | `{ path, mtimeMs, created }` | `PUT /v1/vaults/:slug/folders/*path` |
 | `delete` | `{ vault, path, recursive? }` — file or folder; `recursive` defaults to `false` | `{ deleted: true }` | `DELETE /v1/vaults/:slug/paths/*path` |
 | `move` | `{ vault, path, destination, overwrite?, updateLinks? }` — file or folder; `overwrite` defaults to `false`, `updateLinks` to `true` | the REST `:move` response body | `POST /v1/vaults/:slug/paths/*path:move` |
@@ -177,7 +204,7 @@ The path tools' descriptions MUST state that they work on files and folders alik
   - Resource URIs MUST take the form `obvault://<slug>/<path>`.
   - `resources/read` of an `obvault://` URI MUST return the document text with `mimeType: "text/markdown"`.
   - Only Markdown files are listed. A page is taken over all files before the rest are dropped, so it can hold fewer resources than the page size, even none, and still carry a cursor. The cursor is opaque; one naming a vault that is no longer configured ends the listing.
-  - A `resources/read` of a URI that does not address a Markdown document in a configured vault MUST fail with JSON-RPC error `-32002` whose `data.code` is `"not_found"`. Any other failure is answered with JSON-RPC error `-32603`, carrying the failure's own message.
+  - A `resources/read` of a URI that does not address a Markdown document in a configured vault MUST fail with JSON-RPC error `-32002` whose `data.code` is `"not_found"`. Any other failure, in `resources/list` as in `resources/read`, is answered with JSON-RPC error `-32603` and a fixed message; the cause goes only to the log, as the [error model](../rest-api/index.md#error-model) requires. (**Planned** for the fixed message: [Change 0028](../../changes/0028-error-contract.md).)
 
 ### Capabilities
 
@@ -207,31 +234,16 @@ src/mcp/
     search.ts
     list_tags.ts
     grep.ts
+  tool.ts         # tool definition type and registry
+  errors.ts       # core error → isError result
   resources.ts    # obvault:// URI handlers
   scope.ts        # URL scope parsing + scoped service-deps wrapper
+  scope-tools.ts  # tool definitions wrapped for a scope
 ```
 
 ### Tool implementation pattern
 
-```ts
-// src/mcp/tools/read_file.ts
-import { z } from "zod";
-const Input = z.object({
-  vault: z.string().min(1),
-  path: z.string().min(1),
-  format: z.enum(["text", "binary"]).default("text"),
-});
-export const readFile = (deps: Deps) => ({
-  name: "read_file",
-  description: "Read any file from a vault. Returns utf-8 text for Markdown and other text files, extracted text for PDFs, and base64 for other binaries. Pass format: \"binary\" for verbatim base64 bytes of any file.",
-  inputSchema: z.toJSONSchema(Input, { io: "input" }),
-  handler: async (raw: unknown) => {
-    const args = Input.parse(raw);
-    const result = await deps.files.read(args.vault, args.path, { format: args.format });
-    return ok(result);
-  },
-});
-```
+Each tool is one file that exports a definition: name, description, input schema, annotations, and a handler that calls one core function. The registry validates the arguments before the handler runs and turns a thrown error into the error result, so a handler contains neither.
 
 The advertised `inputSchema` is the input side of the Zod schema, so a field with a default stays optional on the wire. A success is a single text content block holding the JSON payload, not structured content, so parity tests compare it with the REST body directly.
 
@@ -286,4 +298,6 @@ All tool handlers MUST call into the same internal service modules used by REST 
 | 2026-11-09 | New `move` (links rewritten by default) and `copy` tools mirroring the REST `:move` / `:copy` routes, with scoped-session rules for both paths and for link rewriting. | [Change 0020](../../changes/0020-move-and-copy.md) |
 | 2026-11-09 | New read-only `list_tags` tool. | [Change 0021](../../changes/0021-list-tags.md) |
 | 2026-11-09 | New read-only `grep` tool. | [Change 0022](../../changes/0022-grep.md) |
+| 2026-12-15 | Planned rules from the baseline review: new Session lifetime section, `GET` streams that stay open while quiet, fixed messages for resource failures (replacing "the failure's own message", which exposed absolute paths), `logPath` hidden from scoped sessions, and rejection of invalid base64 and of `frontmatter` on a non-Markdown path. | [0026](../../changes/0026-exact-file-edits.md), [0028](../../changes/0028-error-contract.md), [0029](../../changes/0029-mcp-connection-lifecycle.md) |
+| 2026-12-15 | Stale text corrected against the code: `details` in the error payload, `created` in the patch and append results, the module layout, and the outdated tool code sketch removed. | — |
 | 2026-12-15 | Knowledge moved from code comments: unexpected and unknown-tool errors, resource listing and read errors, and new Design sections on sessions (per-session server, scope cache, early rejection, teardown, cancellation and `grep`'s arrival time) and scoped confinement (re-rooting, indexer translation, trailing-slash filters, scope-root check errors). | [Change 0023](../../changes/0023-zero-code-comments.md) |

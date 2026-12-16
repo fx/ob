@@ -27,15 +27,16 @@
 ### Publishing
 
 - A change to the site merged to `main` MUST be published without manual steps.
-- A change that touches only the site MUST NOT publish a container image, run the server CI suite, or cut a release.
+- A change that touches only the site MUST NOT publish a container image, run the server's tests, or cut a release.
 - A site that fails to build MUST NOT replace the published site.
+- The site's code MUST pass the same formatter, linter, and compiler strictness as the server's, checked on every pull request that touches it. (**Planned:** [Change 0034](../../changes/0034-site-gates.md).)
 
 #### Scenario: Site-only merge
 
 - **GIVEN** a merged PR whose diff is confined to the site
 - **WHEN** it lands on `main`
 - **THEN** the published site reflects it
-- **AND** no `ghcr.io/fx/ob` tag is pushed, the `CI` workflow does not run, and release-please does not propose a version bump for it
+- **AND** no `ghcr.io/fx/ob` tag is pushed, the server's tests do not run, and release-please does not propose a version bump for it
 
 #### Scenario: Broken build
 
@@ -52,7 +53,7 @@ The site is one page. It MUST contain:
 - a short list of core capabilities: Obsidian Sync, natural-language search, REST and MCP access, and a single container;
 - how to point an MCP client at a running server;
 - path-scoped MCP sessions — a URL that confines a session to one vault folder and presents it as the root — featured prominently, with the note that scoping is not an authentication boundary;
-- a brief list of the MCP tools;
+- a brief list of the MCP tools, naming exactly the tools the server on `main` registers (**planned** check and correction: [Change 0034](../../changes/0034-site-gates.md));
 - a plain statement that the server has no built-in authentication and belongs on a private network or behind an authenticating proxy;
 - the license (MIT);
 - links to the GitHub repository (README), releases, and issues.
@@ -129,4 +130,5 @@ Header: `$ ob` wordmark, GitHub link, theme toggle. Hero: headline, one-sentence
 | 2026-09-15 | Initial spec created (planned, not yet implemented) | [0016-landing-site](../../changes/0016-landing-site.md) |
 | 2026-09-15 | Implemented: `site/` package and `Pages` workflow; `site/**` excluded from CI, Docker, and release-please | [0016-landing-site](../../changes/0016-landing-site.md) |
 | 2026-09-15 | Content amended to feature path-scoped MCP sessions and a brief MCP tool list (user request) | [0016-landing-site](../../changes/0016-landing-site.md) |
+| 2026-12-15 | Planned: the site joins the repository's static checks, and its tool list is checked against the server. A site-only change still skips the server's tests and the image, but no longer the static checks. | [0034-site-gates](../../changes/0034-site-gates.md) |
 | 2026-12-15 | Design › Architecture gains what the `pages.yml` and `site/` comments recorded: PRs build without deploying, why there is no `configure-pages` step, why Tailwind scans `@fx/ui`'s `dist`, and the dev server's host allow-list. No behaviour change. | [0023-zero-code-comments](../../changes/0023-zero-code-comments.md) |

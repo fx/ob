@@ -1,0 +1,73 @@
+# 0039: Store maintenance
+
+## Summary
+
+Compact the index while the server runs, so writes do not get slower and the disk does not fill with old versions.
+
+**Spec:** [Vault Indexer](../specs/vault-indexer/)
+**Status:** draft
+**Depends On:** —
+
+## Motivation
+
+LanceDB keeps every version of a table until it is told to compact, and ob never tells it to. Measured at 446edc0:
+
+| Writing 1500 notes of 3 chunks | Today | Compacting every 50 writes |
+|---|---|---|
+| Time per note, first and last 300 | 60 ms, 256 ms | 25 ms, 53 ms |
+| Total | 233 s | 59 s |
+| Disk | 144 MB, 4512 files | 22 MB, 391 files |
+
+One note of 10 chunks rewritten 500 times grows the table from 76 KB to 24 MB, while 192 KB hold its content. Rows added after the indexes were built stay outside them: 340 of 600 in the test.
+
+## Requirements
+
+### Testing Requirements
+
+This change MUST satisfy the project's standing testing rules (see [Architecture › Testing & Lint](../specs/architecture/index.md#testing--lint)). CI runs these on every pull request:
+
+- Tests run under `bun test` only; no `.skip` / `.only`.
+- The 100% per-file line and function coverage gate on `src/` MUST hold (`bun run test:cov`). New code without tests is a defect.
+- A capability on both REST and MCP keeps its parity test under `test/parity/`.
+- LanceDB is exercised with a real store in a temporary directory; calls to Obsidian and OpenAI stay mocked.
+- `bun run lint` and `tsc --noEmit` MUST pass, with no code comment and no inline suppression.
+
+Skipping or weakening any of these rules to land the PR MUST be treated as a bug in the PR, not in the rule.
+
+### Behavior owned by the spec
+
+[Vault Indexer › Store writes › Upkeep](../specs/vault-indexer/index.md#upkeep) owns the guarantee. Their scenarios are this change's acceptance criteria and are not restated here. The change removes their **Planned** markers when it lands.
+
+### What this change owns
+
+- **One PR.** Existing stores shrink on the first run; nothing is rebuilt or embedded again.
+
+## Design
+
+- After every 50 commits to a table, and once after the initial scan, the store runs LanceDB's `optimize` on the table handle it already uses, in the same queue as index builds.
+- Versions older than 10 minutes are removed. Younger ones stay for searches that are still reading them.
+
+### Decisions
+
+- **Decision:** Trigger by number of commits, not by time.
+  - **Why:** The cost comes from commits. An idle vault needs no upkeep.
+- **Decision:** Keep 10 minutes of versions.
+  - **Why:** Removing all of them through a second handle broke the first one in a test ("Not found" on a data file).
+
+### Non-Goals
+
+- A command or route to compact on demand.
+- Extra indexes on `id` or `path`: measured, no gain.
+
+## Tasks
+
+- [ ] Upkeep in `src/indexer/store.ts`, with its interval and retention as constants.
+  - [ ] Growth test: 200 rewrites of one note stay under a fixed number of files and versions (605 files today), with retention shortened.
+  - [ ] Searches and writes running during upkeep all succeed and return full results.
+  - [ ] A failing upkeep run is logged, fails no write, and is tried again after the next 50 commits.
+  - [ ] After the initial scan of 600 rows, no row is outside the indexes.
+- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+
+## References
+
+- Spec: [Vault Indexer](../specs/vault-indexer/)
