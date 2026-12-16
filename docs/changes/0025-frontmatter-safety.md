@@ -5,7 +5,7 @@
 Stop executing note frontmatter. Today a note that starts with `---js` runs as JavaScript in the server process as soon as it is indexed. One module replaces every direct use of the frontmatter library, treats anything but a closed YAML mapping as ordinary content, and writes frontmatter back without loss.
 
 **Spec:** [REST API](../specs/rest-api/), [Vault Indexer](../specs/vault-indexer/)
-**Status:** draft
+**Status:** complete
 **Depends On:** —
 
 ## Motivation
@@ -70,14 +70,14 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 
 ## Tasks
 
-- [ ] Add `src/frontmatter.ts` and move every caller to it; declare `js-yaml` and its types at exact versions; remove `gray-matter`.
-  - [ ] Table test over block shapes, each read twice: YAML mapping, empty, comment only, unclosed, scalar, list, invalid YAML, duplicate key, `---js`, `---javascript`, `---JS`, `---json`, `---toml`, CRLF line ends, byte-order mark, `---` later in the body, nested aliases past the limit, a long string anchored once and referenced 10,001 times (no frontmatter), a merge of 101 empty mappings (no frontmatter), a list of 20,000 values with no alias (read whole), 3,000 mappings each keyed by an empty mapping (read whole), 1,000 mappings each keyed by a date (read whole), a list key holding an alias to a long string, used 10,001 times (no frontmatter), a mapping key built from a very long array (read without hanging), an empty block followed by a second YAML block. Every row asserts `content` and `frontmatter`. A row read as having no frontmatter also asserts that `content` is the whole note, byte for byte; a row with a block, that `content` is every byte after the closing fence line.
-  - [ ] Security test: a `---js` note that would set a global, sent through the indexer, the JSON read and MCP `read_file`, sets nothing.
-  - [ ] Round-trip test: keys needing quotes (`see: also`, `yes`, `null`, a number, a key with a newline, an empty key), nested values, and an empty `frontmatter` with content that begins with a YAML block read back equal after a write, and three cycles leave the bytes of the third equal to the first.
-  - [ ] Memory: parsing the same note in many versions keeps no reference (no module-level store in `src/frontmatter.ts`).
-- [ ] Ban both libraries outside `src/frontmatter.ts` with Biome `noRestrictedImports` (nursery in 1.9.4). Measured on `gray-matter`: 3 hits today, all real.
-- [ ] Release notes: say that notes could execute code, and that deployments with untrusted writers should upgrade.
-- [ ] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
+- [x] Add `src/frontmatter.ts` and move every caller to it; declare `js-yaml` and its types at exact versions; remove `gray-matter`.
+  - [x] Table test over block shapes, each read twice: YAML mapping, empty, comment only, unclosed, scalar, list, invalid YAML, duplicate key, `---js`, `---javascript`, `---JS`, `---json`, `---toml`, CRLF line ends, byte-order mark, `---` later in the body, nested aliases past the limit, a long string anchored once and referenced 10,001 times (no frontmatter), a merge of 101 empty mappings (no frontmatter), a list of 20,000 values with no alias (read whole), 3,000 mappings each keyed by an empty mapping (read whole), 1,000 mappings each keyed by a date (read whole), a list key holding an alias to a long string, used 10,001 times (no frontmatter), a mapping key built from a very long array (read without hanging), an empty block followed by a second YAML block. Every row asserts `content` and `frontmatter`. A row read as having no frontmatter also asserts that `content` is the whole note, byte for byte; a row with a block, that `content` is every byte after the closing fence line.
+  - [x] Security test: a `---js` note that would set a global, sent through the indexer, the JSON read and MCP `read_file`, sets nothing.
+  - [x] Round-trip test: keys needing quotes (`see: also`, `yes`, `null`, a number, a key with a newline, an empty key), nested values, and an empty `frontmatter` with content that begins with a YAML block read back equal after a write, and three cycles leave the bytes of the third equal to the first.
+  - [x] Memory: parsing the same note in many versions keeps no reference (no module-level store in `src/frontmatter.ts`).
+- [x] Ban both libraries outside `src/frontmatter.ts` with Biome `noRestrictedImports` (nursery in 1.9.4). Measured on `gray-matter`: 3 hits today, all real.
+- [x] Release notes: say that notes could execute code, and that deployments with untrusted writers should upgrade.
+- [x] Tracking: tick this list, set Status to complete, remove the spec's **Planned** markers for this change, sync `docs/index.yml` / `docs/index.md`.
 
 ## Open Questions
 

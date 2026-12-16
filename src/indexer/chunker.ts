@@ -1,8 +1,8 @@
-import matter from "gray-matter";
 import { remark } from "remark";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
+import { parseNote } from "../frontmatter.ts";
 
 export const MAX_CHUNK_CHARS = 1500;
 
@@ -26,28 +26,6 @@ export function composeEmbedText(
   const headingLine = headingPath.length === 0 ? "" : headingPath.join(" > ");
   if (headingLine === "") return `${path}\n\n${body}`;
   return `${path}\n${headingLine}\n\n${body}`;
-}
-
-function normalizeFrontmatterValue(v: unknown): unknown {
-  if (v instanceof Date) return v.toISOString();
-  if (Array.isArray(v)) return v.map(normalizeFrontmatterValue);
-  if (v !== null && typeof v === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      out[k] = normalizeFrontmatterValue(val);
-    }
-    return out;
-  }
-  return v;
-}
-
-function normalizeFrontmatter(input: unknown): Record<string, unknown> {
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return {};
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
-    out[k] = normalizeFrontmatterValue(v);
-  }
-  return out;
 }
 
 function normalizeWikilink(raw: string): string | undefined {
@@ -228,8 +206,8 @@ function detectFlatList(
 }
 
 export function chunkMarkdown(source: string, path = ""): Chunk[] {
-  const parsed = matter(source);
-  const frontmatter = normalizeFrontmatter(parsed.data);
+  const parsed = parseNote(source);
+  const frontmatter = parsed.frontmatter;
 
   const processor = remark().use(remarkGfm).use(remarkFrontmatter, ["yaml"]);
   const ast = processor.parse(parsed.content) as { type: string; children?: unknown[] };

@@ -151,8 +151,6 @@ Rules shared by every operation on a file or folder, on both adapters:
 
 #### Frontmatter
 
-> **Planned:** [Change 0025](../../changes/0025-frontmatter-safety.md). Not implemented yet.
-
 One reading of frontmatter applies everywhere a note is interpreted: the JSON read, MCP `read_file`, writes that take a `frontmatter` object, and the [chunker](../vault-indexer/index.md#chunker).
 
 - A note has frontmatter iff its first line is exactly `---`, a later line is exactly `---`, and the text between them is YAML that parses to a mapping or is empty. Trailing spaces on the two fence lines, and a byte-order mark before the first, are ignored. `content` is then every byte after the closing fence line.
@@ -782,3 +780,4 @@ Each grep's scan runs in a worker, so a runaway regular expression never evaluat
 | 2026-12-15 | Planned rules from the baseline review: shared rules for every file and folder operation (canonical paths, containment at each call under the lock, hidden temporary files that never outlive a failure, response metadata of the published bytes), one Frontmatter definition that never executes a note and never loses its text, literal and byte-preserving `PATCH`, a 255-byte segment limit, skipping unreadable entries, a code-to-status table with `payload_too_large`, and fixed messages for `502`. | [0025](../../changes/0025-frontmatter-safety.md), [0026](../../changes/0026-exact-file-edits.md), [0027](../../changes/0027-single-write-path.md), [0028](../../changes/0028-error-contract.md) |
 | 2026-12-15 | Stale text corrected against the code: text file types, `created` in the `PATCH` response, no per-arm `scores` in search hits, and the outdated code sketches in Design removed. | — |
 | 2026-12-15 | Knowledge from removed code comments: Path validation states the backslash separator, drive-prefix, UTF-8 byte-limit, symlink and file-as-folder refusals, Error model forbids exposing the filesystem layout or an unexpected failure's text, File CRUD records why a failed reindex is not an error and that PDF extraction is unbounded, Link rewriting states that a vault it cannot fully list is never rewritten, and Design gains Locking and Grep. No behaviour change. | [Change 0023](../../changes/0023-zero-code-comments.md) |
+| 2026-12-16 | Implemented: the [Frontmatter](#frontmatter) rules. One module reads and writes frontmatter for the JSON read, MCP `read_file`, `frontmatter` writes and the chunker; `gray-matter` is gone. | [0025](../../changes/0025-frontmatter-safety.md) |

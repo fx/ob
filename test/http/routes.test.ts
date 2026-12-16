@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadPdfFixture } from "../helpers/loadPdfFixture.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "../helpers/vaultStatus.ts";
@@ -107,8 +107,42 @@ describe("file CRUD", () => {
       sha256: string;
     };
     expect(body.path).toBe("n.md");
-    expect(body.content.trim()).toBe("body");
+    expect(body.content).toBe("body");
     expect(body.frontmatter.tags).toEqual(["a"]);
+  });
+
+  test("a leading horizontal rule is content, and writing it back keeps the bytes", async () => {
+    const fx = await makeHttpFixture("getjson-rule");
+    cleanup.push(fx.stop);
+    await waitFor(() => fx.indexer.status("v")?.state === "ready");
+    const text = "---\nnot closed\n\nreal content\n";
+    writeFileSync(join(fx.vaultRoot, "x.md"), text);
+    const res = await fx.app.request("/v1/vaults/v/files/x.md", {
+      headers: { accept: "application/json" },
+    });
+    const body = (await res.json()) as { content: string; frontmatter: Record<string, unknown> };
+    expect(body).toMatchObject({ content: text, frontmatter: {} });
+    const put = await fx.app.request("/v1/vaults/v/files/x.md", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: body.content, frontmatter: body.frontmatter }),
+    });
+    expect(put.status).toBe(200);
+    expect(readFileSync(join(fx.vaultRoot, "x.md"), "utf8")).toBe(text);
+  });
+
+  test("invalid YAML frontmatter reads as the whole text every time", async () => {
+    const fx = await makeHttpFixture("getjson-invalid-yaml");
+    cleanup.push(fx.stop);
+    const text = "---\na: [1, 2\n---\nbody\n";
+    writeFileSync(join(fx.vaultRoot, "x.md"), text);
+    for (let i = 0; i < 2; i += 1) {
+      const res = await fx.app.request("/v1/vaults/v/files/x.md", {
+        headers: { accept: "application/json" },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ content: text, frontmatter: {} });
+    }
   });
 
   test("GET with Accept: application/json on non-Markdown returns 406", async () => {

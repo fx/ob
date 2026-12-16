@@ -89,9 +89,7 @@ describe("writeFile", () => {
     });
     expect(result.indexed).toBe(true);
     const onDisk = readFileSync(join(fx.root, "n.md"), "utf8");
-    expect(onDisk.startsWith("---\n")).toBe(true);
-    expect(onDisk).toContain('when: "2026-05-03T00:00:00.000Z"');
-    expect(onDisk).toContain("body");
+    expect(onDisk).toBe("---\ntags:\n  - a\n  - b\nwhen: '2026-05-03T00:00:00.000Z'\n---\nbody");
   });
 
   test("Markdown PUT with empty frontmatter object does not emit fences", async () => {

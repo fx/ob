@@ -67,7 +67,7 @@ test("write_file with frontmatter on Markdown", async () => {
   });
   expect(r.isError).toBeUndefined();
   const onDisk = readFileSync(join(fx.vaultRoot, "n.md"), "utf8");
-  expect(onDisk).toContain('title: "hi"');
+  expect(onDisk).toBe("---\ntitle: hi\n---\nbody");
 });
 
 test("write_file Markdown with base64 encoding decodes to UTF-8 text", async () => {

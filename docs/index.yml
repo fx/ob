@@ -201,7 +201,7 @@ changes:
     path: changes/0025-frontmatter-safety.md
     description: One frontmatter reader and writer for the chunker, REST and MCP that never executes a note, treats anything but a closed YAML mapping as content, and round-trips without loss; gray-matter removed.
     spec: rest-api
-    status: draft
+    status: complete
     depends_on: []
   - id: "0026"
     name: exact-file-edits
