@@ -765,3 +765,20 @@ describe("VaultChild — the vault password never reaches the log", () => {
     expect(text).not.toContain("beta");
   });
 });
+
+describe("VaultChild — a stop signal raised before it was built", () => {
+  test("never spawns ob sync and reports itself stopped", async () => {
+    const sp = createFakeSpawner();
+    const child = new VaultChild(VAULT, {
+      spawner: sp,
+      logger: silentLog,
+      now: () => 0,
+      sleep: noSleep,
+      signal: AbortSignal.abort(),
+    });
+    await child.start();
+    await child.awaitExit();
+    expect(sp.calls).toHaveLength(0);
+    expect(child.snapshot().pid).toBeNull();
+  });
+});

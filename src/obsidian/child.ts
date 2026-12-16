@@ -172,6 +172,7 @@ export class VaultChild {
     this.stopSignal = new Promise<void>((resolve) => {
       this.resolveStopSignal = resolve;
     });
+    if (deps.signal?.aborted === true) this.requestStop("SIGTERM");
     deps.signal?.addEventListener("abort", () => this.requestStop("SIGTERM"), { once: true });
   }
 
@@ -264,6 +265,7 @@ export class VaultChild {
 
   start(): Promise<void> {
     if (this.loopPromise !== null) return this.loopPromise;
+    if (this.stopRequested) return Promise.resolve();
     this.loopPromise = this.runLoop();
     return this.loopPromise;
   }
