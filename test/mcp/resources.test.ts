@@ -110,6 +110,9 @@ describe("resources/list", () => {
     cleanup.push(fx.stop);
     const list = await fx.resources.list(undefined);
     expect(list.resources).toEqual([]);
+    const forged = await fx.resources.list("!!!").catch((e: unknown) => e);
+    expect(forged).toBeInstanceOf(McpError);
+    expect((forged as McpError).code).toBe(-32602);
   });
 
   test("propagates nextCursor when a vault page is full (within-slug pagination)", async () => {

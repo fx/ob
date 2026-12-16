@@ -101,12 +101,10 @@ export function buildResourceHandler(
 ): ResourceHandler {
   return {
     async list(cursor: string | undefined): Promise<ResourceListResult> {
-      const all = slugs();
-      if (all.length === 0) return { resources: [] };
       const decoded = decodeResourceCursor(deps, cursor);
-      const startSlug = decoded?.slug ?? all[0];
-      if (!all.includes(startSlug ?? "")) return { resources: [] };
-      const slug = startSlug as string;
+      const all = slugs();
+      const slug = decoded?.slug ?? all[0];
+      if (slug === undefined || !all.includes(slug)) return { resources: [] };
       let page: Awaited<ReturnType<typeof listPaths>>;
       try {
         page = await listPaths(deps, slug, {
