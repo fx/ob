@@ -58,7 +58,7 @@ function parseLcov(text: string): FileStats[] {
 function sourceFiles(root: string): string[] {
   const dir = join(root, "src");
   return (readdirSync(dir, { recursive: true }) as string[])
-    .filter((p) => /\.(ts|tsx|js|mjs)$/.test(p) && !p.endsWith(".d.ts"))
+    .filter((p) => /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(p) && !/\.d\.[mc]?ts$/.test(p))
     .map((p) => relative(root, join(dir, p)).split("\\").join("/"))
     .sort();
 }

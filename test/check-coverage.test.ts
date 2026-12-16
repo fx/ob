@@ -57,6 +57,34 @@ describe("check-coverage", () => {
     expect(check(root).code).toBe(0);
   });
 
+  for (const ext of ["tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]) {
+    test(`an unloaded .${ext} source file fails the check`, () => {
+      const root = project(
+        {
+          "src/loaded.ts": "export const a = 1;\n",
+          [`src/unloaded.${ext}`]: "export function b() {\n  return 2;\n}\n",
+        },
+        [record("src/loaded.ts", 1, 1)],
+      );
+      const out = check(root);
+      expect(out.code).toBe(1);
+      expect(out.stderr).toContain(`src/unloaded.${ext}: not loaded by any test`);
+    });
+  }
+
+  test("declaration files need no test, whatever their module kind", () => {
+    const root = project(
+      {
+        "src/loaded.ts": "export const a = 1;\n",
+        "src/a.d.ts": "export declare const a: number;\n",
+        "src/b.d.mts": "export declare const b: number;\n",
+        "src/c.d.cts": "export declare const c: number;\n",
+      },
+      [record("src/loaded.ts", 1, 1)],
+    );
+    expect(check(root)).toEqual({ code: 0, stderr: "" });
+  });
+
   test("a file that holds only types needs no test", () => {
     const root = project(
       {
