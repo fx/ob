@@ -123,7 +123,7 @@ export function createInFlight(): InFlight {
       return pending.size;
     },
     async drain(): Promise<void> {
-      await Promise.allSettled(Array.from(pending));
+      while (pending.size > 0) await Promise.allSettled(Array.from(pending));
     },
   };
 }
@@ -365,14 +365,19 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     };
   }
 
-  function liveVault(slug: string, refusal = false): LiveVault | undefined {
+  function withLive<T>(
+    slug: string,
+    refusal: boolean,
+    absent: T,
+    work: (live: LiveVault) => Promise<T>,
+  ): Promise<T> {
     const rt = runtimes.get(slug);
-    if (rt === undefined) return undefined;
+    if (rt === undefined) return Promise.resolve(absent);
     if (rt.live === null) {
       if (refusal) rt.refused++;
-      throw new VaultIndexUnavailableError(slug, rt.unavailable ?? "not started");
+      return Promise.reject(new VaultIndexUnavailableError(slug, rt.unavailable ?? "not started"));
     }
-    return rt.live;
+    return rt.inFlight.track(work(rt.live));
   }
 
   function resolveVaultPath(slug: string, relPath: string): { abs: string; rel: string } {
@@ -391,61 +396,59 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     list(): IndexerStatus[] {
       return Array.from(runtimes.values(), snapshot);
     },
-    async search(slug: string, query: string, opts: SearchOptions = {}): Promise<SearchHit[]> {
-      const rt = liveVault(slug);
-      if (rt === undefined) return [];
-      const mode = opts.mode ?? "hybrid";
-      let vec: Float32Array | null = null;
-      if (mode !== "fts") {
-        const [embedded] = await embedder.embed([query]);
-        if (embedded === undefined) return [];
-        vec = embedded;
-      }
-      const limit = opts.limit ?? 20;
-      const lambda = opts.mmrLambda ?? DEFAULT_LAMBDA;
-      const maxPerPath = opts.maxPerPath ?? DEFAULT_MAX_PER_PATH;
-      const threshold = opts.threshold ?? DEFAULT_THRESHOLD;
-      const topK = Math.max(60, 3 * limit);
-      const fused = await rt.store.searchHybrid(vec, query, {
-        limit,
-        mode,
-        perArmCandidates: topK,
-        ...(opts.filter !== undefined ? { filter: opts.filter } : {}),
+    search(slug: string, query: string, opts: SearchOptions = {}): Promise<SearchHit[]> {
+      return withLive(slug, false, [], async (live) => {
+        const mode = opts.mode ?? "hybrid";
+        let vec: Float32Array | null = null;
+        if (mode !== "fts") {
+          const [embedded] = await embedder.embed([query]);
+          if (embedded === undefined) return [];
+          vec = embedded;
+        }
+        const limit = opts.limit ?? 20;
+        const lambda = opts.mmrLambda ?? DEFAULT_LAMBDA;
+        const maxPerPath = opts.maxPerPath ?? DEFAULT_MAX_PER_PATH;
+        const threshold = opts.threshold ?? DEFAULT_THRESHOLD;
+        const topK = Math.max(60, 3 * limit);
+        const fused = await live.store.searchHybrid(vec, query, {
+          limit,
+          mode,
+          perArmCandidates: topK,
+          ...(opts.filter !== undefined ? { filter: opts.filter } : {}),
+        });
+        const diversified = applyMmr(fused, { lambda, maxPerPath, topK });
+        const filtered = applyThreshold(diversified, threshold);
+        return filtered.slice(0, limit);
       });
-      const diversified = applyMmr(fused, { lambda, maxPerPath, topK });
-      const filtered = applyThreshold(diversified, threshold);
-      return filtered.slice(0, limit);
     },
-    async reindex(slug: string, path: string): Promise<{ indexed: boolean }> {
-      const rt = liveVault(slug, true);
-      if (rt === undefined) return { indexed: false };
-      const { abs, rel } = resolveVaultPath(slug, path);
-      return rt.pipeline.upsert(abs, rel);
+    reindex(slug: string, path: string): Promise<{ indexed: boolean }> {
+      return withLive(slug, true, { indexed: false }, async (live) => {
+        const { abs, rel } = resolveVaultPath(slug, path);
+        return live.pipeline.upsert(abs, rel);
+      });
     },
-    async drop(slug: string, path: string, opts?: DropOptions): Promise<void> {
-      const rt = liveVault(slug, true);
-      if (rt === undefined) return;
-      const { rel } = resolveVaultPath(slug, path);
-      await rt.pipeline.remove(rel, opts);
+    drop(slug: string, path: string, opts?: DropOptions): Promise<void> {
+      return withLive(slug, true, undefined, async (live) => {
+        const { rel } = resolveVaultPath(slug, path);
+        await live.pipeline.remove(rel, opts);
+      });
     },
-    async dropHidden(slug: string, path: string): Promise<void> {
-      const rt = liveVault(slug, true);
-      if (rt === undefined) return;
-      const rel = assertHiddenRowPath(path);
-      await rt.pipeline.upsert(join(cfg.dataDir, "vaults", slug, rel), rel);
+    dropHidden(slug: string, path: string): Promise<void> {
+      return withLive(slug, true, undefined, async (live) => {
+        const rel = assertHiddenRowPath(path);
+        await live.pipeline.upsert(join(cfg.dataDir, "vaults", slug, rel), rel);
+      });
     },
-    async tags(slug: string, opts: TagListingOptions = {}): Promise<TagListing> {
-      const rt = liveVault(slug);
-      if (rt === undefined) return { items: [], total: 0 };
-      const counts = await rt.store.tagCounts(opts.pathPrefix);
-      const items = Array.from(counts, ([tag, count]) => ({ tag, count }));
-      items.sort((a, b) => b.count - a.count || compareCodePoints(a.tag, b.tag));
-      return { items: items.slice(0, opts.limit ?? DEFAULT_TAG_LIMIT), total: items.length };
+    tags(slug: string, opts: TagListingOptions = {}): Promise<TagListing> {
+      return withLive(slug, false, { items: [], total: 0 }, async (live) => {
+        const counts = await live.store.tagCounts(opts.pathPrefix);
+        const items = Array.from(counts, ([tag, count]) => ({ tag, count }));
+        items.sort((a, b) => b.count - a.count || compareCodePoints(a.tag, b.tag));
+        return { items: items.slice(0, opts.limit ?? DEFAULT_TAG_LIMIT), total: items.length };
+      });
     },
-    async indexedPaths(slug: string, prefix: string): Promise<string[]> {
-      const rt = liveVault(slug);
-      if (rt === undefined) return [];
-      return rt.store.indexedPaths(prefix);
+    indexedPaths(slug: string, prefix: string): Promise<string[]> {
+      return withLive(slug, false, [], (live) => live.store.indexedPaths(prefix));
     },
     async isIndexable(slug: string, path: string): Promise<boolean> {
       if (!runtimes.has(slug)) return false;

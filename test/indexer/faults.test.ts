@@ -247,3 +247,99 @@ describe("fault table: a store that cannot be read fails its vault and only its 
     await expectOnlyAFails(dataDir, indexer);
   }, 30_000);
 });
+
+interface Held {
+  readonly events: string[];
+  readonly entered: Promise<void>;
+  release(): void;
+}
+
+function holdingSearch(store: VaultStore): { store: VaultStore; held: Held } {
+  const events: string[] = [];
+  let enter = (): void => undefined;
+  const entered = new Promise<void>((r) => {
+    enter = r;
+  });
+  let release = (): void => undefined;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const wrapped: VaultStore = {
+    ...store,
+    searchHybrid: async (...args) => {
+      events.push("search start");
+      enter();
+      await gate;
+      const hits = await store.searchHybrid(...args);
+      events.push("search end");
+      return hits;
+    },
+    close: async () => {
+      events.push("close");
+      await store.close();
+    },
+  };
+  return { store: wrapped, held: { events, entered, release } };
+}
+
+describe("an index call in progress keeps its vault's store open", () => {
+  test("a scan that fails closes the store only after a running search settles", async () => {
+    const dataDir = await seededDataDir("held-scan");
+    let held: Held | undefined;
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, v, d) => {
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        if (v.slug !== "a") return store;
+        const h = holdingSearch(store);
+        held = h.held;
+        return h.store;
+      },
+      scanVault: async (root, process, opts) => {
+        if (!root.endsWith(join("vaults", "a"))) return scanVault(root, process, opts);
+        await held?.entered;
+        throw new Error("scan unreadable");
+      },
+    });
+    cleanup.push(() => indexer.stop());
+    const search = indexer.search("a", "note", { mode: "fts" });
+    await waitFor(() => indexer.status("a")?.state === "failed");
+    await new Promise<void>((r) => setTimeout(r, 100));
+    expect(held?.events).toEqual(["search start"]);
+    await expect(indexer.search("a", "note")).rejects.toBeInstanceOf(VaultIndexUnavailableError);
+    await expect(indexer.reindex("a", vaultPath("a.md"))).rejects.toBeInstanceOf(
+      VaultIndexUnavailableError,
+    );
+    held?.release();
+    await search;
+    await waitFor(() => held?.events.includes("close") === true);
+    expect(held?.events).toEqual(["search start", "search end", "close"]);
+  }, 30_000);
+
+  test("stopping the indexer closes the store only after a running search settles", async () => {
+    const dataDir = await seededDataDir("held-stop");
+    let held: Held | undefined;
+    const indexer = await startIndexer(makeConfig(dataDir), {
+      logger: silent(),
+      embedder: buildHashEmbedder(4),
+      openStore: async (c, v, d) => {
+        const store = await openVaultStore({ dataDir: c.dataDir, slug: v.slug, dim: d });
+        if (v.slug !== "a") return store;
+        const h = holdingSearch(store);
+        held = h.held;
+        return h.store;
+      },
+    });
+    await waitFor(() => indexer.list().every((s) => s.state === "ready"));
+    const search = indexer.search("a", "note", { mode: "fts" });
+    await held?.entered;
+    const stopped = indexer.stop();
+    await new Promise<void>((r) => setTimeout(r, 100));
+    expect(held?.events).toEqual(["search start"]);
+    held?.release();
+    await search;
+    await stopped;
+    expect(held?.events).toEqual(["search start", "search end", "close"]);
+  }, 30_000);
+});
