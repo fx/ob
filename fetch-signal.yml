@@ -7,7 +7,17 @@ rule:
   all:
     - has:
         field: function
-        regex: ^([A-Za-z_$][\w$]*\.)*fetch\w*$
+        any:
+          - kind: identifier
+            regex: ^fetch\w*$
+          - kind: member_expression
+            has:
+              field: property
+              regex: ^fetch\w*$
+          - kind: subscript_expression
+            has:
+              field: index
+              regex: ^["'`]fetch\w*["'`]$
     - not:
         has:
           field: arguments

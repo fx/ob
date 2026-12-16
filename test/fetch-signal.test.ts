@@ -45,10 +45,19 @@ test("reports a fetch without a signal, under any name, and accepts one with a s
       "export const f = (u: string, init: RequestInit) => globalThis.fetch(u, init);",
       "export const g = (deps: { fetch: typeof fetch }, u: string, s: AbortSignal) => deps.fetch(u, { signal: s });",
       "export const h = (o: { prefetch(): void }) => o.prefetch();",
+      "export const i = (getDeps: () => { fetch: typeof fetch }, u: string) => getDeps().fetch(u, {});",
+      "export const j = (getDeps: () => { fetch: typeof fetch }, u: string, signal: AbortSignal) => getDeps().fetch(u, { signal });",
+      "export const k = (deps: { fetch: typeof fetch } | undefined, u: string) => deps?.fetch(u, {});",
+      "export const l = (deps: { fetch: typeof fetch } | undefined, u: string, s: AbortSignal) => deps?.fetch(u, { signal: s });",
+      "export const m = (deps: { fetchImpl?: typeof fetch }, u: string) => deps.fetchImpl?.(u);",
+      "export const n = (deps: { fetchImpl?: typeof fetch }, u: string, signal: AbortSignal) => deps.fetchImpl?.(u, { signal });",
+      'export const o = (u: string) => globalThis["fetch"](u, {});',
+      'export const p = (u: string, signal: AbortSignal) => globalThis["fetch"](u, { signal });',
+      "export const q = (deps: { fetch: typeof fetch }[], u: string) => deps[0]?.fetch(u);",
       "",
     ].join("\n"),
   );
-  expect(result.lines).toEqual([1, 2, 5, 6]);
+  expect(result.lines).toEqual([1, 2, 5, 6, 9, 11, 13, 15, 17]);
   expect(result.code).not.toBe(0);
 });
 
