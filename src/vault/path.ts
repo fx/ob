@@ -24,11 +24,7 @@ export function isCanonicalPath(path: string): boolean {
 
 export function safeJoin(root: string, rel: VaultPath): string {
   assertSafeRelativePath(rel);
-  const abs = resolve(root, rel);
-  if (abs === resolve(root)) {
-    throw new InvalidPathError(rel, "resolves to the vault root");
-  }
-  return abs;
+  return resolve(root, rel);
 }
 
 export async function assertNotSymlinkEscape(absPath: string, root: string): Promise<void> {
