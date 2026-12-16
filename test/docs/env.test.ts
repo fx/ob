@@ -30,6 +30,8 @@ const PROVIDERS: Readonly<Record<string, Env>> = {
   openai: { EMBEDDING_PROVIDER: "openai", OPENAI_API_KEY: "sk-docs-check" },
 };
 
+const BASES: readonly Env[] = [{}, ...Object.values(PROVIDERS)];
+
 const PROBE = "7";
 
 function sources(): Sources {
@@ -104,16 +106,31 @@ function compareNames(
   return [...missing, ...extra];
 }
 
+function withProvider(env: Env): string {
+  return env.EMBEDDING_PROVIDER === undefined
+    ? ""
+    : ` with EMBEDDING_PROVIDER=${env.EMBEDDING_PROVIDER}`;
+}
+
+function firstChange(bases: readonly Env[], name: string, value: string): Env | undefined {
+  return bases.find((providerEnv) => {
+    if (name in providerEnv) return false;
+    const base = { ...REQUIRED, ...providerEnv };
+    return !sameOutcome(base, { ...base, [name]: value });
+  });
+}
+
 function checkDefaults(row: Row): string[] {
   return documentedDefaults(row.description).flatMap((d) => {
-    const providerEnv = d.provider === undefined ? {} : PROVIDERS[d.provider];
-    if (providerEnv === undefined)
+    const providerEnv = d.provider === undefined ? undefined : PROVIDERS[d.provider];
+    if (d.provider !== undefined && providerEnv === undefined)
       return [`${row.where}: ${row.name} names unknown provider ${d.provider}`];
-    const base = { ...REQUIRED, ...providerEnv };
-    return sameOutcome(base, { ...base, [row.name]: d.value })
+    const bases = providerEnv === undefined ? BASES : [providerEnv];
+    const changed = firstChange(bases, row.name, d.value);
+    return changed === undefined
       ? []
       : [
-          `${row.where}: ${row.name} documents default ${JSON.stringify(d.value)}${d.provider === undefined ? "" : ` for ${d.provider}`}, which is not what loadConfig uses`,
+          `${row.where}: ${row.name} documents default ${JSON.stringify(d.value)}${d.provider === undefined ? withProvider(changed) : ` for ${d.provider}`}, which is not what loadConfig uses`,
         ];
   });
 }
@@ -145,15 +162,11 @@ function checkExample(
   );
   for (const line of lines) {
     if (line.value === "" || required.includes(line.name)) continue;
-    const bases = line.commented ? [{}] : [{}, ...Object.values(PROVIDERS)];
-    for (const providerEnv of bases) {
-      if (line.name in providerEnv) continue;
-      const base = { ...REQUIRED, ...providerEnv };
-      if (!sameOutcome(base, { ...base, [line.name]: line.value })) {
-        problems.push(
-          `.env.example: ${line.name}=${line.value} is not the default${providerEnv.EMBEDDING_PROVIDER === undefined ? "" : ` with EMBEDDING_PROVIDER=${providerEnv.EMBEDDING_PROVIDER}`}`,
-        );
-      }
+    const changed = firstChange(BASES, line.name, line.value);
+    if (changed !== undefined) {
+      problems.push(
+        `.env.example: ${line.commented ? "# " : ""}${line.name}=${line.value} is not the default${withProvider(changed)}`,
+      );
     }
   }
   return problems;
@@ -194,9 +207,7 @@ describe("environment variables in the documents", () => {
   test("every name src/config reads changes what loadConfig returns", () => {
     const read = namesRead(sources().configSource);
     expect(read.length).toBeGreaterThan(0);
-    expect(read.filter((name) => sameOutcome(REQUIRED, { ...REQUIRED, [name]: PROBE }))).toEqual(
-      [],
-    );
+    expect(read.filter((name) => firstChange(BASES, name, PROBE) === undefined)).toEqual([]);
   });
 
   test("the tables and .env.example name exactly those variables, with the defaults loadConfig uses", () => {
@@ -229,6 +240,30 @@ describe("environment variables in the documents", () => {
     const envExample = `${src.envExample}\nEMBEDDING_MODEL=Xenova/all-MiniLM-L6-v2\n`;
     expect(envProblems({ ...src, envExample })).toEqual([
       ".env.example: EMBEDDING_MODEL=Xenova/all-MiniLM-L6-v2 is not the default with EMBEDDING_PROVIDER=openai",
+    ]);
+  });
+
+  test("a commented-out model in .env.example that is wrong for another provider fails", () => {
+    const src = sources();
+    const envExample = plant(
+      src.envExample,
+      "# EMBEDDING_MODEL=\n",
+      "# EMBEDDING_MODEL=Xenova/all-MiniLM-L6-v2\n",
+    );
+    expect(envProblems({ ...src, envExample })).toEqual([
+      ".env.example: # EMBEDDING_MODEL=Xenova/all-MiniLM-L6-v2 is not the default with EMBEDDING_PROVIDER=openai",
+    ]);
+  });
+
+  test("a default stated for no provider holds under every provider", () => {
+    const src = sources();
+    const architecture = plant(
+      src.architecture,
+      "| `EMBEDDING_MODEL` | no | Provider-specific model id. Default `Xenova/all-MiniLM-L6-v2` (384-dim) for `transformers`, `text-embedding-3-small` for `openai`. |",
+      "| `EMBEDDING_MODEL` | no | Provider-specific model id. Default `Xenova/all-MiniLM-L6-v2`. |",
+    );
+    expect(envProblems({ ...src, architecture })).toEqual([
+      'architecture spec: EMBEDDING_MODEL documents default "Xenova/all-MiniLM-L6-v2" with EMBEDDING_PROVIDER=openai, which is not what loadConfig uses',
     ]);
   });
 
