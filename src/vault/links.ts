@@ -8,6 +8,7 @@ import { type LinkScope, type VaultServiceDeps, tryReindexResult } from "./files
 import { type GuardContext, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { comparePaths } from "./order.ts";
+import { type VaultPath, vaultPath } from "./path.ts";
 import { publishFile } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
@@ -424,7 +425,7 @@ export async function rewriteLinks(
   const lead = scope.prefix === "" ? "" : `${scope.prefix}/`;
   for (const s1 of args.afterFiles) {
     if (!MARKDOWN.test(s1) || !s1.startsWith(lead)) continue;
-    const local = s1.slice(lead.length);
+    const local = vaultPath(s1.slice(lead.length));
     try {
       const out = await rewriteNote(args, inverse.get(s1) ?? s1, s1, local);
       if (out === null) continue;
@@ -446,7 +447,7 @@ async function rewriteNote(
   args: RewriteLinksArgs,
   s0: string,
   s1: string,
-  local: string,
+  local: VaultPath,
 ): Promise<{ links: number; reindex: ReindexOutcome } | null> {
   const { g, deps, slug } = args;
   const abs = join(g.root, local);
@@ -470,7 +471,7 @@ async function rewriteNote(
 async function writeNote(
   g: GuardContext,
   abs: string,
-  local: string,
+  local: VaultPath,
   bytes: Uint8Array,
   deps: VaultServiceDeps,
 ): Promise<void> {

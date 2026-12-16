@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
 import { OversizeReadError, guardedRead } from "./guarded.ts";
+import type { VaultPath } from "./path.ts";
 import { walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
@@ -141,7 +142,7 @@ class ByteBudgetExceeded extends Error {
 async function readForScan(
   p: ScanParams,
   st: ScanState,
-  rel: string,
+  rel: VaultPath,
   hooks: ScanHooks,
 ): Promise<Uint8Array | "skip" | "bytes" | null> {
   await hooks.beforeRead?.(rel);

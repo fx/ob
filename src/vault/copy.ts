@@ -14,6 +14,7 @@ import {
 } from "./guarded.ts";
 import { pathLockKey, withPathLock, withPathLocks } from "./lock.ts";
 import { ParentVanishedError, ensureParents, errnoOf, removeCreatedParents } from "./parents.ts";
+import { type VaultPath, vaultPath } from "./path.ts";
 import {
   type PathType,
   REINDEX_CONCURRENCY,
@@ -50,8 +51,8 @@ export interface CopyPathResult {
 }
 
 interface Pair {
-  readonly src: string;
-  readonly dst: string;
+  readonly src: VaultPath;
+  readonly dst: VaultPath;
   readonly srcAbs: string;
   readonly dstAbs: string;
 }
@@ -177,7 +178,7 @@ async function copyFolder(
   }
   const staging = createdStagingRoot(stagingAbs);
   let skipped = 0;
-  const copied: string[] = [];
+  const copied: VaultPath[] = [];
   try {
     const walk = walkVaultEntries(g.root, src, undefined, {
       onSkip: () => skipped++,
@@ -198,7 +199,7 @@ async function copyFolder(
         throw e;
       }
       await stagingInterior(staging, target, () => fs.writeFile(target, bytes, { flag: "wx" }));
-      copied.push(`${dst}${ent.rel.slice(src.length)}`);
+      copied.push(vaultPath(`${dst}${ent.rel.slice(src.length)}`));
     }
     await withPathLock(pathLockKey(g.root, dst), async () => {
       if ((await lstatDestination(dstAbs, dst)) !== null) throw new AlreadyExistsError(dst);

@@ -4,7 +4,7 @@ import { resolve, sep } from "node:path";
 import { DocNotFoundError, InvalidPathError, assertSafeRelativePath } from "../errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, resolveVault } from "./files.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
-import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { type VaultPath, assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
 
 export class OversizeReadError extends Error {
   readonly path: string;
@@ -37,7 +37,7 @@ export interface GuardedReadResult {
 
 export async function guardedRead(
   root: string,
-  rel: string,
+  rel: VaultPath,
   opts: GuardedReadOptions = {},
 ): Promise<GuardedReadResult> {
   const abs = safeJoin(root, rel);
@@ -100,7 +100,7 @@ async function readBounded(
 export async function dropUnlessIndexable(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<boolean> {
   try {
     await deps.indexer.drop(slug, path, { unlessIndexable: true });
@@ -114,7 +114,7 @@ export async function dropUnlessIndexable(
 export async function tryDrop(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<boolean> {
   try {
     await deps.indexer.drop(slug, path);
@@ -136,7 +136,7 @@ function logDropFailure(deps: VaultServiceDeps, slug: string, path: string, e: u
 export async function dropGuarded(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<boolean> {
   try {
     assertSafeRelativePath(path);
@@ -159,7 +159,7 @@ function hasHiddenSegment(path: string): boolean {
 export async function dropIndexedUnder(
   deps: VaultServiceDeps,
   slug: string,
-  folder: string,
+  folder: VaultPath,
 ): Promise<boolean> {
   let paths: string[];
   try {
@@ -174,7 +174,8 @@ export async function dropIndexedUnder(
   }
   let ok = true;
   const root = resolveVault(deps, slug).root;
-  for (const p of paths) {
+  for (const stored of paths) {
+    const p = vaultPath(stored);
     if (!hasHiddenSegment(p)) {
       ok = (await dropGuarded(deps, slug, p)) && ok;
       continue;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../src/vault/path.ts";
 import { type HttpFixture, makeHttpFixture, waitFor } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -116,7 +117,7 @@ describe("DELETE /v1/vaults/:slug/paths/*path", () => {
   test("deletes a file and its index rows", async () => {
     const fx = await fixture("paths-rm");
     put(fx.vaultRoot, "notes/x.md", "# x\n\nbody");
-    await fx.indexer.reindex("v", "notes/x.md");
+    await fx.indexer.reindex("v", vaultPath("notes/x.md"));
     expect(await fx.indexer.indexedPaths("v", "notes/x.md")).toEqual(["notes/x.md"]);
     const res = await fx.app.request("/v1/vaults/v/paths/notes/x.md", { method: "DELETE" });
     expect(res.status).toBe(204);
@@ -128,7 +129,7 @@ describe("DELETE /v1/vaults/:slug/paths/*path", () => {
   test("refuses a non-empty folder without recursive and drops nothing", async () => {
     const fx = await fixture("paths-rm-409");
     put(fx.vaultRoot, "projects/alpha/intro.md", "# intro");
-    await fx.indexer.reindex("v", "projects/alpha/intro.md");
+    await fx.indexer.reindex("v", vaultPath("projects/alpha/intro.md"));
     const res = await fx.app.request("/v1/vaults/v/paths/projects/alpha", { method: "DELETE" });
     expect(res.status).toBe(409);
     expect(await errorCode(res)).toBe("folder_not_empty");
@@ -141,8 +142,8 @@ describe("DELETE /v1/vaults/:slug/paths/*path", () => {
     put(fx.vaultRoot, "archive/2024/jan.md", "# jan");
     put(fx.vaultRoot, "archive/2024-old.md", "# old");
     put(fx.vaultRoot, "archive/2024/cover.png");
-    await fx.indexer.reindex("v", "archive/2024/jan.md");
-    await fx.indexer.reindex("v", "archive/2024-old.md");
+    await fx.indexer.reindex("v", vaultPath("archive/2024/jan.md"));
+    await fx.indexer.reindex("v", vaultPath("archive/2024-old.md"));
     const res = await fx.app.request("/v1/vaults/v/paths/archive/2024?recursive=true", {
       method: "DELETE",
     });

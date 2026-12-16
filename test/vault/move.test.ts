@@ -25,6 +25,7 @@ import {
 import { type VaultServiceDeps, patchFile, writeFile } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { PostPublicationError } from "../../src/vault/publish.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
@@ -1189,7 +1190,7 @@ describe("movePath: concurrency", () => {
     put(fx.root, "a.md", "A");
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "a.md"),
+      pathLockKey(fx.root, vaultPath("a.md")),
       () =>
         new Promise<void>((r) => {
           release = r;

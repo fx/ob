@@ -22,6 +22,7 @@ import {
 import { startWatcher } from "../../src/indexer/watcher.ts";
 import { type Logger, createLogger } from "../../src/log.ts";
 import { writeFile as writeVaultFile } from "../../src/vault/files.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 function silent(): Logger {
@@ -131,7 +132,7 @@ describe("Indexer.tags", () => {
 
   test("reflects the index after a drop", async () => {
     const { indexer } = await tagFixture("tags-drop", SPEC_TAG_VAULT);
-    await indexer.drop("v", "c.md");
+    await indexer.drop("v", vaultPath("c.md"));
     expect((await indexer.tags("v")).items.map((i) => i.tag)).toEqual(["todo", "project/alpha"]);
   }, 20_000);
 
@@ -296,8 +297,8 @@ describe("startIndexer round-trip", () => {
       embedder: buildHashEmbedder(4),
     });
     cleanup.push(async () => indexer.stop());
-    await indexer.reindex("missing", "x.md");
-    await indexer.drop("missing", "x.md");
+    await indexer.reindex("missing", vaultPath("x.md"));
+    await indexer.drop("missing", vaultPath("x.md"));
   }, 20_000);
 
   test("reindex: writing a file via REST hooks lands in search results", async () => {
@@ -318,7 +319,7 @@ describe("startIndexer round-trip", () => {
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "n.md"), "# Hello\n\nworld text");
-    await indexer.reindex("v", "n.md");
+    await indexer.reindex("v", vaultPath("n.md"));
     const hits = await indexer.search("v", "world", { limit: 1 });
     expect(hits[0]?.path).toBe("n.md");
     expect(hits[0]?.score).toBeGreaterThan(0.5);
@@ -340,9 +341,9 @@ describe("startIndexer round-trip", () => {
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "x.md"), "# X\n\ndoomed text");
-    await indexer.reindex("v", "x.md");
+    await indexer.reindex("v", vaultPath("x.md"));
     expect((await indexer.search("v", "doomed", { limit: 1 })).length).toBe(1);
-    await indexer.drop("v", "x.md");
+    await indexer.drop("v", vaultPath("x.md"));
     expect((await indexer.search("v", "doomed", { limit: 1 })).length).toBe(0);
   }, 20_000);
 
@@ -361,10 +362,10 @@ describe("startIndexer round-trip", () => {
     await waitFor(() => indexer.status("v")?.state === "ready");
     expect(await indexer.indexedPaths("v", "folder/")).toEqual(["folder/a.md"]);
     expect(await indexer.indexedPaths("missing", "")).toEqual([]);
-    expect(await indexer.isIndexable("v", "folder/a.md")).toBe(true);
-    expect(await indexer.isIndexable("v", "node_modules/c.md")).toBe(false);
-    expect(await indexer.isIndexable("v", "folder/none.md")).toBe(false);
-    expect(await indexer.isIndexable("missing", "folder/a.md")).toBe(false);
+    expect(await indexer.isIndexable("v", vaultPath("folder/a.md"))).toBe(true);
+    expect(await indexer.isIndexable("v", vaultPath("node_modules/c.md"))).toBe(false);
+    expect(await indexer.isIndexable("v", vaultPath("folder/none.md"))).toBe(false);
+    expect(await indexer.isIndexable("missing", vaultPath("folder/a.md"))).toBe(false);
   }, 20_000);
 
   test("stop is idempotent", async () => {
@@ -580,7 +581,7 @@ describe("startIndexer round-trip", () => {
     });
     cleanup.push(async () => indexer.stop());
     await waitFor(() => indexer.status("v")?.state === "ready");
-    await indexer.drop("v", "old.md");
+    await indexer.drop("v", vaultPath("old.md"));
   }, 20_000);
 
   test("default openStore opens the configured vault path", async () => {
@@ -617,7 +618,7 @@ describe("startIndexer round-trip", () => {
       try {
         let err: unknown;
         try {
-          await indexer.reindex("v", "../etc/passwd");
+          await indexer.reindex("v", vaultPath("../etc/passwd"));
         } catch (e) {
           err = e;
         }
@@ -633,7 +634,7 @@ describe("startIndexer round-trip", () => {
       try {
         let err: unknown;
         try {
-          await indexer.reindex("v", "/etc/passwd");
+          await indexer.reindex("v", vaultPath("/etc/passwd"));
         } catch (e) {
           err = e;
         }
@@ -648,7 +649,7 @@ describe("startIndexer round-trip", () => {
       try {
         let err: unknown;
         try {
-          await indexer.reindex("v", "a\0b.md");
+          await indexer.reindex("v", vaultPath("a\0b.md"));
         } catch (e) {
           err = e;
         }
@@ -663,7 +664,7 @@ describe("startIndexer round-trip", () => {
       try {
         let err: unknown;
         try {
-          await indexer.reindex("v", ".obsidian/workspace.json");
+          await indexer.reindex("v", vaultPath(".obsidian/workspace.json"));
         } catch (e) {
           err = e;
         }
@@ -678,7 +679,7 @@ describe("startIndexer round-trip", () => {
       try {
         let err: unknown;
         try {
-          await indexer.drop("v", "../escape.md");
+          await indexer.drop("v", vaultPath("../escape.md"));
         } catch (e) {
           err = e;
         }
@@ -691,8 +692,8 @@ describe("startIndexer round-trip", () => {
     test("reindex of unknown slug is a silent no-op (no validation needed)", async () => {
       const { indexer, teardown } = await buildIndexer();
       try {
-        await indexer.reindex("missing", "../escape");
-        await indexer.drop("missing", "../escape");
+        await indexer.reindex("missing", vaultPath("../escape"));
+        await indexer.drop("missing", vaultPath("../escape"));
       } finally {
         await teardown();
       }
@@ -702,8 +703,8 @@ describe("startIndexer round-trip", () => {
       const { indexer, teardown } = await buildIndexer();
       try {
         await waitForRoot(indexer);
-        await indexer.reindex("v", "notes/legit.md");
-        await indexer.drop("v", "notes/legit.md");
+        await indexer.reindex("v", vaultPath("notes/legit.md"));
+        await indexer.drop("v", vaultPath("notes/legit.md"));
       } finally {
         await teardown();
       }

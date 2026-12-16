@@ -18,6 +18,7 @@ import {
   guardedRead,
 } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { makeVaultFixture } from "./helpers.ts";
 
 function tree(): string {
@@ -36,14 +37,16 @@ function outside(): string {
 describe("guardedRead", () => {
   test("reads the bytes and the opened descriptor's stat", async () => {
     const root = tree();
-    const r = await guardedRead(root, "a/x.md");
+    const r = await guardedRead(root, vaultPath("a/x.md"));
     expect(new TextDecoder().decode(r.bytes)).toBe("hello");
     expect(r.stat.isFile()).toBe(true);
     expect(r.stat.size).toBe(5);
   });
 
   test("a missing file is DocNotFoundError", async () => {
-    await expect(guardedRead(tree(), "a/none.md")).rejects.toBeInstanceOf(DocNotFoundError);
+    await expect(guardedRead(tree(), vaultPath("a/none.md"))).rejects.toBeInstanceOf(
+      DocNotFoundError,
+    );
   });
 
   test("a symlinked leaf or parent is refused before anything is read", async () => {
@@ -51,8 +54,8 @@ describe("guardedRead", () => {
     const out = outside();
     symlinkSync(join(out, "x.md"), join(root, "leaf.md"));
     symlinkSync(out, join(root, "dir"));
-    await expect(guardedRead(root, "leaf.md")).rejects.toBeInstanceOf(InvalidPathError);
-    await expect(guardedRead(root, "dir/x.md")).rejects.toBeInstanceOf(InvalidPathError);
+    await expect(guardedRead(root, vaultPath("leaf.md"))).rejects.toBeInstanceOf(InvalidPathError);
+    await expect(guardedRead(root, vaultPath("dir/x.md"))).rejects.toBeInstanceOf(InvalidPathError);
   });
 
   test("a `..` path is invalid_path and nothing is opened", async () => {
@@ -60,7 +63,7 @@ describe("guardedRead", () => {
     writeFileSync(join(root, "..", "outside.md"), "OUTSIDE");
     let opened = false;
     for (const rel of ["../outside.md", "a/../../outside.md", "/etc/passwd", "."]) {
-      const err = await guardedRead(root, rel, {
+      const err = await guardedRead(root, vaultPath(rel), {
         beforeOpen: async () => {
           opened = true;
         },
@@ -74,13 +77,13 @@ describe("guardedRead", () => {
   });
 
   test("a directory is not a regular file", async () => {
-    await expect(guardedRead(tree(), "a")).rejects.toBeInstanceOf(InvalidPathError);
+    await expect(guardedRead(tree(), vaultPath("a"))).rejects.toBeInstanceOf(InvalidPathError);
   });
 
   test("a leaf swapped for a symlink after the chain check is not followed (O_NOFOLLOW)", async () => {
     const root = tree();
     const out = outside();
-    const err = await guardedRead(root, "a/x.md", {
+    const err = await guardedRead(root, vaultPath("a/x.md"), {
       beforeOpen: async () => {
         rmSync(join(root, "a", "x.md"));
         symlinkSync(join(out, "x.md"), join(root, "a", "x.md"));
@@ -94,7 +97,7 @@ describe("guardedRead", () => {
 
   test("a parent turned into a file after the chain check is invalid_path", async () => {
     const root = tree();
-    const err = await guardedRead(root, "a/x.md", {
+    const err = await guardedRead(root, vaultPath("a/x.md"), {
       beforeOpen: async () => {
         rmSync(join(root, "a"), { recursive: true });
         writeFileSync(join(root, "a"), "file now");
@@ -111,13 +114,15 @@ describe("guardedRead", () => {
     const out = outside();
     renameSync(join(root, "a"), join(root, "a-real"));
     symlinkSync(out, join(root, "a"));
-    await expect(guardedRead(root, "a/x.md")).rejects.toBeInstanceOf(InvalidPathError);
+    await expect(guardedRead(root, vaultPath("a/x.md"))).rejects.toBeInstanceOf(InvalidPathError);
   });
 
   test("maxBytes: a file at the cap is read, one over it is refused at fstat", async () => {
     const root = tree();
-    expect((await guardedRead(root, "a/x.md", { maxBytes: 5 })).bytes.byteLength).toBe(5);
-    const err = await guardedRead(root, "a/x.md", { maxBytes: 4 }).then(
+    expect((await guardedRead(root, vaultPath("a/x.md"), { maxBytes: 5 })).bytes.byteLength).toBe(
+      5,
+    );
+    const err = await guardedRead(root, vaultPath("a/x.md"), { maxBytes: 4 }).then(
       () => null,
       (e: unknown) => e,
     );
@@ -127,7 +132,7 @@ describe("guardedRead", () => {
 
   test("maxBytes: a file that grows past the cap between fstat and the read is oversize", async () => {
     const root = tree();
-    const err = await guardedRead(root, "a/x.md", {
+    const err = await guardedRead(root, vaultPath("a/x.md"), {
       maxBytes: 8,
       afterStat: async () => appendFileSync(join(root, "a", "x.md"), " world, much longer"),
     }).then(
@@ -140,12 +145,15 @@ describe("guardedRead", () => {
   test("maxBytes: onRead reports at most the cap plus the one sentinel byte", async () => {
     const root = tree();
     const fetched: number[] = [];
-    await guardedRead(root, "a/x.md", {
+    await guardedRead(root, vaultPath("a/x.md"), {
       maxBytes: 8,
       afterStat: async () => appendFileSync(join(root, "a", "x.md"), "x".repeat(100)),
       onRead: (n) => fetched.push(n),
     }).catch(() => undefined);
-    await guardedRead(root, "a/x.md", { maxBytes: 1000, onRead: (n) => fetched.push(n) });
+    await guardedRead(root, vaultPath("a/x.md"), {
+      maxBytes: 1000,
+      onRead: (n) => fetched.push(n),
+    });
     expect(fetched).toEqual([9, 105]);
   });
 
@@ -153,7 +161,7 @@ describe("guardedRead", () => {
     const root = tree();
     const sizes: number[] = [];
     const fetched: number[] = [];
-    const short = await guardedRead(root, "a/x.md", {
+    const short = await guardedRead(root, vaultPath("a/x.md"), {
       maxBytes: 100,
       readLimit: (stat) => {
         sizes.push(stat.size);
@@ -163,12 +171,15 @@ describe("guardedRead", () => {
     });
     expect(new TextDecoder().decode(short.bytes)).toBe("hel");
     expect(short.stat.size).toBe(5);
-    const capped = await guardedRead(root, "a/x.md", { maxBytes: 4, readLimit: () => 1_000 }).then(
+    const capped = await guardedRead(root, vaultPath("a/x.md"), {
+      maxBytes: 4,
+      readLimit: () => 1_000,
+    }).then(
       () => null,
       (e: unknown) => e,
     );
     expect(capped).toBeInstanceOf(OversizeReadError);
-    const refused = await guardedRead(root, "a/x.md", {
+    const refused = await guardedRead(root, vaultPath("a/x.md"), {
       maxBytes: 2,
       readLimit: (stat) => {
         sizes.push(stat.size);
@@ -186,7 +197,7 @@ describe("guardedRead", () => {
 
   test("readLimit: endStat is a second fstat taken after the read; absent without readLimit", async () => {
     const root = tree();
-    const grown = await guardedRead(root, "a/x.md", {
+    const grown = await guardedRead(root, vaultPath("a/x.md"), {
       maxBytes: 100,
       readLimit: () => 5,
       afterStat: async () => appendFileSync(join(root, "a", "x.md"), "!!"),
@@ -194,12 +205,14 @@ describe("guardedRead", () => {
     expect(new TextDecoder().decode(grown.bytes)).toBe("hello");
     expect(grown.stat.size).toBe(5);
     expect(grown.endStat?.size).toBe(7);
-    expect((await guardedRead(root, "a/x.md", { maxBytes: 100 })).endStat).toBeUndefined();
+    expect(
+      (await guardedRead(root, vaultPath("a/x.md"), { maxBytes: 100 })).endStat,
+    ).toBeUndefined();
   });
 
   test("maxBytes: growth that stays within the cap is returned, never beyond it", async () => {
     const root = tree();
-    const r = await guardedRead(root, "a/x.md", {
+    const r = await guardedRead(root, vaultPath("a/x.md"), {
       maxBytes: 8,
       afterStat: async () => appendFileSync(join(root, "a", "x.md"), "!!!"),
     });
@@ -211,7 +224,7 @@ describe("drop guard", () => {
   test("drops a path with nothing at it", async () => {
     const fx = makeVaultFixture();
     fx.indexed.add("gone.md");
-    await dropGuarded(fx.deps, fx.slug, "gone.md");
+    await dropGuarded(fx.deps, fx.slug, vaultPath("gone.md"));
     expect(fx.indexed.has("gone.md")).toBe(false);
   });
 
@@ -219,7 +232,7 @@ describe("drop guard", () => {
     const fx = makeVaultFixture();
     writeFileSync(join(fx.root, "note.md"), "x");
     fx.indexed.add("note.md");
-    await dropGuarded(fx.deps, fx.slug, "note.md");
+    await dropGuarded(fx.deps, fx.slug, vaultPath("note.md"));
     expect(fx.calls.drop).toEqual([]);
     expect(fx.indexed.has("note.md")).toBe(true);
   });
@@ -233,7 +246,7 @@ describe("drop guard", () => {
     writeFileSync(join(fx.root, "node_modules", "n.md"), "x");
     for (const p of ["link.md", "dir.md", "node_modules/n.md"]) {
       fx.indexed.add(p);
-      await dropGuarded(fx.deps, fx.slug, p);
+      await dropGuarded(fx.deps, fx.slug, vaultPath(p));
     }
     expect([...fx.indexed]).toEqual([]);
   });
@@ -242,13 +255,13 @@ describe("drop guard", () => {
     const fx = makeVaultFixture();
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "x.md"),
+      pathLockKey(fx.root, vaultPath("x.md")),
       () =>
         new Promise<void>((r) => {
           release = r;
         }),
     );
-    const guarded = dropGuarded(fx.deps, fx.slug, "x.md");
+    const guarded = dropGuarded(fx.deps, fx.slug, vaultPath("x.md"));
     await Promise.resolve();
     await new Promise((r) => setTimeout(r, 5));
     expect(fx.calls.isIndexable).toEqual([]);
@@ -260,7 +273,7 @@ describe("drop guard", () => {
   test("an unsafe path is refused before any lock, check, or drop", async () => {
     const fx = makeVaultFixture();
     for (const p of ["../x.md", "/abs.md", ".hidden/x.md"]) {
-      await dropGuarded(fx.deps, fx.slug, p);
+      await dropGuarded(fx.deps, fx.slug, vaultPath(p));
     }
     expect(fx.calls.isIndexable).toEqual([]);
     expect(fx.calls.drop).toEqual([]);
@@ -272,7 +285,7 @@ describe("drop guard", () => {
   test("dropUnlessIndexable never throws: a failing drop is logged", async () => {
     const fx = makeVaultFixture();
     fx.failNextDrop(new Error("boom"));
-    await dropUnlessIndexable(fx.deps, fx.slug, "x.md");
+    await dropUnlessIndexable(fx.deps, fx.slug, vaultPath("x.md"));
     expect(fx.logCalls.warn.find((c) => c.fields?.error === "boom")).toBeDefined();
   });
 });

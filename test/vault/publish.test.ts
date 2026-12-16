@@ -27,6 +27,7 @@ import {
 import { createFolder } from "../../src/vault/folders.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
 import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
@@ -72,7 +73,7 @@ async function whileLocked<T>(
 ): Promise<{ result: Promise<T> }> {
   let release!: () => void;
   const held = withPathLock(
-    pathLockKey(fx.root, rel),
+    pathLockKey(fx.root, vaultPath(rel)),
     () =>
       new Promise<void>((r) => {
         release = r;

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../src/vault/path.ts";
 import { callMcp, callRestJson, makeParityFixture, waitFor } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -19,7 +20,7 @@ test("deleting a file: equivalent outcome on disk and in the index", async () =>
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
   for (const p of ["m.md", "r.md"]) {
     writeFileSync(join(fx.vaultRoot, p), `# ${p}`);
-    await fx.indexer.reindex("v", p);
+    await fx.indexer.reindex("v", vaultPath(p));
   }
   const mcp = await callMcp(fx, "delete", { vault: "v", path: "m.md" });
   const rest = await callRestJson(fx, "DELETE", "/v1/vaults/v/paths/r.md");
@@ -39,7 +40,7 @@ test("recursive folder delete: equivalent outcome on disk and in the index", asy
   for (const d of ["m", "r"]) {
     mkdirSync(join(fx.vaultRoot, d, "sub"), { recursive: true });
     writeFileSync(join(fx.vaultRoot, d, "sub", "n.md"), "# n");
-    await fx.indexer.reindex("v", `${d}/sub/n.md`);
+    await fx.indexer.reindex("v", vaultPath(`${d}/sub/n.md`));
   }
   const mcp = await callMcp(fx, "delete", { vault: "v", path: "m", recursive: true });
   const rest = await callRestJson(fx, "DELETE", "/v1/vaults/v/paths/r?recursive=true");

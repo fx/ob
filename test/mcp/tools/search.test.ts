@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../../src/vault/path.ts";
 import { makeMcpFixture, waitFor } from "../helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -17,8 +18,8 @@ test("search returns hits ranked by the fake embedder", async () => {
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
   writeFileSync(join(fx.vaultRoot, "coffee.md"), "# Coffee brewing methods\n");
   writeFileSync(join(fx.vaultRoot, "tea.md"), "# Tea steeping times\n");
-  await fx.indexer.reindex("v", "coffee.md");
-  await fx.indexer.reindex("v", "tea.md");
+  await fx.indexer.reindex("v", vaultPath("coffee.md"));
+  await fx.indexer.reindex("v", vaultPath("tea.md"));
   const r = await fx.callTool("search", { vault: "v", query: "how do I make pour over" });
   expect(r.isError).toBeUndefined();
   const parsed = r.parsed as { hits: { path: string; score: number }[] };

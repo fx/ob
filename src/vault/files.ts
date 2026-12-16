@@ -16,7 +16,7 @@ import type { Logger } from "../log.ts";
 import { detectContentType, isMarkdownPath, isTextPath } from "./contentType.ts";
 import { type GuardContext, type GuardSite, atStep, guardedRead } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
-import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { type VaultPath, assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
 import { lstatDestination, publishFile, publishWithParents } from "./publish.ts";
 import { decodeUtf8 } from "./utf8.ts";
 
@@ -120,7 +120,7 @@ export function resolveVault(deps: VaultServiceDeps, slug: string): VaultDescrip
 export async function tryReindexResult(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  path: VaultPath,
 ): Promise<{ ok: boolean; indexed: boolean }> {
   try {
     return { ok: true, indexed: (await deps.indexer.reindex(slug, path)).indexed };
@@ -134,15 +134,16 @@ export async function tryReindexResult(
   }
 }
 
-async function tryReindex(deps: VaultServiceDeps, slug: string, path: string): Promise<boolean> {
+async function tryReindex(deps: VaultServiceDeps, slug: string, path: VaultPath): Promise<boolean> {
   return (await tryReindexResult(deps, slug, path)).indexed;
 }
 
 export async function readFile(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  raw: string,
 ): Promise<ReadFileResult> {
+  const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
   const { bytes, stat } = await guardedRead(v.root, path);
   return {
@@ -184,7 +185,7 @@ async function publishLocked(
   deps: VaultServiceDeps,
   slug: string,
   abs: string,
-  path: string,
+  path: VaultPath,
   bytes: Uint8Array,
 ): Promise<Published> {
   const g = guardContext(deps, slug);
@@ -209,7 +210,11 @@ async function publishLocked(
 
 const FOLDER_IN_PLACE = "is a folder, not a file";
 
-async function readLocked(deps: VaultServiceDeps, root: string, path: string): Promise<Uint8Array> {
+async function readLocked(
+  deps: VaultServiceDeps,
+  root: string,
+  path: VaultPath,
+): Promise<Uint8Array> {
   await atStep({ root, hooks: deps.hooks }, "write.read", [safeJoin(root, path)]);
   return (await guardedRead(root, path)).bytes;
 }
@@ -217,9 +222,10 @@ async function readLocked(deps: VaultServiceDeps, root: string, path: string): P
 export async function writeFile(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  raw: string,
   body: WriteBody,
 ): Promise<WriteFileResult> {
+  const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
   const abs = safeJoin(v.root, path);
   await assertNotSymlinkEscape(abs, v.root);
@@ -280,9 +286,10 @@ function applyEdits(buffer: string, edits: readonly PatchEditInput[]): string {
 export async function patchFile(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  raw: string,
   body: PatchFileBody,
 ): Promise<PatchFileResult> {
+  const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
   const abs = safeJoin(v.root, path);
   await assertNotSymlinkEscape(abs, v.root);
@@ -318,9 +325,10 @@ export async function patchFile(
 export async function appendFile(
   deps: VaultServiceDeps,
   slug: string,
-  path: string,
+  raw: string,
   bytes: Uint8Array,
 ): Promise<AppendFileResult> {
+  const path = vaultPath(raw);
   const v = resolveVault(deps, slug);
   const abs = safeJoin(v.root, path);
   await assertNotSymlinkEscape(abs, v.root);

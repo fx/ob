@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../../src/vault/path.ts";
 import { makeMcpFixture, waitFor } from "../helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -18,7 +19,7 @@ test("delete removes a file and drops its index rows", async () => {
   cleanup.push(fx.stop);
   await waitFor(() => fx.indexer.status("v")?.state === "ready");
   writeFileSync(join(fx.vaultRoot, "d.md"), "# doomed");
-  await fx.indexer.reindex("v", "d.md");
+  await fx.indexer.reindex("v", vaultPath("d.md"));
   expect(await fx.indexer.indexedPaths("v", "d.md")).toEqual(["d.md"]);
   const r = await fx.callTool("delete", { vault: "v", path: "d.md" });
   expect(r.isError).toBeUndefined();

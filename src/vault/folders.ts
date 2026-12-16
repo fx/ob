@@ -4,17 +4,13 @@ import { type VaultServiceDeps, guardContext, resolveVault } from "./files.ts";
 import { guarded } from "./guarded.ts";
 import { pathLockKey, withPathLock } from "./lock.ts";
 import { errnoOf } from "./parents.ts";
-import { assertNotSymlinkEscape, safeJoin } from "./path.ts";
+import { assertNotSymlinkEscape, safeJoin, vaultPath } from "./path.ts";
 import { lstatDestination, publishWithParents } from "./publish.ts";
 
 export interface CreateFolderResult {
   readonly path: string;
   readonly mtimeMs: number;
   readonly created: boolean;
-}
-
-function canonicalFolderPath(path: string): string {
-  return path.replace(/\/+$/, "");
 }
 
 const NOT_A_FOLDER = "path already exists as a file, not a directory";
@@ -30,7 +26,7 @@ export async function createFolder(
   path: string,
 ): Promise<CreateFolderResult> {
   const v = resolveVault(deps, slug);
-  const rel = canonicalFolderPath(path);
+  const rel = vaultPath(path);
   const abs = safeJoin(v.root, rel);
   await assertNotSymlinkEscape(abs, v.root);
   const g = guardContext(deps, slug);

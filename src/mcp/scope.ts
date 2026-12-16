@@ -8,7 +8,7 @@ import type {
   TagListingOptions,
 } from "../indexer/index.ts";
 import type { Logger } from "../log.ts";
-import { assertNotSymlinkEscape } from "../vault/path.ts";
+import { type VaultPath, assertNotSymlinkEscape, vaultPath } from "../vault/path.ts";
 import type { StatusDeps } from "../vault/status.ts";
 import { mapErrorToMcpResult } from "./errors.ts";
 import type { McpRoutesDeps } from "./index.ts";
@@ -158,7 +158,8 @@ export function scopeDeps(deps: McpRoutesDeps, scope: McpScope): McpRoutesDeps {
   const inner = deps.vault(scope.slug);
   if (inner === null) throw new Error(`scope references unknown vault "${scope.slug}"`);
   const root = scopeRootPath(inner.root, scope);
-  const under = (p: string): string => (scope.prefix === "" ? p : `${scope.prefix}/${p}`);
+  const under = (p: VaultPath): VaultPath =>
+    scope.prefix === "" ? p : vaultPath(`${scope.prefix}/${p}`);
   const strip = (p: string): string | null => {
     if (scope.prefix === "") return p;
     return p.startsWith(`${scope.prefix}/`) ? p.slice(scope.prefix.length + 1) : null;
@@ -173,7 +174,10 @@ export function scopeDeps(deps: McpRoutesDeps, scope: McpScope): McpRoutesDeps {
     dropHidden: (s, p) => deps.indexer.dropHidden(s, under(p)),
     isIndexable: (s, p) => deps.indexer.isIndexable(s, under(p)),
     indexedPaths: async (s, prefix): Promise<string[]> => {
-      const paths = await deps.indexer.indexedPaths(s, under(prefix));
+      const paths = await deps.indexer.indexedPaths(
+        s,
+        scope.prefix === "" ? prefix : `${scope.prefix}/${prefix}`,
+      );
       return paths.flatMap((p) => {
         const rel = strip(p);
         return rel === null ? [] : [rel];

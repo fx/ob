@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../src/vault/path.ts";
 import type { McpFixture } from "../mcp/helpers.ts";
 import { callMcp, callRestJson, makeParityFixture, waitFor } from "./helpers.ts";
 
@@ -19,13 +20,13 @@ async function fixture(label: string): Promise<McpFixture> {
 }
 
 async function reset(fx: McpFixture, files: Record<string, string>): Promise<void> {
-  for (const p of await fx.indexer.indexedPaths("v", "")) await fx.indexer.drop("v", p);
+  for (const p of await fx.indexer.indexedPaths("v", "")) await fx.indexer.drop("v", vaultPath(p));
   rmSync(fx.vaultRoot, { recursive: true, force: true });
   mkdirSync(fx.vaultRoot, { recursive: true });
   for (const [p, content] of Object.entries(files)) {
     mkdirSync(join(fx.vaultRoot, p, ".."), { recursive: true });
     writeFileSync(join(fx.vaultRoot, p), content);
-    if (p.endsWith(".md")) await fx.indexer.reindex("v", p);
+    if (p.endsWith(".md")) await fx.indexer.reindex("v", vaultPath(p));
   }
 }
 

@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { vaultPath } from "../../src/vault/path.ts";
 import { type HttpFixture, makeHttpFixture, waitFor } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -51,8 +52,8 @@ describe("POST …:move", () => {
     const fx = await fixture("mv-rename");
     put(fx.vaultRoot, "notes/old.md", "# Old\n\nbody");
     put(fx.vaultRoot, "daily/today.md", "see [[old]]");
-    await fx.indexer.reindex("v", "notes/old.md");
-    await fx.indexer.reindex("v", "daily/today.md");
+    await fx.indexer.reindex("v", vaultPath("notes/old.md"));
+    await fx.indexer.reindex("v", vaultPath("daily/today.md"));
     const res = await post(fx, "/v1/vaults/v/paths/notes/old.md:move", {
       destination: "notes/new.md",
     });
@@ -197,7 +198,7 @@ describe("path validation on the source and the destination of both operations",
       test(`${op} source: ${label}`, async () => {
         const fx = await fixture(`src-${op}`);
         seed(fx);
-        await fx.indexer.reindex("v", "keep.md");
+        await fx.indexer.reindex("v", vaultPath("keep.md"));
         const before = snapshot(fx);
         const res = await post(fx, `/v1/vaults/v/paths/${tail}:${op}`, { destination: "new.md" });
         expect([res.status, await errorCode(res)]).toEqual([400, "invalid_path"]);
@@ -209,7 +210,7 @@ describe("path validation on the source and the destination of both operations",
       test(`${op} destination: ${label}`, async () => {
         const fx = await fixture(`dst-${op}`);
         seed(fx);
-        await fx.indexer.reindex("v", "keep.md");
+        await fx.indexer.reindex("v", vaultPath("keep.md"));
         const before = snapshot(fx);
         const res = await post(fx, `/v1/vaults/v/paths/keep.md:${op}`, { destination });
         expect([res.status, await errorCode(res)]).toEqual([400, "invalid_path"]);

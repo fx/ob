@@ -8,7 +8,21 @@ function toPosixRelative(absRoot: string, absPath: string): string {
   return relative(absRoot, absPath).split(sep).join("/");
 }
 
-export function safeJoin(root: string, rel: string): string {
+declare const vaultPathBrand: unique symbol;
+
+export type VaultPath = string & { readonly [vaultPathBrand]: true };
+
+export function vaultPath(path: string): VaultPath {
+  const lead = path.startsWith("/") ? "/" : "";
+  const segments = path.split("/").filter((seg) => seg !== "" && seg !== ".");
+  return `${lead}${segments.join("/")}` as VaultPath;
+}
+
+export function isCanonicalPath(path: string): boolean {
+  return path !== "" && !path.startsWith("/") && vaultPath(path) === path;
+}
+
+export function safeJoin(root: string, rel: VaultPath): string {
   assertSafeRelativePath(rel);
   const abs = resolve(root, rel);
   if (abs === resolve(root)) {

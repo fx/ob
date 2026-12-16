@@ -33,6 +33,7 @@ import { vaultStatusTool } from "../../src/mcp/tools/vault_status.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
 import { readFile, writeFile } from "../../src/vault/files.ts";
 import type { VaultDescriptor } from "../../src/vault/files.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, listPaths } from "../../src/vault/paths.ts";
 import { type StatusDeps, listVaults, vaultStatus } from "../../src/vault/status.ts";
 import { makeVaultStatus } from "../helpers/vaultStatus.ts";
@@ -750,6 +751,22 @@ describe("scopeDeps vault lookup", () => {
   });
 });
 
+describe("scoped aliases", () => {
+  test("a scoped write canonicalises before it prefixes", async () => {
+    const fx = makeScopeFixture();
+    const scoped = scopeDeps(fx.deps, { slug: "v", prefix: "agents/new" });
+    for (const alias of ["./sub//memory.md", "sub/./memory.md/", "sub/memory.md"]) {
+      const result = await writeFile(scoped, "v", alias, { kind: "markdown", content: "x" });
+      expect(result.path).toBe("sub/memory.md");
+    }
+    expect(fx.calls.reindex.map((c) => c.path)).toEqual([
+      "agents/new/sub/memory.md",
+      "agents/new/sub/memory.md",
+      "agents/new/sub/memory.md",
+    ]);
+  });
+});
+
 describe("scopeDeps indexer", () => {
   test("delegates status / list / stop unchanged", async () => {
     const fx = makeScopeFixture(["v", "w"]);
@@ -765,9 +782,9 @@ describe("scopeDeps indexer", () => {
   test("prepends the prefix to reindex, drop, and dropHidden", async () => {
     const fx = makeScopeFixture();
     const scoped = scopeDeps(fx.deps, AGENTS_A);
-    expect(await scoped.indexer.reindex("v", "memory.md")).toEqual({ indexed: true });
-    await scoped.indexer.drop("v", "sub/old.md");
-    await scoped.indexer.dropHidden("v", "sub/.d/x.md");
+    expect(await scoped.indexer.reindex("v", vaultPath("memory.md"))).toEqual({ indexed: true });
+    await scoped.indexer.drop("v", vaultPath("sub/old.md"));
+    await scoped.indexer.dropHidden("v", vaultPath("sub/.d/x.md"));
     expect(fx.calls.reindex).toEqual([{ slug: "v", path: "agents/a/memory.md" }]);
     expect(fx.calls.drop).toEqual([
       { slug: "v", path: "agents/a/sub/old.md" },
@@ -778,8 +795,8 @@ describe("scopeDeps indexer", () => {
   test("the vault-root scope prepends nothing", async () => {
     const fx = makeScopeFixture();
     const scoped = scopeDeps(fx.deps, ROOT_SCOPE);
-    await scoped.indexer.reindex("v", "memory.md");
-    await scoped.indexer.drop("v", "memory.md");
+    await scoped.indexer.reindex("v", vaultPath("memory.md"));
+    await scoped.indexer.drop("v", vaultPath("memory.md"));
     expect(fx.calls.reindex).toEqual([{ slug: "v", path: "memory.md" }]);
     expect(fx.calls.drop).toEqual([{ slug: "v", path: "memory.md" }]);
   });
@@ -789,7 +806,7 @@ describe("scopeDeps indexer", () => {
     mkdirSync(join(fx.root("v"), "agents", "a"), { recursive: true });
     writeFileSync(join(fx.root("v"), "agents", "a", "note.md"), "x");
     const scoped = scopeDeps(fx.deps, AGENTS_A);
-    expect(await scoped.indexer.isIndexable("v", "note.md")).toBe(true);
+    expect(await scoped.indexer.isIndexable("v", vaultPath("note.md"))).toBe(true);
     expect(fx.calls.isIndexable).toEqual([{ slug: "v", path: "agents/a/note.md" }]);
   });
 

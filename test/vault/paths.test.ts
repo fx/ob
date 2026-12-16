@@ -12,9 +12,9 @@ import {
 } from "../../src/errors.ts";
 import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
 import { pathLockKey, withPathLock } from "../../src/vault/lock.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import {
   type PathEntry,
-  canonicalPath,
   comparePaths,
   decodeCursor,
   deletePath,
@@ -69,20 +69,6 @@ describe("cursor encoding", () => {
     expect(decodeCursor(encodeCursor("a/x.md"))).toBe("a/x.md");
     expect(decodeCursor("")).toBeUndefined();
     expect(decodeCursor(undefined)).toBeUndefined();
-  });
-});
-
-describe("canonicalPath", () => {
-  test("strips trailing slashes and drops empty and dot segments", () => {
-    expect(canonicalPath("notes/")).toBe("notes");
-    expect(canonicalPath("./a.md")).toBe("a.md");
-    expect(canonicalPath("notes//b.md/")).toBe("notes/b.md");
-    expect(canonicalPath("./")).toBe("");
-  });
-
-  test("keeps a leading slash and `..` so validation still rejects them", () => {
-    expect(canonicalPath("/etc/passwd")).toBe("/etc/passwd");
-    expect(canonicalPath("a/../b")).toBe("a/../b");
   });
 });
 
@@ -738,7 +724,7 @@ describe("deletePath on a folder", () => {
     put(outside, "e/keep.md", "OUTSIDE");
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "a/e"),
+      pathLockKey(fx.root, vaultPath("a/e")),
       () =>
         new Promise<void>((r) => {
           release = r;
@@ -859,7 +845,7 @@ describe("canonical lock keys", () => {
     const fx = makeVaultFixture();
     let release!: () => void;
     const held = withPathLock(
-      pathLockKey(fx.root, "notes/x.md"),
+      pathLockKey(fx.root, vaultPath("notes/x.md")),
       () =>
         new Promise<void>((r) => {
           release = r;

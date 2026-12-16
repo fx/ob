@@ -27,7 +27,13 @@ import {
 import { type LinksReport, type ReindexOutcome, buildFileIndex, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
-import { assertNotSymlinkEscape, checkContainedDirectory, safeJoin } from "./path.ts";
+import {
+  type VaultPath,
+  assertNotSymlinkEscape,
+  checkContainedDirectory,
+  safeJoin,
+  vaultPath,
+} from "./path.ts";
 import {
   PostPublicationError,
   collision,
@@ -80,8 +86,8 @@ export type WalkHooks = Pick<PathOpHooks, "beforeReadDir"> & {
 };
 
 export type WalkEntry =
-  | { readonly type: "file"; readonly rel: string }
-  | { readonly type: "folder"; readonly rel: string; readonly mtimeMs: number };
+  | { readonly type: "file"; readonly rel: VaultPath }
+  | { readonly type: "folder"; readonly rel: VaultPath; readonly mtimeMs: number };
 
 export { comparePaths } from "./order.ts";
 
@@ -149,7 +155,7 @@ async function* walkEntries(
   hooks: WalkHooks,
 ): AsyncIterable<WalkEntry> {
   for (const ent of entries) {
-    const rel = sub === "" ? ent.name : `${sub}/${ent.name}`;
+    const rel = vaultPath(sub === "" ? ent.name : `${sub}/${ent.name}`);
     if (ent.name.startsWith(".") || ent.isSymbolicLink()) {
       hooks.onSkip?.(rel);
       continue;
@@ -232,17 +238,6 @@ export async function listPaths(
   return { items, nextCursor: null };
 }
 
-export function canonicalPath(path: string): string {
-  const lead = path.startsWith("/") ? "/" : "";
-  return (
-    lead +
-    path
-      .split("/")
-      .filter((seg) => seg !== "" && seg !== ".")
-      .join("/")
-  );
-}
-
 export async function deletePath(
   deps: VaultServiceDeps,
   slug: string,
@@ -250,7 +245,7 @@ export async function deletePath(
   opts: DeletePathOptions = {},
 ): Promise<void> {
   const v = resolveVault(deps, slug);
-  const rel = canonicalPath(path);
+  const rel = vaultPath(path);
   const abs = safeJoin(v.root, rel);
   await assertNotSymlinkEscape(abs, v.root);
   const g: GuardContext = { root: v.root, hooks: deps.hooks };
@@ -282,7 +277,7 @@ async function removeFolder(
   deps: VaultServiceDeps,
   g: GuardContext,
   abs: string,
-  rel: string,
+  rel: VaultPath,
   recursive: boolean,
 ): Promise<void> {
   if (!recursive) {
@@ -346,8 +341,8 @@ export async function listFiles(
   root: string,
   sub = "",
   onReadError?: (rel: string, error: unknown) => void,
-): Promise<string[]> {
-  const out: string[] = [];
+): Promise<VaultPath[]> {
+  const out: VaultPath[] = [];
   const hooks: WalkHooks = onReadError === undefined ? {} : { onReadError };
   for await (const ent of walkVaultEntries(root, sub, undefined, hooks)) {
     if (ent.type === "file") out.push(ent.rel);
@@ -379,7 +374,7 @@ export function reindexLocked(
   deps: VaultServiceDeps,
   slug: string,
   root: string,
-  path: string,
+  path: VaultPath,
 ): Promise<ReindexOutcome> {
   return withPathLock(pathLockKey(root, path), () => tryReindexResult(deps, slug, path));
 }
@@ -388,9 +383,9 @@ export async function validatePair(
   root: string,
   path: string,
   destination: string,
-): Promise<{ src: string; dst: string; srcAbs: string; dstAbs: string }> {
-  const src = canonicalPath(path);
-  const dst = canonicalPath(destination);
+): Promise<{ src: VaultPath; dst: VaultPath; srcAbs: string; dstAbs: string }> {
+  const src = vaultPath(path);
+  const dst = vaultPath(destination);
   const srcAbs = safeJoin(root, src);
   const dstAbs = safeJoin(root, dst);
   if (src === dst) throw new InvalidPathError(dst, "destination equals the source");
@@ -413,7 +408,7 @@ export async function lstatSource(abs: string, rel: string): Promise<import("nod
 interface Moved {
   readonly type: PathType;
   readonly overwritten: boolean;
-  readonly pairs: readonly (readonly [string, string])[];
+  readonly pairs: readonly (readonly [VaultPath, VaultPath])[];
   readonly before: readonly string[] | null;
   readonly after: readonly string[] | null;
   readonly dropsOk: boolean;
@@ -480,11 +475,11 @@ export async function movePath(
             error: e instanceof Error ? e.message : String(e),
           });
         };
-        const pairs: [string, string][] =
+        const pairs: [VaultPath, VaultPath][] =
           type === "file"
             ? [[src, dst]]
             : (await listFiles(v.root, dst, skipUnlisted)).map((p) => [
-                `${src}${p.slice(dst.length)}`,
+                vaultPath(`${src}${p.slice(dst.length)}`),
                 p,
               ]);
         const pairsComplete = unlisted === 0;

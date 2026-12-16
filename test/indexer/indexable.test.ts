@@ -22,6 +22,7 @@ import {
 } from "../../src/indexer/store.ts";
 import { type WatcherEvent, type WatcherHandle, startWatcher } from "../../src/indexer/watcher.ts";
 import { type LogFields, type Logger, createLogger } from "../../src/log.ts";
+import { vaultPath } from "../../src/vault/path.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 
 const DIM = 4;
@@ -174,6 +175,33 @@ describe("startup sweep", () => {
     expect(await indexer.indexedPaths("v", "")).toEqual(["kept.md"]);
   }, 20_000);
 
+  test("alias rows are gone before ready; a note with canonical rows is not embedded again", async () => {
+    const { dataDir, root } = fixtureDirs("sweep-alias");
+    mkdirSync(join(root, "a"));
+    mkdirSync(join(root, "b"));
+    writeFileSync(join(root, "a", "x.md"), "# X\n\nboth spellings");
+    writeFileSync(join(root, "b", "y.md"), "# Y\n\nalias only");
+    const first = await start(dataDir);
+    await waitFor(() => first.status("v")?.state === "ready");
+    await first.stop();
+    const store = await openVaultStore({ dataDir, slug: "v", dim: DIM });
+    await store.drop("b/y.md");
+    store.close();
+    await seedRows(dataDir, ["a//x.md", "./a/x.md", "b//y.md"]);
+    const embedder = countingEmbedder();
+    const indexer = await start(dataDir, { embedder });
+    let rowsAtReady: string[] | null = null;
+    await waitFor(async () => {
+      if (indexer.status("v")?.state !== "ready") return false;
+      rowsAtReady = await indexer.indexedPaths("v", "");
+      return true;
+    });
+    expect(rowsAtReady as unknown as string[]).toEqual(["a/x.md", "b/y.md"]);
+    expect(embedder.texts.filter((t) => t.includes("both spellings"))).toEqual([]);
+    expect(embedder.texts.filter((t) => t.includes("alias only"))).toHaveLength(1);
+    expect(embedder.texts.filter((t) => t.includes("alias only"))[0]).toStartWith("b/y.md");
+  }, 30_000);
+
   test("a failed sweep drop is counted and does not keep the vault from ready", async () => {
     const { dataDir } = fixtureDirs("sweep-drop-fail");
     await seedRows(dataDir, ["gone.md"]);
@@ -247,21 +275,23 @@ describe("reindex applies the rule and reports it", () => {
     const indexer = await start(dataDir, { embedder });
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
-    expect(await indexer.reindex("v", "a.md")).toEqual({ indexed: true });
+    expect(await indexer.reindex("v", vaultPath("a.md"))).toEqual({ indexed: true });
     writeFileSync(join(root, "ref.md"), "# Ref\n\nlocal");
-    await indexer.reindex("v", "ref.md");
+    await indexer.reindex("v", vaultPath("ref.md"));
     rmSync(join(root, "ref.md"));
     symlinkSync(join(outside, "secret.md"), join(root, "ref.md"));
-    expect(await indexer.reindex("v", "ref.md")).toEqual({ indexed: false });
+    expect(await indexer.reindex("v", vaultPath("ref.md"))).toEqual({ indexed: false });
     mkdirSync(join(root, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(root, "node_modules", "pkg", "n.md"), "# N\n\nbody");
-    expect(await indexer.reindex("v", "node_modules/pkg/n.md")).toEqual({ indexed: false });
+    expect(await indexer.reindex("v", vaultPath("node_modules/pkg/n.md"))).toEqual({
+      indexed: false,
+    });
     writeFileSync(join(root, "img.png"), "PNG");
-    expect(await indexer.reindex("v", "img.png")).toEqual({ indexed: false });
-    expect(await indexer.reindex("v", "missing.md")).toEqual({ indexed: false });
+    expect(await indexer.reindex("v", vaultPath("img.png"))).toEqual({ indexed: false });
+    expect(await indexer.reindex("v", vaultPath("missing.md"))).toEqual({ indexed: false });
     expect(await indexer.indexedPaths("v", "")).toEqual(["a.md"]);
     expect(embedder.texts.some((t) => t.includes("OUTSIDE-CONTENT"))).toBe(false);
-    expect(await indexer.reindex("nope", "a.md")).toEqual({ indexed: false });
+    expect(await indexer.reindex("nope", vaultPath("a.md"))).toEqual({ indexed: false });
   }, 20_000);
 
   test("an embedder failure rejects the reindex and counts an error", async () => {
@@ -282,7 +312,7 @@ describe("reindex applies the rule and reports it", () => {
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
     fail = true;
     const before = indexer.status("v")?.errors ?? 0;
-    await expect(indexer.reindex("v", "a.md")).rejects.toThrow("embedder down");
+    await expect(indexer.reindex("v", vaultPath("a.md"))).rejects.toThrow("embedder down");
     expect(indexer.status("v")?.errors).toBe(before + 1);
   }, 20_000);
 
@@ -307,11 +337,11 @@ describe("reindex applies the rule and reports it", () => {
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
-    await indexer.reindex("v", "a.md");
+    await indexer.reindex("v", vaultPath("a.md"));
     fail = true;
     writeFileSync(join(root, "a.md"), "# A\n\nchanged body");
-    await expect(indexer.reindex("v", "a.md")).rejects.toThrow("store down");
-    await expect(indexer.drop("v", "a.md")).rejects.toThrow("store down");
+    await expect(indexer.reindex("v", vaultPath("a.md"))).rejects.toThrow("store down");
+    await expect(indexer.drop("v", vaultPath("a.md"))).rejects.toThrow("store down");
     expect(indexer.status("v")?.errors).toBeGreaterThanOrEqual(2);
   }, 30_000);
 
@@ -361,10 +391,12 @@ describe("dropHidden", () => {
       },
     ]);
     expect(await indexer.indexedPaths("v", "proj/")).toEqual(["proj/.drafts/x.md"]);
-    await indexer.dropHidden("v", "proj/.drafts/x.md");
+    await indexer.dropHidden("v", vaultPath("proj/.drafts/x.md"));
     expect(await indexer.indexedPaths("v", "proj/")).toEqual([]);
-    await expect(indexer.dropHidden("v", "proj/x.md")).rejects.toBeInstanceOf(InvalidPathError);
-    await indexer.dropHidden("nope", ".x/a.md");
+    await expect(indexer.dropHidden("v", vaultPath("proj/x.md"))).rejects.toBeInstanceOf(
+      InvalidPathError,
+    );
+    await indexer.dropHidden("nope", vaultPath(".x/a.md"));
   }, 20_000);
 
   test("assertHiddenRowPath relaxes only the hidden-segment rule", () => {
@@ -423,7 +455,7 @@ describe("the scanner, the watcher, and reindex agree", () => {
     seed(root, outside);
     const indexed: string[] = [];
     for (const [rel] of TABLE) {
-      if ((await indexer.reindex("v", rel)).indexed) indexed.push(rel);
+      if ((await indexer.reindex("v", vaultPath(rel))).indexed) indexed.push(rel);
     }
     expect(indexed.sort()).toEqual(expected);
     expect((await indexer.indexedPaths("v", "")).sort()).toEqual(expected);
@@ -523,7 +555,7 @@ describe("a drop decided from an earlier check never deletes fresh rows", () => 
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "a.md"), "# A\n\nFRESH");
-    expect(await indexer.reindex("v", "a.md")).toEqual({ indexed: true });
+    expect(await indexer.reindex("v", vaultPath("a.md"))).toEqual({ indexed: true });
     (emit as (ev: WatcherEvent) => void)({
       kind: "remove",
       absPath: join(root, "a.md"),
@@ -545,14 +577,14 @@ describe("a drop decided from an earlier check never deletes fresh rows", () => 
     const indexer = await start(dataDir);
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "a.md"), "# A\n\nbody");
-    await indexer.reindex("v", "a.md");
-    await indexer.drop("v", "a.md", { unlessIndexable: true });
+    await indexer.reindex("v", vaultPath("a.md"));
+    await indexer.drop("v", vaultPath("a.md"), { unlessIndexable: true });
     expect(await indexer.indexedPaths("v", "")).toEqual(["a.md"]);
-    await indexer.drop("v", "a.md");
+    await indexer.drop("v", vaultPath("a.md"));
     expect(await indexer.indexedPaths("v", "")).toEqual([]);
-    await indexer.reindex("v", "a.md");
+    await indexer.reindex("v", vaultPath("a.md"));
     rmSync(join(root, "a.md"));
-    await indexer.drop("v", "a.md", { unlessIndexable: true });
+    await indexer.drop("v", vaultPath("a.md"), { unlessIndexable: true });
     expect(await indexer.indexedPaths("v", "")).toEqual([]);
   }, 20_000);
 });
@@ -589,13 +621,13 @@ describe("a drop of a path with no rows commits nothing", () => {
     });
     await waitFor(() => indexer.status("v")?.state === "ready");
     writeFileSync(join(root, "n.md"), "# N\n\nbody");
-    await indexer.reindex("v", "n.md");
+    await indexer.reindex("v", vaultPath("n.md"));
     await new Promise((r) => setTimeout(r, 600));
     await waitFor(() => indexer.status("v")?.pending === 0);
     const before = await version(dataDir);
     writeFileSync(join(root, "img.png"), "PNG");
-    expect(await indexer.reindex("v", "img.png")).toEqual({ indexed: false });
-    await indexer.drop("v", "never-indexed.md");
+    expect(await indexer.reindex("v", vaultPath("img.png"))).toEqual({ indexed: false });
+    await indexer.drop("v", vaultPath("never-indexed.md"));
     writeFileSync(join(root, "logo.png"), "PNG");
     await new Promise((r) => setTimeout(r, 600));
     await waitFor(() => indexer.status("v")?.pending === 0);
@@ -616,7 +648,7 @@ describe("a drop of a path with no rows commits nothing", () => {
         vector: Float32Array.from([1, 0, 0, 0]),
       },
     ]);
-    expect(await indexer.reindex("v", "img.png")).toEqual({ indexed: false });
+    expect(await indexer.reindex("v", vaultPath("img.png"))).toEqual({ indexed: false });
     expect(drops).toEqual(["img.png"]);
     expect(await indexer.indexedPaths("v", "")).toEqual(["n.md"]);
   }, 20_000);

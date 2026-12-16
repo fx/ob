@@ -1,8 +1,9 @@
 import { resolve } from "node:path";
+import type { VaultPath } from "./path.ts";
 
 const queues = new Map<string, Promise<void>>();
 
-export function pathLockKey(root: string, rel: string): string {
+export function pathLockKey(root: string, rel: VaultPath): string {
   return resolve(root, rel);
 }
 
