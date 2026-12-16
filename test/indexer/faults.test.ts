@@ -186,6 +186,7 @@ describe("fault table: a store that cannot be read fails its vault and only its 
       });
       cleanup.push(() => indexer.stop());
       await waitFor(() => indexer.status("a")?.state === "failed");
+      if (method !== "open") await waitFor(() => rec.closed);
       rec.watching = true;
       await expectOnlyAFails(dataDir, indexer);
       expect(rec.late).toEqual([]);
