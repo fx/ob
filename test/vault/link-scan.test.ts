@@ -258,25 +258,98 @@ describe("move link scan: linear lookups", () => {
 
   const header = "---\ntitle: A long note\n---\n\n# One paragraph of links\n\n";
 
-  const steps = (scan: (text: string, meter: ScanMeter) => unknown, links: number): number => {
+  const scans = [
+    ["findLinks", findLinks],
+    ["linkCandidates", linkCandidates],
+  ] as const;
+
+  const steps = (scan: (text: string, meter: ScanMeter) => unknown, text: string): number => {
     const meter: ScanMeter = { steps: 0 };
-    scan(`${header}${unit.repeat(links)}`, meter);
+    scan(text, meter);
     return meter.steps;
   };
 
-  for (const [name, scan] of [
-    ["findLinks", findLinks],
-    ["linkCandidates", linkCandidates],
-  ] as const) {
-    test(`${name}: doubling one note's links at most doubles the lookup steps`, () => {
-      for (const n of [50, 200, 800]) {
-        const once = steps(scan, n);
-        const twice = steps(scan, 2 * n);
-        expect(once).toBeGreaterThan(n);
-        expect(twice).toBeLessThanOrEqual(2 * once);
-      }
-    });
+  const shapes: [string, (n: number) => string][] = [
+    ["one paragraph of links", (n) => unit.repeat(n)],
+    ["[x]( repeated", (n) => "[x](".repeat(n)],
+    ["[x]( repeated in a fenced code block", (n) => `\`\`\`\n${"[x](".repeat(n)}\n\`\`\`\n`],
+    ["]( repeated", (n) => "](".repeat(n)],
+    ["unclosed < destinations", (n) => "[x](<a".repeat(n)],
+    ["unclosed < destinations with escaped <", (n) => "[x](<a\\<".repeat(n)],
+    ['unclosed " titles', (n) => '[x](a "t'.repeat(n)],
+    ["unclosed ' titles", (n) => "[x](a 't".repeat(n)],
+    [
+      "( titles sharing one close before a long run of spaces",
+      (n) => `${"[x](a (t".repeat(n)})${" ".repeat(n)}`,
+    ],
+    ["destinations opening a paren each", (n) => "[x](a(".repeat(n)],
+    ["escaped parens", (n) => "[x](\\(".repeat(n)],
+    [
+      "destinations ending at one long run of spaces",
+      (n) => `${"[x](a ".repeat(n)}${" ".repeat(n)}`,
+    ],
+    ["wikilinks with aliases and headings", (n) => "[[a|b#c]] [[d#e|f]] ".repeat(n)],
+    ["unclosed wikilinks", (n) => "[[a|b#c".repeat(n)],
+  ];
+
+  for (const [name, scan] of scans) {
+    for (const [shape, build] of shapes) {
+      test(`${name}: doubling ${shape} at most doubles the steps`, () => {
+        for (const n of [100, 400, 1600]) {
+          const once = steps(scan, `${header}${build(n)}`);
+          const twice = steps(scan, `${header}${build(2 * n)}`);
+          expect(once).toBeGreaterThan(n);
+          expect(twice).toBeLessThanOrEqual(2 * once);
+        }
+      });
+    }
   }
+
+  test("random text over the scanner's delimiters finds the same links as the previous scan", () => {
+    const token = fc.constantFrom(
+      "[",
+      "]",
+      "](",
+      "[[",
+      "]]",
+      "!",
+      "(",
+      ")",
+      "<",
+      ">",
+      '"',
+      "'",
+      "\\",
+      " ",
+      "\t",
+      "\n",
+      "\n\n",
+      "`",
+      "|",
+      "#",
+      "a",
+      ".md",
+      "%20",
+      "\u0001",
+    );
+    fc.assert(
+      fc.property(fc.array(token, { maxLength: 40 }), (parts) => {
+        const text = parts.join("");
+        const found = findLinks(text);
+        expect([text, found]).toEqual([text, previousFindLinks(text)]);
+        const candidates = linkCandidates(text).map((l) => `${l.kind}:${l.start}:${l.linkpath}`);
+        for (const l of found) expect(candidates).toContain(`${l.kind}:${l.start}:${l.linkpath}`);
+      }),
+      { numRuns: 3000 },
+    );
+  });
+
+  test("the adversarial shapes find the same links as the previous scan", () => {
+    for (const [, build] of shapes) {
+      const text = `${header}${build(60)}`;
+      expect(findLinks(text)).toEqual(previousFindLinks(text));
+    }
+  });
 
   test("the linear lookups find the same links as the previous scan in one long paragraph", () => {
     const text = `${unit.repeat(40)}\n\n[x] ${unit.repeat(3)}\n\n]](a.md) [p\n\n](q.md)`;

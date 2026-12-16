@@ -56,7 +56,36 @@ class RangeCursor {
   }
 }
 
-const WIKILINK = /(!?)\[\[([^[\]\n]*)\]\]/g;
+interface WikiMatch {
+  readonly at: number;
+  readonly innerStart: number;
+  readonly inner: string;
+  readonly end: number;
+}
+
+function wikilinkMatches(text: string, meter: ScanMeter): WikiMatch[] {
+  const matches: WikiMatch[] = [];
+  let floor = 0;
+  let from = 0;
+  for (let p = text.indexOf("[["); p >= 0; p = text.indexOf("[[", from)) {
+    meter.steps += p + 2 - from;
+    let q = p + 2;
+    for (; q < text.length; q++) {
+      meter.steps++;
+      const c = text[q];
+      if (c === "[" || c === "]" || c === "\n") break;
+    }
+    if (text[q] === "]" && text[q + 1] === "]") {
+      const at = p - 1 >= floor && text[p - 1] === "!" ? p - 1 : p;
+      matches.push({ at, innerStart: p + 2, inner: text.slice(p + 2, q), end: q + 2 });
+      floor = q + 2;
+      from = q + 2;
+    } else {
+      from = p + 1;
+    }
+  }
+  return matches;
+}
 
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 
@@ -108,20 +137,6 @@ class BracketCursor {
   }
 }
 
-function skipSpace(text: string, i: number): number {
-  let j = i;
-  let newlines = 0;
-  while (j < text.length) {
-    const c = text[j];
-    if (c === " " || c === "\t") j++;
-    else if (c === "\n" && newlines === 0) {
-      newlines++;
-      j++;
-    } else break;
-  }
-  return j;
-}
-
 interface Destination {
   readonly raw: string;
   readonly start: number;
@@ -129,9 +144,58 @@ interface Destination {
   readonly next: number;
 }
 
-function scanDestination(text: string, i: number): Destination | null {
-  if (text[i] === "<") {
+interface PlainTables {
+  readonly depth: Int32Array;
+  readonly space: Int32Array;
+  readonly drop: Int32Array;
+}
+
+class DestinationScanner {
+  private live: Uint8Array | null = null;
+  private plain: PlainTables | null = null;
+  private readonly closers = new Map<string, Int32Array>();
+  private readonly afterTitle = new Map<number, number>();
+  constructor(
+    private readonly text: string,
+    private readonly meter: ScanMeter,
+  ) {}
+
+  skipSpace(i: number): number {
+    const { text } = this;
+    let j = i;
+    let newlines = 0;
+    while (j < text.length) {
+      this.meter.steps++;
+      const c = text[j];
+      if (c === " " || c === "\t") j++;
+      else if (c === "\n" && newlines === 0) {
+        newlines++;
+        j++;
+      } else break;
+    }
+    return j;
+  }
+
+  destination(i: number): Destination | null {
+    return this.text[i] === "<" ? this.angled(i) : this.unangled(i);
+  }
+
+  closingParen(i: number): number {
+    const { text } = this;
+    let j = this.skipSpace(i);
+    const open = text[j];
+    if (j > i && (open === '"' || open === "'" || open === "(")) {
+      const end = this.nextLive(open === "(" ? ")" : open, j + 1);
+      if (end >= text.length) return -1;
+      j = this.spaceAfterTitle(end + 1);
+    }
+    return text[j] === ")" ? j : -1;
+  }
+
+  private angled(i: number): Destination | null {
+    const { text } = this;
     for (let j = i + 1; j < text.length; j++) {
+      this.meter.steps++;
       const c = text[j];
       if (c === "\\") {
         j++;
@@ -142,35 +206,87 @@ function scanDestination(text: string, i: number): Destination | null {
     }
     return null;
   }
-  let depth = 0;
-  let j = i;
-  for (; j < text.length; j++) {
-    const c = text[j] as string;
-    if (c === "\\") {
-      j++;
-      continue;
-    }
-    if (c === " " || c === "\t" || c === "\n" || c < " ") break;
-    if (c === "(") depth++;
-    else if (c === ")") {
-      if (depth === 0) break;
-      depth--;
-    }
-  }
-  if (depth !== 0) return null;
-  return { raw: text.slice(i, j), start: i, angle: false, next: j };
-}
 
-function closingParen(text: string, i: number): number {
-  let j = skipSpace(text, i);
-  const open = text[j];
-  if (j > i && (open === '"' || open === "'" || open === "(")) {
-    const close = open === "(" ? ")" : open;
-    for (j++; j < text.length && text[j] !== close; j++) if (text[j] === "\\") j++;
-    if (j >= text.length) return -1;
-    j = skipSpace(text, j + 1);
+  private unangled(i: number): Destination | null {
+    const { depth, space, drop } = this.plainTables();
+    const stop = space[i] as number;
+    const close = (drop[i] as number) - 1;
+    if (close < stop)
+      return { raw: this.text.slice(i, close), start: i, angle: false, next: close };
+    if (depth[stop] !== depth[i]) return null;
+    return { raw: this.text.slice(i, stop), start: i, angle: false, next: stop };
   }
-  return text[j] === ")" ? j : -1;
+
+  private spaceAfterTitle(i: number): number {
+    const known = this.afterTitle.get(i);
+    if (known !== undefined) return known;
+    const j = this.skipSpace(i);
+    this.afterTitle.set(i, j);
+    return j;
+  }
+
+  private liveMask(): Uint8Array {
+    if (this.live !== null) return this.live;
+    const { text } = this;
+    const live = new Uint8Array(text.length);
+    for (let k = 0; k < text.length; k++) {
+      this.meter.steps++;
+      if (text[k] === "\\") k++;
+      else live[k] = 1;
+    }
+    this.live = live;
+    return live;
+  }
+
+  private nextLive(c: string, from: number): number {
+    let next = this.closers.get(c);
+    if (next === undefined) {
+      const { text } = this;
+      const live = this.liveMask();
+      next = new Int32Array(text.length + 1);
+      next[text.length] = text.length;
+      for (let k = text.length - 1; k >= 0; k--) {
+        this.meter.steps++;
+        next[k] = live[k] === 1 && text[k] === c ? k : (next[k + 1] as number);
+      }
+      this.closers.set(c, next);
+    }
+    return next[from] as number;
+  }
+
+  private plainTables(): PlainTables {
+    if (this.plain !== null) return this.plain;
+    const { text, meter } = this;
+    const n = text.length;
+    const live = this.liveMask();
+    const depth = new Int32Array(n + 1);
+    for (let k = 0; k < n; k++) {
+      meter.steps++;
+      const c = text[k];
+      const step = live[k] !== 1 ? 0 : c === "(" ? 1 : c === ")" ? -1 : 0;
+      depth[k + 1] = (depth[k] as number) + step;
+    }
+    const space = new Int32Array(n + 1);
+    space[n] = n;
+    for (let k = n - 1; k >= 0; k--) {
+      meter.steps++;
+      space[k] = live[k] === 1 && (text[k] as string) <= " " ? k : (space[k + 1] as number);
+    }
+    const drop = new Int32Array(n + 1);
+    const lower: number[] = [];
+    for (let k = n; k >= 0; k--) {
+      meter.steps++;
+      const here = depth[k] as number;
+      while (lower.length > 0 && (depth[lower.at(-1) as number] as number) >= here) {
+        meter.steps++;
+        lower.pop();
+      }
+      drop[k] = lower.at(-1) ?? n + 1;
+      lower.push(k);
+    }
+    this.plain = { depth, space, drop };
+    return this.plain;
+  }
 }
 
 function isInternal(dest: string): boolean {
@@ -186,12 +302,10 @@ function scanLinks(
   const links: FoundLink[] = [];
   const wikiRanges: [number, number][] = [];
   const wikiCode = new RangeCursor(codeRanges, meter);
-  for (const m of text.matchAll(WIKILINK)) {
-    const at = m.index as number;
+  for (const { at, innerStart, inner, end } of wikilinkMatches(text, meter)) {
+    meter.steps += inner.length;
     if (wikiCode.has(at)) continue;
-    wikiRanges.push([at, at + m[0].length]);
-    const inner = m[2] as string;
-    const innerStart = at + (m[1] as string).length + 2;
+    wikiRanges.push([at, end]);
     let target = inner;
     const bar = inner.indexOf("|");
     if (bar >= 0) target = inner.slice(0, inner[bar - 1] === "\\" ? bar - 1 : bar);
@@ -207,19 +321,24 @@ function scanLinks(
       end: innerStart + lead + linkpath.length,
       angle: false,
       constructStart: at,
-      constructEnd: at + m[0].length,
+      constructEnd: end,
     });
   }
   const code = new RangeCursor(codeRanges, meter);
   const wiki = new RangeCursor(skipInsideWikilinks ? wikiRanges : [], meter);
   const brackets = new BracketCursor(text, new RangeCursor(codeRanges, meter), meter);
+  const destinations = new DestinationScanner(text, meter);
+  let from = 0;
   for (let i = text.indexOf("]("); i >= 0; i = text.indexOf("](", i + 1)) {
+    meter.steps += i + 1 - from;
+    from = i + 1;
     if (code.has(i) || wiki.has(i) || text[i - 1] === "\\") continue;
     const open = brackets.before(i);
     if (open < 0) continue;
-    const dest = scanDestination(text, skipSpace(text, i + 2));
-    const close = dest === null ? -1 : closingParen(text, dest.next);
+    const dest = destinations.destination(destinations.skipSpace(i + 2));
+    const close = dest === null ? -1 : destinations.closingParen(dest.next);
     if (dest === null || close < 0) continue;
+    meter.steps += dest.raw.length;
     const hash = dest.raw.indexOf("#");
     const rawPath = hash >= 0 ? dest.raw.slice(0, hash) : dest.raw;
     const processed = unescapeMd(dest.raw);
