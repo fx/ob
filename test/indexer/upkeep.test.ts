@@ -7,14 +7,14 @@ import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import {
   type OpenVaultStoreOptions,
+  openVaultStore,
   type StoreRow,
   UPKEEP_COMMIT_INTERVAL,
   UPKEEP_CUTOFF_SLACK_MS,
   UPKEEP_RETENTION_MS,
   type UpkeepOptions,
-  openVaultStore,
 } from "../../src/indexer/store.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
 import { quietPeriod, simulatedLatency, waitFor } from "../helpers/wait.ts";

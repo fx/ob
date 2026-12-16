@@ -4,11 +4,11 @@ import { join } from "node:path";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { createLogger } from "../../src/log.ts";
 import {
-  type WatchdogHandle,
   defaultWatchdogFs,
   startWatchdog,
+  type WatchdogHandle,
 } from "../../src/obsidian/watchdog.ts";
-import { type PollDriver, createPollDriver } from "../helpers/fakeWatchdogFs.ts";
+import { createPollDriver, type PollDriver } from "../helpers/fakeWatchdogFs.ts";
 import { tempDir } from "../helpers/tmp.ts";
 
 const TAIL_ON: SyncWatchdogConfig = {

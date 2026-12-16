@@ -1,9 +1,9 @@
 import type { Stats } from "node:fs";
 import { DocNotFoundError, InvalidPathError } from "../errors.ts";
 import { isTextPath } from "./contentType.ts";
-import { type GuardContext, OversizeReadError, guardedRead } from "./guarded.ts";
+import { type GuardContext, guardedRead, OversizeReadError } from "./guarded.ts";
 import type { VaultPath } from "./path.ts";
-import { type WalkHooks, isUnreadable, walkVaultEntries } from "./paths.ts";
+import { isUnreadable, type WalkHooks, walkVaultEntries } from "./paths.ts";
 
 export const MAX_LINE_CHARS = 1000;
 

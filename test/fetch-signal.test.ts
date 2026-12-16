@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { astGrep } from "./helpers/astGrep.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const RULE = join(ROOT, "fetch-signal.yml");
+const RULE = join(ROOT, "rules", "fetch-signal.yml");
 
 interface Finding {
   readonly range: { readonly start: { readonly line: number } };
 }
 
-function scanDir(dir: string): { code: number; lines: number[] } {
-  const r = astGrep(["scan", "--rule", RULE, "--json=compact", dir], dir);
+function scanIn(root: string, path = "src"): { code: number; lines: number[] } {
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", path], root);
   const findings = JSON.parse(r.stdout.toString()) as Finding[];
   return {
     code: r.exitCode,
@@ -20,10 +20,11 @@ function scanDir(dir: string): { code: number; lines: number[] } {
   };
 }
 
-function scan(source: string): { code: number; lines: number[] } {
+function scan(source: string, folder = "src"): { code: number; lines: number[] } {
   const dir = tempDir("fetch-signal");
-  writeFileSync(join(dir, "sample.ts"), source);
-  return scanDir(dir);
+  mkdirSync(join(dir, folder));
+  writeFileSync(join(dir, folder, "sample.ts"), source);
+  return scanIn(dir, folder);
 }
 
 test("reports a fetch without a signal, under any name, and accepts one with a signal", () => {
@@ -54,7 +55,12 @@ test("reports a fetch without a signal, under any name, and accepts one with a s
 });
 
 test("every fetch in src/ passes a signal", () => {
-  const result = scanDir(join(ROOT, "src"));
+  const result = scanIn(ROOT);
   expect(result.lines).toEqual([]);
   expect(result.code).toBe(0);
+});
+
+test("a fetch outside src/ is not its concern", () => {
+  expect(scan('export const r = fetch("x");', "test")).toEqual({ code: 0, lines: [] });
+  expect(scan('export const r = fetch("x");')).toEqual({ code: 1, lines: [1] });
 });

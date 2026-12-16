@@ -5,7 +5,7 @@ import { astGrep } from "./helpers/astGrep.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const RULE = join(ROOT, "no-undefined-cast.yml");
+const RULE = join(ROOT, "rules", "no-undefined-cast.yml");
 
 const dirs: string[] = [];
 afterEach(() => {

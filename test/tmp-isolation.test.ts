@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { type StoreRow, openVaultStore } from "../src/indexer/store.ts";
+import { openVaultStore, type StoreRow } from "../src/indexer/store.ts";
 import { isolateTmpdir, nativeTmpdir, tempDir } from "./helpers/tmp.ts";
 
 function row(i: number): StoreRow {
@@ -37,7 +37,7 @@ describe("per-file TMPDIR", () => {
       "big.md",
       Array.from({ length: 300 }, (_, i) => row(i)),
     );
-    store.close();
+    void store.close();
     const scratch = readdirSync(tmpdir()).filter((e) => e.startsWith(".tmp") && !ownBefore.has(e));
     expect(scratch.length).toBeGreaterThan(0);
     const leaked = readdirSync(parent).filter((e) => e.startsWith(".tmp") && !parentBefore.has(e));

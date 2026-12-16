@@ -3,9 +3,9 @@ import { buildHashEmbedder } from "../../src/embeddings/fake.ts";
 import type { Embedder } from "../../src/embeddings/index.ts";
 import { EmbedderError } from "../../src/errors.ts";
 import { type Chunk, chunkMarkdown } from "../../src/indexer/chunker.ts";
-import { EmbedBatcher, buildPipeline } from "../../src/indexer/pipeline.ts";
-import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { buildPipeline, EmbedBatcher } from "../../src/indexer/pipeline.ts";
+import { openVaultStore, type VaultStore } from "../../src/indexer/store.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { tempDir } from "../helpers/tmp.ts";
 
 function silent(): Logger {
@@ -123,7 +123,7 @@ describe("reindex of unchanged content", () => {
     expect(pipe.counters.chunks).toBe(chunks);
     expect(pipe.counters.documents.has("n.md")).toBe(true);
     expect(pipe.counters.errors).toBe(0);
-    real.close();
+    void real.close();
   });
 });
 
@@ -156,7 +156,7 @@ describe("vector reuse", () => {
       expect(bytesOf(v)).toEqual(bytesOf(old));
     }
     expect(reused).toBe(total - changed.length);
-    store.close();
+    void store.close();
   });
 
   test("stored vectors are standalone Float32Arrays that outlive the query", async () => {
@@ -173,7 +173,7 @@ describe("vector reuse", () => {
       const again = second.get(text) as Float32Array;
       expect(again.some((x) => x !== 0)).toBe(true);
     }
-    store.close();
+    void store.close();
   });
 
   test("a failed fingerprint read still reuses stored vectors and embeds only the changed chunk", async () => {
@@ -222,7 +222,7 @@ describe("vector reuse", () => {
       expect(bytesOf(after.get(c.embedText) as Float32Array)).toEqual(bytesOf(old));
     }
     expect(pipe.counters.errors).toBe(0);
-    real.close();
+    void real.close();
   });
 
   test("a moved note is embedded in full", async () => {
@@ -233,7 +233,7 @@ describe("vector reuse", () => {
     const before = emb.texts.length;
     await pipe.upsert("/abs/b.md", "b.md");
     expect(emb.texts.length - before).toBe(chunkMarkdown(content.value, "b.md").length);
-    store.close();
+    void store.close();
   });
 
   test("an all-zero stored vector is not reused", async () => {
@@ -260,7 +260,7 @@ describe("vector reuse", () => {
     expect(emb.texts).toEqual([chunk.embedText]);
     const stored = (await store.storedVectors("z.md")).get(chunk.embedText) as Float32Array;
     expect(stored.some((x) => x !== 0)).toBe(true);
-    store.close();
+    void store.close();
   });
 
   test("a stored vector of the wrong length is not reused", async () => {
@@ -288,7 +288,7 @@ describe("vector reuse", () => {
     expect(emb.texts).toEqual([chunk.embedText]);
     const stored = (await real.storedVectors("s.md")).get(chunk.embedText) as Float32Array;
     expect(stored.length).toBe(4);
-    real.close();
+    void real.close();
   });
 
   test("a failed read of stored vectors embeds every chunk, is not an error, and warns", async () => {
@@ -328,7 +328,7 @@ describe("vector reuse", () => {
     expect(warn?.vault).toBe("v");
     expect(warn?.path).toBe("a.md");
     expect(warn?.error).toBe("vectors unreadable");
-    real.close();
+    void real.close();
   });
 });
 
@@ -390,7 +390,7 @@ describe("embedder vector count", () => {
       expect(await store.chunkCount()).toBe(rowsBefore);
       const after = await store.storedVectors("a.md");
       expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
-      store.close();
+      void store.close();
     });
   }
 });

@@ -9,7 +9,7 @@ import { appendFile, patchFile, writeFile } from "../../src/vault/files.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { movePath } from "../../src/vault/paths.ts";
-import { type VaultFixture, makeVaultFixture } from "../vault/helpers.ts";
+import { makeVaultFixture, type VaultFixture } from "../vault/helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);

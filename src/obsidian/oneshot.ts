@@ -1,5 +1,5 @@
 import type { Logger } from "../log.ts";
-import { OUTPUT_DRAIN_MS, forwardOutput } from "./output.ts";
+import { forwardOutput, OUTPUT_DRAIN_MS } from "./output.ts";
 import { redactingLogger } from "./redact.ts";
 import type { Spawner } from "./spawn.ts";
 

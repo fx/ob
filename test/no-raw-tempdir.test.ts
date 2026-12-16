@@ -1,16 +1,18 @@
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { astGrep } from "./helpers/astGrep.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const RULE = join(ROOT, "no-raw-tempdir.yml");
+const RULE = join(ROOT, "rules", "no-raw-tempdir.yml");
 
-function scan(source: string): { code: number; lines: number[] } {
+function scan(source: string, file = "test/sample.test.ts"): { code: number; lines: number[] } {
   const dir = tempDir("no-raw-tempdir");
-  writeFileSync(join(dir, "sample.test.ts"), source);
-  const r = astGrep(["scan", "--rule", RULE, "--json=compact", dir], dir);
+  mkdirSync(join(dir, "test", "helpers"), { recursive: true });
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, file), source);
+  const r = astGrep(["scan", "--rule", RULE, "--json=compact", "test", "src"], dir);
   const findings = JSON.parse(r.stdout.toString()) as {
     range: { start: { line: number } };
   }[];
@@ -39,6 +41,18 @@ test("reports every direct temporary directory and accepts tempDir", () => {
 
 test("the test tree outside the temp helper makes no directory of its own", () => {
   const r = astGrep(["scan", "--rule", RULE, "--json=compact", "test"], ROOT);
-  const findings = JSON.parse(r.stdout.toString()) as { file: string }[];
-  expect([...new Set(findings.map((f) => f.file))]).toEqual(["test/helpers/tmp.ts"]);
+  expect(JSON.parse(r.stdout.toString())).toEqual([]);
+  expect(r.exitCode).toBe(0);
+});
+
+test("the helper itself and code outside test/ are not its concern", () => {
+  expect(scan('const d = mkdtempSync("x-");', "test/helpers/tmp.ts")).toEqual({
+    code: 0,
+    lines: [],
+  });
+  expect(scan('const d = mkdtempSync("x-");', "src/sample.ts")).toEqual({ code: 0, lines: [] });
+  expect(scan('const d = mkdtempSync("x-");', "test/helpers/other.ts")).toEqual({
+    code: 1,
+    lines: [1],
+  });
 });

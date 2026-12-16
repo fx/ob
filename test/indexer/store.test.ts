@@ -3,17 +3,17 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as lancedb from "@lancedb/lancedb";
 import {
+  clearStoreDir,
   FTS_INDEX_THRESHOLD,
+  openVaultStore,
   PIPELINE_VERSION,
   PipelineVersionMismatchError,
-  StoreDimensionMismatchError,
-  type StoreRow,
-  VECTOR_INDEX_THRESHOLD,
-  clearStoreDir,
-  openVaultStore,
   pipelineVersionPath,
   readPipelineVersion,
   reconcileStore,
+  StoreDimensionMismatchError,
+  type StoreRow,
+  VECTOR_INDEX_THRESHOLD,
   writePipelineVersion,
 } from "../../src/indexer/store.ts";
 import { createLogger } from "../../src/log.ts";
@@ -100,7 +100,7 @@ describe("openVaultStore", () => {
     expect(hits[0]?.score).toBeGreaterThan(hits[1]?.score ?? 0);
     expect(await store.documentCount()).toBe(2);
     expect(await store.chunkCount()).toBe(2);
-    store.close();
+    void store.close();
   });
 
   test("upsert is delete+insert: replacing a path drops old chunks", async () => {
@@ -115,7 +115,7 @@ describe("openVaultStore", () => {
     expect(await store.chunkCount()).toBe(1);
     const hits = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 1 });
     expect(hits[0]?.text).toBe("replaced");
-    store.close();
+    void store.close();
   });
 
   test("upsert with empty rows array is a no-op delete", async () => {
@@ -125,7 +125,7 @@ describe("openVaultStore", () => {
     expect(await store.chunkCount()).toBe(1);
     await store.upsert("a.md", []);
     expect(await store.chunkCount()).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("drop removes rows for a path", async () => {
@@ -136,7 +136,7 @@ describe("openVaultStore", () => {
     expect(await store.chunkCount()).toBe(2);
     await store.drop("a.md");
     expect(await store.chunkCount()).toBe(1);
-    store.close();
+    void store.close();
   });
 
   test("search applies pathPrefix filter", async () => {
@@ -151,7 +151,7 @@ describe("openVaultStore", () => {
       filter: { pathPrefix: "notes/" },
     });
     expect(hits.map((h) => h.path)).toEqual(["notes/a.md"]);
-    store.close();
+    void store.close();
   });
 
   test("pathPrefix is a literal prefix — `_` and `%` are not LIKE wildcards", async () => {
@@ -174,7 +174,7 @@ describe("openVaultStore", () => {
       filter: { pathPrefix: "100%/" },
     });
     expect(hitsPercent.map((h) => h.path)).toEqual(["100%/c.md"]);
-    store.close();
+    void store.close();
   });
 
   test("indexedPaths returns distinct paths under a literal prefix, never a sibling folder", async () => {
@@ -190,7 +190,7 @@ describe("openVaultStore", () => {
     expect(await store.indexedPaths("folder/")).toEqual(["folder/a.md", "folder/sub/b.md"]);
     expect(await store.indexedPaths("nothing/")).toEqual([]);
     expect((await store.indexedPaths("")).length).toBe(4);
-    store.close();
+    void store.close();
   });
 
   test("indexedPaths treats SQL wildcard and quote characters literally", async () => {
@@ -202,7 +202,7 @@ describe("openVaultStore", () => {
     expect(await store.indexedPaths("a_b/")).toEqual(["a_b/x.md"]);
     expect(await store.indexedPaths("c%d/")).toEqual(["c%d/x.md"]);
     expect(await store.indexedPaths("it's/")).toEqual(["it's/x.md"]);
-    store.close();
+    void store.close();
   });
 
   test("upsert is atomic — search never observes a missing path", async () => {
@@ -236,7 +236,7 @@ describe("openVaultStore", () => {
     await searcher;
     expect(searches).toBeGreaterThan(0);
     expect(observedZero).toBe(false);
-    store.close();
+    void store.close();
   }, 15_000);
 
   test("upsert with smaller new set deletes the trailing chunks", async () => {
@@ -252,7 +252,7 @@ describe("openVaultStore", () => {
       row({ chunkIndex: 2 }),
     ]);
     expect(await store.chunkCount()).toBe(3);
-    store.close();
+    void store.close();
   });
 
   test("fingerprint round-trips mtimeMs and sha256", async () => {
@@ -262,7 +262,7 @@ describe("openVaultStore", () => {
     const fp = await store.fingerprint("a.md");
     expect(fp).toEqual({ mtimeMs: 12345, sha256: "abc" });
     expect(await store.fingerprint("missing.md")).toBeUndefined();
-    store.close();
+    void store.close();
   });
 
   test("fingerprints() returns one entry per distinct path", async () => {
@@ -277,7 +277,7 @@ describe("openVaultStore", () => {
     expect(all.size).toBe(2);
     expect(all.get("a.md")).toEqual({ mtimeMs: 100, sha256: "h0" });
     expect(all.get("b.md")).toEqual({ mtimeMs: 200, sha256: "h1" });
-    store.close();
+    void store.close();
   });
 
   test("search applies tag filter", async () => {
@@ -292,7 +292,7 @@ describe("openVaultStore", () => {
       filter: { tag: "alpha" },
     });
     expect(hits.map((h) => h.path)).toEqual(["a.md"]);
-    store.close();
+    void store.close();
   });
 
   test("search applies pathPrefix AND tag filters together", async () => {
@@ -307,7 +307,7 @@ describe("openVaultStore", () => {
       filter: { pathPrefix: "notes/", tag: "x" },
     });
     expect(hits.map((h) => h.path)).toEqual(["notes/a.md"]);
-    store.close();
+    void store.close();
   });
 
   test("search default limit is 20", async () => {
@@ -320,7 +320,7 @@ describe("openVaultStore", () => {
     await store.upsert("big.md", rows);
     const hits = await store.search(Float32Array.from([1, 0, 0, 0]));
     expect(hits.length).toBe(20);
-    store.close();
+    void store.close();
   });
 
   test("frontmatter round-trips through JSON", async () => {
@@ -329,7 +329,7 @@ describe("openVaultStore", () => {
     await store.upsert("a.md", [row({ frontmatter: { title: "X", n: 1 } })]);
     const hits = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 1 });
     expect(hits[0]?.frontmatter).toEqual({ title: "X", n: 1 });
-    store.close();
+    void store.close();
   });
 
   test("documentCount is distinct over paths even with multiple chunks per file", async () => {
@@ -339,13 +339,13 @@ describe("openVaultStore", () => {
     await store.upsert("b.md", [row({ path: "b.md", chunkIndex: 0 })]);
     expect(await store.documentCount()).toBe(2);
     expect(await store.chunkCount()).toBe(3);
-    store.close();
+    void store.close();
   });
 
   test("dimension mismatch on open throws with both dims in message", async () => {
     const dir = tmpDir("store-mismatch");
     const s1 = await openVaultStore({ dataDir: dir, slug: "v", dim: 384 });
-    s1.close();
+    void s1.close();
     let err: unknown;
     try {
       await openVaultStore({ dataDir: dir, slug: "v", dim: 1536 });
@@ -363,10 +363,10 @@ describe("openVaultStore", () => {
     const dir = tmpDir("store-reopen");
     const s1 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await s1.upsert("a.md", [row()]);
-    s1.close();
+    void s1.close();
     const s2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     expect(await s2.chunkCount()).toBe(1);
-    s2.close();
+    void s2.close();
   });
 
   test("VECTOR_INDEX_THRESHOLD is the documented value", () => {
@@ -385,7 +385,7 @@ describe("openVaultStore", () => {
   test("opens an existing store missing a vector field as a corrupt-table mismatch", async () => {
     const dir = tmpDir("store-corrupt");
     const s1 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
-    s1.close();
+    void s1.close();
     const connect = decoratingConnect((table) => {
       const schema = table.schema.bind(table);
       table.schema = async () => {
@@ -427,7 +427,7 @@ describe("tagCounts", () => {
       project: 1,
       Project: 1,
     });
-    store.close();
+    void store.close();
   });
 
   test("a path prefix counts only documents under it", async () => {
@@ -442,7 +442,7 @@ describe("tagCounts", () => {
     });
     expect((await store.tagCounts("")).size).toBe(3);
     expect((await store.tagCounts("nowhere/")).size).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("the prefix is literal — `_`, `%`, and `'` are ordinary characters", async () => {
@@ -456,7 +456,7 @@ describe("tagCounts", () => {
     expect([...(await store.tagCounts("notes_2026/")).keys()]).toEqual(["under"]);
     expect([...(await store.tagCounts("100%/")).keys()]).toEqual(["percent"]);
     expect([...(await store.tagCounts("it's/")).keys()]).toEqual(["quote"]);
-    store.close();
+    void store.close();
   });
 
   test("an empty table has no tags", async () => {
@@ -464,7 +464,7 @@ describe("tagCounts", () => {
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     expect((await store.tagCounts()).size).toBe(0);
     expect((await store.tagCounts("x/")).size).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("a dropped document's tags are no longer counted", async () => {
@@ -474,7 +474,7 @@ describe("tagCounts", () => {
     await store.upsert("b.md", [row({ path: "b.md", tags: ["kept"] })]);
     await store.drop("a.md");
     expect(Object.fromEntries(await store.tagCounts())).toEqual({ kept: 1 });
-    store.close();
+    void store.close();
   });
 });
 
@@ -497,11 +497,11 @@ describe("auto-build vector index", () => {
       row({ path: "big2.md", chunkIndex: 0, vector: Float32Array.from([1, 0, 0, 0]) }),
     ]);
     expect(await store.chunkCount()).toBe(301);
-    store.close();
+    void store.close();
 
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     expect(await store2.chunkCount()).toBe(301);
-    store2.close();
+    void store2.close();
   }, 60_000);
 });
 
@@ -518,7 +518,7 @@ describe("embed_text column (change 0007)", () => {
     await store.upsert("notes/alice.md", [stored]);
     await store.upsert("notes/alice.md", [stored]);
     expect(await store.chunkCount()).toBe(1);
-    store.close();
+    void store.close();
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dir}/lancedb`);
     const table = await db.openTable("v");
@@ -533,7 +533,7 @@ describe("embed_text column (change 0007)", () => {
   test("schema declares embed_text as a non-null Utf8 column", async () => {
     const dir = tmpDir("store-embed-schema");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
-    store.close();
+    void store.close();
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dir}/lancedb`);
     const table = await db.openTable("v");
@@ -597,7 +597,7 @@ describe("pipeline-version sidecar", () => {
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await store.upsert("a.md", [row()]);
     expect(await store.chunkCount()).toBe(1);
-    store.close();
+    void store.close();
     writePipelineVersion(dir, 1);
 
     const logged: string[] = [];
@@ -612,7 +612,7 @@ describe("pipeline-version sidecar", () => {
     expect(logged.some((m) => m.includes("rebuilding vault v"))).toBe(true);
     const store2 = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     expect(await store2.chunkCount()).toBe(0);
-    store2.close();
+    void store2.close();
   });
 
   test("reconcile: newer version exits non-zero (PipelineVersionMismatchError)", async () => {
@@ -643,7 +643,7 @@ describe("pipeline-version sidecar", () => {
     const dir = tmpDir("pv-missing-slug");
     const store = await openVaultStore({ dataDir: dir, slug: "v", dim: 4 });
     await store.upsert("a.md", [row()]);
-    store.close();
+    void store.close();
     writePipelineVersion(dir, 1);
     await reconcileStore({ dataDir: dir, ...TEST_MODEL, slugs: ["v", "missing"] });
     expect(readPipelineVersion(dir)).toBe(PIPELINE_VERSION);
@@ -669,7 +669,7 @@ describe("FTS index auto-build (change 0008)", () => {
       );
     }
     await store.upsert("small.md", rows);
-    store.close();
+    void store.close();
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dir}/lancedb`);
     const table = await db.openTable("v");
@@ -691,7 +691,7 @@ describe("FTS index auto-build (change 0008)", () => {
       );
     }
     await store.upsert("big.md", rows);
-    store.close();
+    void store.close();
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dir}/lancedb`);
     const table = await db.openTable("v");
@@ -713,7 +713,7 @@ describe("FTS index auto-build (change 0008)", () => {
       );
     }
     await store.upsert("seed.md", rows);
-    store.close();
+    void store.close();
 
     writePipelineVersion(dir, 1);
     await reconcileStore({
@@ -736,7 +736,7 @@ describe("FTS index auto-build (change 0008)", () => {
       );
     }
     await store2.upsert("seed.md", refill);
-    store2.close();
+    void store2.close();
 
     const lance = await import("@lancedb/lancedb");
     const db = await lance.connect(`${dir}/lancedb`);
@@ -803,7 +803,7 @@ describe("FTS index auto-build (change 0008)", () => {
     await Promise.all([store.upsert("a.md", batchA), store.upsert("b.md", batchB)]);
     expect(embedTextCalls).toBe(1);
     expect(vectorCalls).toBe(1);
-    store.close();
+    void store.close();
   }, 90_000);
 });
 
@@ -857,7 +857,7 @@ describe("searchHybrid (change 0008)", () => {
     for (let i = 1; i < hits.length; i++) {
       expect(hits[i]?.score).toBeLessThanOrEqual(hits[i - 1]?.score ?? 1);
     }
-    store.close();
+    void store.close();
   });
 
   test("vector mode: top-hit score is NOT forced to 1 when no candidate matches the query exactly", async () => {
@@ -869,7 +869,7 @@ describe("searchHybrid (change 0008)", () => {
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0]?.score).toBeGreaterThan(0);
     expect(hits[0]?.score).toBeLessThan(1);
-    store.close();
+    void store.close();
   });
 
   test("fts mode returns lexical hits for a token only present in one document", async () => {
@@ -882,7 +882,7 @@ describe("searchHybrid (change 0008)", () => {
     expect(hits[0]?.path).toBe("alice.md");
     expect(hits[0]?.score).toBeGreaterThan(0);
     expect(hits[0]?.score).toBeLessThanOrEqual(1);
-    store.close();
+    void store.close();
   });
 
   test("hybrid mode fuses vector + FTS arms via RRF (top-1 wins on combined signal)", async () => {
@@ -899,7 +899,7 @@ describe("searchHybrid (change 0008)", () => {
       expect(h.score).toBeGreaterThan(0);
       expect(h.score).toBeLessThanOrEqual(1);
     }
-    store.close();
+    void store.close();
   });
 
   test("hybrid mode: threshold filtering is absolute, not query-relative", async () => {
@@ -915,7 +915,7 @@ describe("searchHybrid (change 0008)", () => {
     if (hits.length > 0) {
       expect(hits[0]?.score).toBeLessThan(1);
     }
-    store.close();
+    void store.close();
   });
 
   test("vector mode purity: zero FTS calls (and hybrid mode does call FTS)", async () => {
@@ -970,7 +970,7 @@ describe("searchHybrid (change 0008)", () => {
     });
     expect(vectorCalls).toBe(1);
     expect(ftsCalls).toBe(1);
-    store.close();
+    void store.close();
   });
 
   test("hybrid honours pathPrefix filter (push-down to LanceDB)", async () => {
@@ -983,14 +983,14 @@ describe("searchHybrid (change 0008)", () => {
     for (const h of hits) {
       expect(h.path.startsWith("habits")).toBe(true);
     }
-    store.close();
+    void store.close();
   });
 
   test("default limit is 20 when omitted", async () => {
     const store = await seed("hybrid-default-limit");
     const hits = await store.searchHybrid(Float32Array.from([1, 0, 0, 0]), "Alice");
     expect(hits.length).toBeLessThanOrEqual(20);
-    store.close();
+    void store.close();
   });
 
   test("empty FTS terms still return empty results without error in fts mode", async () => {
@@ -1000,7 +1000,7 @@ describe("searchHybrid (change 0008)", () => {
       limit: 5,
     });
     expect(hits).toEqual([]);
-    store.close();
+    void store.close();
   });
 
   test("custom rrfK and perArmCandidates are accepted", async () => {
@@ -1012,7 +1012,7 @@ describe("searchHybrid (change 0008)", () => {
       perArmCandidates: 100,
     });
     expect(hits.length).toBeGreaterThan(0);
-    store.close();
+    void store.close();
   });
 
   test("hybrid ranks by relevance, not physical storage order (flaky-eval regression)", async () => {
@@ -1071,7 +1071,7 @@ describe("searchHybrid (change 0008)", () => {
       limit: 10,
     });
     expect(again.map((h) => h.path)).toEqual(hits.map((h) => h.path));
-    store.close();
+    void store.close();
   });
 });
 
@@ -1120,7 +1120,7 @@ describe("search hits carry every stored field", () => {
       expect(Array.isArray(fields.headingPath)).toBe(true);
       expect(Array.isArray(fields.links)).toBe(true);
       expect(Array.isArray(fields.tags)).toBe(true);
-      store.close();
+      void store.close();
     });
   }
 
@@ -1130,7 +1130,7 @@ describe("search hits carry every stored field", () => {
     const { score, ...fields } = hit as NonNullable<typeof hit>;
     expect(score).toBe(1);
     expect(fields).toEqual(expected);
-    store.close();
+    void store.close();
   });
 
   test("a vector arm without a query vector rejects", async () => {
@@ -1142,7 +1142,7 @@ describe("search hits carry every stored field", () => {
     }
     const hits = await store.searchHybrid(null, "kettle", { mode: "fts" });
     expect(hits.map((h) => h.path)).toEqual([full.path]);
-    store.close();
+    void store.close();
   });
 });
 
@@ -1154,7 +1154,7 @@ describe("queries without a word", () => {
   ] as const;
   const stores = new Map<string, ReturnType<typeof openVaultStore>>();
   afterAll(async () => {
-    for (const s of stores.values()) (await s).close();
+    for (const s of stores.values()) void (await s).close();
   });
 
   function storeFor(label: string, rows: number): ReturnType<typeof openVaultStore> {
@@ -1255,7 +1255,7 @@ describe("defensive handling of rows read back from LanceDB", () => {
     const hits = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 5 });
     expect(hits.length).toBe(1);
     expect(hits[0]?.frontmatter).toEqual({});
-    store.close();
+    void store.close();
   });
 
   for (const stored of ["[1]", "null", "3", ""]) {
@@ -1266,7 +1266,7 @@ describe("defensive handling of rows read back from LanceDB", () => {
       await store.upsert("a.md", [row({ frontmatter: { k: "v" } })]);
       const hits = await store.search(Float32Array.from([1, 0, 0, 0]), { limit: 5 });
       expect(hits.map((h) => h.frontmatter)).toEqual([{}]);
-      store.close();
+      void store.close();
     });
   }
 
@@ -1281,7 +1281,7 @@ describe("defensive handling of rows read back from LanceDB", () => {
     expect(hit?.headingPath).toEqual([]);
     expect(hit?.links).toEqual([]);
     expect(hit?.tags).toEqual([]);
-    store.close();
+    void store.close();
   });
 
   test("number and non-numeric row ids are keyed by their string form", async () => {
@@ -1296,7 +1296,7 @@ describe("defensive handling of rows read back from LanceDB", () => {
       limit: 5,
     });
     expect(hits.map((h) => h.path).sort()).toEqual(["a.md", "b.md"]);
-    store.close();
+    void store.close();
   });
 
   test("fts mode without a usable _score falls back to a rank-derived score", async () => {
@@ -1313,7 +1313,7 @@ describe("defensive handling of rows read back from LanceDB", () => {
     expect(hits.length).toBe(1);
     const rrf = 1 / (k + 1);
     expect(hits[0]?.score).toBeCloseTo(rrf / (1 + rrf), 10);
-    store.close();
+    void store.close();
   });
 
   test("a non-numeric mtime_ms yields no fingerprint", async () => {
@@ -1323,7 +1323,7 @@ describe("defensive handling of rows read back from LanceDB", () => {
     await store.upsert("a.md", [row()]);
     expect(await store.fingerprint("a.md")).toBeUndefined();
     expect((await store.fingerprints()).size).toBe(0);
-    store.close();
+    void store.close();
   });
 });
 
@@ -1357,7 +1357,7 @@ describe("storedVectors", () => {
     );
     expect(got.get("a.md\n\ntwo")).toBeInstanceOf(Float32Array);
     expect((await store.storedVectors("missing.md")).size).toBe(0);
-    store.close();
+    void store.close();
   });
 
   test("a path containing a quote is matched literally", async () => {
@@ -1365,7 +1365,7 @@ describe("storedVectors", () => {
     await store.upsert("it's.md", [row({ path: "it's.md", embedText: "it's.md\n\nx" })]);
     await store.upsert("its.md", [row({ path: "its.md", embedText: "its.md\n\nx" })]);
     expect([...(await store.storedVectors("it's.md")).keys()]).toEqual(["it's.md\n\nx"]);
-    store.close();
+    void store.close();
   });
 
   test("rows without a usable vector or embed_text are left out", async () => {
@@ -1387,7 +1387,7 @@ describe("storedVectors", () => {
       row({ chunkIndex: 2, embedText: "a.md\n\nthree" }),
     ]);
     expect((await store.storedVectors("a.md")).size).toBe(1);
-    store.close();
+    void store.close();
   });
 });
 

@@ -1,4 +1,4 @@
-import { FFIType, dlopen, ptr } from "bun:ffi";
+import { dlopen, FFIType, ptr } from "bun:ffi";
 
 const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
   mkfifo: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },

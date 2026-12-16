@@ -4,11 +4,11 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   renameSync,
-  rmSync,
   rmdirSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -21,7 +21,7 @@ import {
   InvalidPathError,
   VaultNotFoundError,
 } from "../../src/errors.ts";
-import { type VaultServiceDeps, patchFile, writeFile } from "../../src/vault/files.ts";
+import { patchFile, type VaultServiceDeps, writeFile } from "../../src/vault/files.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
@@ -29,7 +29,7 @@ import { movePath } from "../../src/vault/paths.ts";
 import { PostPublicationError } from "../../src/vault/publish.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
+import { makeVaultFixture, type VaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);

@@ -3,10 +3,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import {
-  SERVER_NAME,
-  SERVER_VERSION,
   buildMcpServer,
   createToolRegistry,
+  SERVER_NAME,
+  SERVER_VERSION,
 } from "../../src/mcp/server.ts";
 import { tool } from "../../src/mcp/tool.ts";
 import { makeMcpFixture } from "./helpers.ts";

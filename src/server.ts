@@ -7,7 +7,7 @@ import {
 } from "./config/index.ts";
 import { buildHttpService } from "./http/index.ts";
 import { type Indexer, StoreDimensionMismatchError, startIndexer } from "./indexer/index.ts";
-import { type Logger, createLogger } from "./log.ts";
+import { createLogger, type Logger } from "./log.ts";
 import { AuthMissingError, type Supervisor, startSupervisor } from "./obsidian/index.ts";
 
 export const SHUTDOWN_TIMEOUT_MS = 10_000;

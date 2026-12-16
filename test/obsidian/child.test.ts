@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createLogger } from "../../src/log.ts";
 import {
+  attemptRecovered,
+  childBackoffDelay,
   DEFAULT_CHILD_BACKOFF,
   DEFAULT_CRASH_LOOP,
   SIGKILL_EXIT,
   SIGKILL_LOCK_DELAY_MS,
   VaultChild,
-  attemptRecovered,
-  childBackoffDelay,
 } from "../../src/obsidian/child.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import { nextMacrotask, waitFor } from "../helpers/wait.ts";

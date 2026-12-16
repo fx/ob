@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import fc from "fast-check";
 import {
-  type ScanMeter,
   buildFileIndex,
   findLinks,
   linkCandidates,
   planRewrite,
+  type ScanMeter,
 } from "../../src/vault/links.ts";
 import { movePath } from "../../src/vault/paths.ts";
 import { makeVaultFixture } from "./helpers.ts";

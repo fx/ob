@@ -2,14 +2,14 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { type Config, DEFAULT_SYNC_HEALTH } from "../config/index.ts";
 import type { Indexer, IndexerStatus } from "../indexer/index.ts";
-import { type Logger, createLogger } from "../log.ts";
+import { createLogger, type Logger } from "../log.ts";
 import { buildMcpRoutes } from "../mcp/index.ts";
-import { type Supervisor, isAllRunning, unhealthyVaults } from "../obsidian/index.ts";
+import { isAllRunning, type Supervisor, unhealthyVaults } from "../obsidian/index.ts";
 import {
+  monotonicNow,
   type PathOpHooks,
   type VaultDescriptor,
   type VaultServiceDeps,
-  monotonicNow,
 } from "../vault/files.ts";
 import type { GrepWorkerHandle } from "../vault/grep.ts";
 import { startingIndexerStatus } from "../vault/status.ts";

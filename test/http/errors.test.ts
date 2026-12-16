@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   AlreadyExistsError,
   DocNotFoundError,
-  ERROR_CODES,
   EmbedderError,
+  ERROR_CODES,
   FolderNotEmptyError,
   InvalidBodyError,
   InvalidInputError,

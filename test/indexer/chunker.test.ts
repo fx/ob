@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  FLAT_LIST_THRESHOLD,
-  MAX_CHUNK_CHARS,
   chunkMarkdown,
   composeEmbedText,
+  FLAT_LIST_THRESHOLD,
+  MAX_CHUNK_CHARS,
   visit,
 } from "../../src/indexer/chunker.ts";
 

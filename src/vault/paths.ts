@@ -1,4 +1,4 @@
-import { constants, promises as fs, type Dirent } from "node:fs";
+import { constants, type Dirent, promises as fs } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   AlreadyExistsError,
@@ -11,31 +11,31 @@ import { type CursorContext, openCursor, sealCursor } from "./cursor.ts";
 import {
   type LinkScope,
   type PathOpHooks,
-  type VaultServiceDeps,
   resolveVault,
   sha256,
   tryReindexResult,
+  type VaultServiceDeps,
 } from "./files.ts";
 import {
-  type GuardContext,
   assertContained,
   atStep,
   dropIndexedUnder,
   dropUnlessIndexable,
+  type GuardContext,
   guardContext,
   guarded,
   guardedRead,
   tryDrop,
   vaultWide,
 } from "./guarded.ts";
-import { type LinksReport, type ReindexOutcome, buildFileIndex, rewriteLinks } from "./links.ts";
+import { buildFileIndex, type LinksReport, type ReindexOutcome, rewriteLinks } from "./links.ts";
 import { pathLockKey, withMoveMutex, withPathLock, withPathLocks } from "./lock.ts";
 import { comparePaths, compareSegments } from "./order.ts";
-import { type VaultPath, checkContainedDirectory, safeJoin, vaultPath } from "./path.ts";
+import { checkContainedDirectory, safeJoin, type VaultPath, vaultPath } from "./path.ts";
 import {
-  PostPublicationError,
   collision,
   lstatDestination,
+  PostPublicationError,
   publishWithParents,
   refusesHardLinks,
 } from "./publish.ts";

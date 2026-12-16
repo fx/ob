@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
-import { InvalidPathError, assertSafeRelativePath } from "../errors.ts";
+import { assertSafeRelativePath, InvalidPathError } from "../errors.ts";
 
 export { InvalidPathError } from "../errors.ts";
 

@@ -5,9 +5,9 @@ import { DEFAULT_CRASH_LOOP, VaultChild } from "../../src/obsidian/child.ts";
 import { DISABLED_SYNC_WATCHDOG } from "../../src/obsidian/watchdog.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
 import {
-  type FakeWatchdogFs,
   createFakeWatchdogFs,
   createPollDriver,
+  type FakeWatchdogFs,
 } from "../helpers/fakeWatchdogFs.ts";
 
 const silentLog = createLogger({ level: "error", write: () => undefined });

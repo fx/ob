@@ -3,7 +3,7 @@ import type { Config } from "../src/config/index.ts";
 import { buildHttpApp, buildHttpService } from "../src/http/index.ts";
 import type { Indexer, IndexerStatus } from "../src/indexer/index.ts";
 import type { Supervisor, VaultStatus } from "../src/obsidian/index.ts";
-import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF, makeVaultStatus } from "./helpers/vaultStatus.ts";
+import { makeVaultStatus, TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "./helpers/vaultStatus.ts";
 
 interface ReadyzBody {
   readonly ok: boolean;

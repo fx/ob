@@ -1,5 +1,9 @@
 id: no-raw-tempdir
 language: TypeScript
+files:
+  - test/**
+ignores:
+  - test/helpers/tmp.ts
 severity: error
 message: A test makes its temporary directories with tempDir from test/helpers/tmp.ts, which removes them when the file ends. See docs/specs/architecture/index.md#test-trustworthiness
 rule:

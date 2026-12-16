@@ -1,4 +1,4 @@
-import { stat as fsStat, readFile, readdir } from "node:fs/promises";
+import { stat as fsStat, readdir, readFile } from "node:fs/promises";
 import { join, resolve as resolvePath } from "node:path";
 import type { SyncWatchdogConfig } from "../config/index.ts";
 import type { Logger } from "../log.ts";

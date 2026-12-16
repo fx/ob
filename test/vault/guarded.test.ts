@@ -3,12 +3,12 @@ import { appendFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSy
 import { join } from "node:path";
 import { DocNotFoundError, InvalidPathError } from "../../src/errors.ts";
 import {
-  type GuardedReadOptions,
-  type GuardedReadResult,
-  OversizeReadError,
   dropGuarded,
   dropUnlessIndexable,
+  type GuardedReadOptions,
+  type GuardedReadResult,
   guardedRead,
+  OversizeReadError,
 } from "../../src/vault/guarded.ts";
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { type VaultPath, vaultPath } from "../../src/vault/path.ts";

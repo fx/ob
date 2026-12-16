@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AlreadyExistsError,
+  assertSafeRelativePath,
   DocNotFoundError,
   ERROR_CODES,
   FolderNotEmptyError,
@@ -15,7 +16,6 @@ import {
   PatchNoMatchError,
   UnsupportedMediaTypeError,
   VaultNotFoundError,
-  assertSafeRelativePath,
 } from "../src/errors.ts";
 
 describe("assertSafeRelativePath", () => {

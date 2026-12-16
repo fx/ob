@@ -5,7 +5,7 @@ import { astGrep } from "./helpers/astGrep.ts";
 import { tempDir } from "./helpers/tmp.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const RULE = join(ROOT, "no-wall-clock.yml");
+const RULE = join(ROOT, "rules", "no-wall-clock.yml");
 
 interface Finding {
   readonly file: string;

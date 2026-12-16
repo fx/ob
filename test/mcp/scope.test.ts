@@ -15,12 +15,12 @@ import { isIndexablePath } from "../../src/indexer/scanner.ts";
 import type { McpRoutesDeps } from "../../src/mcp/index.ts";
 import type { ResourceHandler } from "../../src/mcp/resources.ts";
 import {
-  type McpScope,
-  type ScopeParseResult,
   assertScopeRootSafe,
   guardResourceHandler,
   guardToolDefinition,
+  type McpScope,
   parseScope,
+  type ScopeParseResult,
   scopeDeps,
   scopeKey,
   scopeRootPath,
@@ -30,11 +30,11 @@ import { tool } from "../../src/mcp/tool.ts";
 import { listVaultsTool } from "../../src/mcp/tools/list_vaults.ts";
 import { vaultStatusTool } from "../../src/mcp/tools/vault_status.ts";
 import type { Supervisor, VaultStatus } from "../../src/obsidian/index.ts";
-import { readFile, writeFile } from "../../src/vault/files.ts";
 import type { VaultDescriptor } from "../../src/vault/files.ts";
+import { readFile, writeFile } from "../../src/vault/files.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { deletePath, listPaths } from "../../src/vault/paths.ts";
-import { type StatusDeps, listVaults, vaultStatus } from "../../src/vault/status.ts";
+import { listVaults, type StatusDeps, vaultStatus } from "../../src/vault/status.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { makeVaultStatus } from "../helpers/vaultStatus.ts";
 

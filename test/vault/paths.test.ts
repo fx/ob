@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import {
@@ -14,17 +13,17 @@ import { type PathOpHooks, type VaultServiceDeps, writeFile } from "../../src/va
 import { nextWaiter, pathLockKey, withPathLock } from "../../src/vault/lock.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import {
-  type PathEntry,
   comparePaths,
   deletePath,
   failListing,
   listPaths,
   lstatOrNull,
+  type PathEntry,
   walkVaultEntries,
 } from "../../src/vault/paths.ts";
 import { lstatDestination } from "../../src/vault/publish.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { type VaultFixture, guardAt, makeVaultFixture, permissionDenied } from "./helpers.ts";
+import { guardAt, makeVaultFixture, permissionDenied, type VaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);

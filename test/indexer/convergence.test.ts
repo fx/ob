@@ -17,7 +17,7 @@ import type { Embedder } from "../../src/embeddings/index.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import { readIndexable, scanVault, walkVault } from "../../src/indexer/scanner.ts";
 import { openVaultStore } from "../../src/indexer/store.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { startSupervisor } from "../../src/obsidian/index.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
@@ -75,7 +75,7 @@ async function storedHashes(dataDir: string, slug: string): Promise<Map<string, 
     for (const [path, fp] of await store.fingerprints()) out.set(path, fp.sha256);
     return out;
   } finally {
-    store.close();
+    void store.close();
   }
 }
 

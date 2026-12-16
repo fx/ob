@@ -7,10 +7,10 @@ import type { Embedder } from "../../src/embeddings/index.ts";
 import { EmbedderError } from "../../src/errors.ts";
 import type { Chunk } from "../../src/indexer/chunker.ts";
 import { createInFlight, startIndexer } from "../../src/indexer/index.ts";
-import { EmbedBatcher, SINGLE_FAILURE_LIMIT, buildPipeline } from "../../src/indexer/pipeline.ts";
-import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
+import { buildPipeline, EmbedBatcher, SINGLE_FAILURE_LIMIT } from "../../src/indexer/pipeline.ts";
+import { openVaultStore, type VaultStore } from "../../src/indexer/store.ts";
 import type { WatcherEvent, WatcherHandle } from "../../src/indexer/watcher.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";
@@ -241,8 +241,8 @@ describe("failed paths are retried", () => {
       { sleep: async () => undefined, batchWindowMs: 1, ...retry },
     );
     cleanup.push(async () => {
-      pipe.markStopped();
-      store.close();
+      void pipe.markStopped();
+      void store.close();
     });
     return { root, store, pipe };
   }
@@ -339,8 +339,8 @@ describe("failed paths are retried", () => {
       { sleep: async () => undefined, batchWindowMs: 50, retryBaseMs: 10, retryMaxMs: 40 },
     );
     cleanup.push(async () => {
-      pipe.markStopped();
-      store.close();
+      void pipe.markStopped();
+      void store.close();
     });
     const names = ["bad1", "bad2", "good1", "good2"];
     for (const name of names) {
@@ -421,8 +421,8 @@ describe("failed paths are retried", () => {
       { sleep: async () => undefined, retryBaseMs: 10 },
     );
     cleanup.push(async () => {
-      pipe.markStopped();
-      store.close();
+      void pipe.markStopped();
+      void store.close();
     });
     await expect(pipe.remove("gone.md")).rejects.toThrow("store busy");
     await waitFor(() => pipe.unindexed() === 0);
@@ -435,7 +435,7 @@ describe("failed paths are retried", () => {
     emb.up = false;
     await expect(pipe.upsert(join(root, "a.md"), "a.md")).rejects.toBeDefined();
     const calls = emb.calls.length;
-    pipe.markStopped();
+    void pipe.markStopped();
     await quietPeriod(100);
     expect(emb.calls.length).toBe(calls);
   });

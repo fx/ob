@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeFifo } from "../helpers/fifo.ts";
 import type { McpFixture } from "../mcp/helpers.ts";
-import { type ParityResult, callMcp, callRestJson, makeParityFixture } from "./helpers.ts";
+import { callMcp, callRestJson, makeParityFixture, type ParityResult } from "./helpers.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {

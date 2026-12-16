@@ -1,0 +1,158 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { astGrepLauncher } from "./helpers/astGrep.ts";
+import { shellQuote } from "./helpers/scriptedOb.ts";
+import { tempDir } from "./helpers/tmp.ts";
+
+const ROOT = join(import.meta.dir, "..");
+const MODULES = join(ROOT, "node_modules");
+const BIOME = join(MODULES, "@biomejs", "biome", "bin", "biome");
+const OXLINT = join(MODULES, "oxlint", "bin", "oxlint");
+const TSGOLINT = join(
+  MODULES,
+  "@oxlint-tsgolint",
+  `${process.platform}-${process.arch}`,
+  "tsgolint",
+);
+
+function project(name: string, files: Record<string, string>): string {
+  const dir = tempDir(name);
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  return dir;
+}
+
+function run(
+  args: readonly string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): { code: number; out: string } {
+  const r = Bun.spawnSync([process.execPath, "--no-env-file", ...args], {
+    cwd,
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return { code: r.exitCode, out: `${r.stdout.toString()}${r.stderr.toString()}` };
+}
+
+function rename(awaited: boolean): string {
+  return [
+    'import { promises as fs } from "node:fs";',
+    "",
+    "export async function move(from: string, to: string): Promise<void> {",
+    `  ${awaited ? "await " : ""}fs.rename(from, to);`,
+    "}",
+    "",
+  ].join("\n");
+}
+
+function oxlint(source: string): { code: number; out: string } {
+  const dir = project("lint-oxlint", {
+    ".oxlintrc.json": readFileSync(join(ROOT, ".oxlintrc.json"), "utf8"),
+    "tsconfig.json": JSON.stringify({
+      extends: join(ROOT, "tsconfig.json"),
+      compilerOptions: { typeRoots: [join(MODULES, "@types")] },
+      include: ["src/**/*"],
+    }),
+    "src/vault/move.ts": source,
+  });
+  return run([OXLINT, "--type-aware", "--deny-warnings", "--format=unix", "src"], dir, {
+    OXLINT_TSGOLINT_PATH: TSGOLINT,
+  });
+}
+
+function biome(source: string): { code: number; out: string } {
+  const dir = project("lint-biome", {
+    "biome.json": readFileSync(join(ROOT, "biome.json"), "utf8"),
+    "package.json": readFileSync(join(ROOT, "package.json"), "utf8"),
+    "src/vault/move.ts": source,
+  });
+  return run([BIOME, "lint", "--vcs-enabled=false", "--colors=off", "src"], dir);
+}
+
+test("a filesystem rename whose await is dropped fails lint and names the line", () => {
+  const awaited = oxlint(rename(true));
+  expect(awaited.out).not.toContain("no-floating-promises");
+  expect(awaited.code).toBe(0);
+  const dropped = oxlint(rename(false));
+  expect(dropped.out).toContain("src/vault/move.ts:4:3");
+  expect(dropped.out).toContain("no-floating-promises");
+  expect(dropped.code).not.toBe(0);
+});
+
+test("an import of a package the manifest does not declare fails lint and names it", () => {
+  const declared = biome('import { z } from "zod";\n\nexport const name = z.string();\n');
+  expect(declared.out).not.toContain("noUndeclaredDependencies");
+  expect(declared.code).toBe(0);
+  const undeclared = biome('import leftPad from "left-pad";\n\nexport const pad = leftPad;\n');
+  expect(undeclared.out).toContain("src/vault/move.ts:1:");
+  expect(undeclared.out).toContain("noUndeclaredDependencies");
+  expect(undeclared.code).not.toBe(0);
+});
+
+const SCRIPTS = (
+  JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as {
+    scripts: Record<string, string>;
+  }
+).scripts;
+
+function repository(): { dir: string; sh: (script: string) => { code: number; out: string } } {
+  const files: Record<string, string> = {
+    ".gitignore": "data/\n",
+    "sgconfig.yml": readFileSync(join(ROOT, "sgconfig.yml"), "utf8"),
+    "src/clean.ts": "export const clean = 1;\n",
+  };
+  for (const name of readdirSync(join(ROOT, "rules"))) {
+    files[`rules/${name}`] = readFileSync(join(ROOT, "rules", name), "utf8");
+  }
+  const dir = project("lint-tracked", files);
+  const bin = tempDir("lint-bin");
+  writeFileSync(
+    join(bin, "ast-grep"),
+    `#!/bin/sh\nexec ${astGrepLauncher().map(shellQuote).join(" ")} "$@"\n`,
+  );
+  chmodSync(join(bin, "ast-grep"), 0o755);
+  const sh = (script: string): { code: number; out: string } => {
+    const r = Bun.spawnSync(["/bin/sh", "-c", script], {
+      cwd: dir,
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    return { code: r.exitCode, out: `${r.stdout.toString()}${r.stderr.toString()}` };
+  };
+  expect(sh("git init -q && git add -A").code).toBe(0);
+  return { dir, sh };
+}
+
+test("a violation in a tracked file under a hidden or an ignored folder fails lint", () => {
+  const { dir, sh } = repository();
+  const rules = SCRIPTS["lint:rules"] ?? "";
+  const comments = SCRIPTS["lint:comments"] ?? "";
+  expect(sh(rules).code).toBe(0);
+  expect(sh(comments).code).toBe(0);
+  mkdirSync(join(dir, ".github", "scripts"), { recursive: true });
+  mkdirSync(join(dir, "data"));
+  writeFileSync(join(dir, ".github", "scripts", "check.ts"), "export const a = 1; // note\n");
+  writeFileSync(
+    join(dir, "data", "kept.ts"),
+    'export const r = (s: string, x: string) => s.replace("a", x);\n',
+  );
+  writeFileSync(join(dir, "data", "cast.ts"), "export const c = undefined as unknown as string;\n");
+  expect(sh("git add .github && git add -f data").code).toBe(0);
+  const all = sh(rules);
+  expect(all.out).toContain(".github/scripts/check.ts");
+  expect(all.out).toContain("no-comments-typescript");
+  expect(all.out).toContain("data/kept.ts");
+  expect(all.out).toContain("literal-replacement-typescript");
+  expect(all.out).toContain("data/cast.ts");
+  expect(all.out).toContain("no-undefined-cast-typescript");
+  expect(all.code).not.toBe(0);
+  const banned = sh(comments);
+  expect(banned.out).toContain(".github/scripts/check.ts");
+  expect(banned.code).not.toBe(0);
+});

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   renameSync,
   symlinkSync,
   writeFileSync,
@@ -11,12 +11,12 @@ import {
 import { join } from "node:path";
 import { InvalidPathError } from "../../src/errors.ts";
 import { copyPath } from "../../src/vault/copy.ts";
-import { type VaultServiceDeps, patchFile, readFile } from "../../src/vault/files.ts";
+import { patchFile, readFile, type VaultServiceDeps } from "../../src/vault/files.ts";
 import { grep } from "../../src/vault/grep.ts";
 import type { GuardSite } from "../../src/vault/guarded.ts";
 import { deletePath, listPaths, movePath } from "../../src/vault/paths.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { type VaultFixture, makeVaultFixture } from "./helpers.ts";
+import { makeVaultFixture, type VaultFixture } from "./helpers.ts";
 
 const PREFIX = "a/b";
 

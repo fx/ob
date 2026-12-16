@@ -160,11 +160,11 @@ describe("src/server.ts entrypoint (import.meta.main guard)", () => {
       },
     });
     cleanup.push(async () => {
-      embeddings.stop(true);
+      void embeddings.stop(true);
     });
     const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
     const port = probe.port;
-    probe.stop(true);
+    void probe.stop(true);
 
     const proc = spawnEntry(
       isolatedEnv({

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
-  type TransformersModule,
-  type TransformersPipeline,
   buildTransformersEmbedder,
   importTransformers,
   realLoadPipeline,
+  type TransformersModule,
+  type TransformersPipeline,
 } from "../../src/embeddings/transformers.ts";
 import { EmbedderError } from "../../src/errors.ts";
 

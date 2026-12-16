@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createLogger } from "../../src/log.ts";
 import {
   type Backoff,
-  DEFAULT_BACKOFF,
   backoffDelay,
+  DEFAULT_BACKOFF,
   runWithBackoff,
   sleepUnlessAborted,
 } from "../../src/obsidian/backoff.ts";

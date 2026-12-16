@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type StatusDeps, listVaults } from "../../vault/status.ts";
+import { listVaults, type StatusDeps } from "../../vault/status.ts";
 import { type ToolDefinition, tool } from "../tool.ts";
 
 const Input = z.object({}).strict();

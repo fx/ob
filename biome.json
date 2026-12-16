@@ -1,25 +1,26 @@
 {
-  "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
     "useIgnoreFile": true
   },
   "files": {
-    "include": ["src/**", "test/**"],
-    "ignore": [
-      "node_modules/**",
-      "dist/**",
-      "data/**",
-      "coverage/**",
-      "**/*.md",
-      "bun.lockb",
-      "bun.lock",
-      "package-lock.json",
-      "yarn.lock",
-      "pnpm-lock.yaml",
-      ".tailscale/**",
-      "site/**"
+    "includes": [
+      "**/src/**",
+      "**/test/**",
+      "!**/node_modules",
+      "!**/dist",
+      "!**/data",
+      "!**/coverage",
+      "!**/*.md",
+      "!**/bun.lockb",
+      "!**/bun.lock",
+      "!**/package-lock.json",
+      "!**/yarn.lock",
+      "!**/pnpm-lock.yaml",
+      "!**/.tailscale",
+      "!**/site"
     ]
   },
   "formatter": {
@@ -31,15 +32,16 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "complexity": {
         "noUselessConstructor": "off"
       },
       "suspicious": {
         "noExplicitAny": "error",
-        "noSkippedTests": "error"
+        "noSkippedTests": "error",
+        "noUnassignedVariables": "error"
       },
-      "nursery": {
+      "style": {
         "noRestrictedImports": {
           "level": "error",
           "options": {
@@ -48,7 +50,11 @@
               "js-yaml": "Frontmatter is read and written only through src/frontmatter.ts."
             }
           }
-        }
+        },
+        "noCommonJs": "error"
+      },
+      "correctness": {
+        "noUndeclaredDependencies": "error"
       }
     }
   },
@@ -59,16 +65,59 @@
       "trailingCommas": "all"
     }
   },
-  "organizeImports": {
-    "enabled": true
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
   },
   "overrides": [
     {
-      "include": ["src/frontmatter.ts"],
+      "includes": ["**/src/frontmatter.ts"],
       "linter": {
         "rules": {
-          "nursery": {
+          "style": {
             "noRestrictedImports": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 47
+              }
+            },
+            "noExcessiveLinesPerFunction": {
+              "level": "error",
+              "options": {
+                "maxLines": 319
+              }
+            }
+          },
+          "style": {
+            "noExcessiveLinesPerFile": {
+              "level": "error",
+              "options": {
+                "maxLines": 877
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["test/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noTemplateCurlyInString": "off"
           }
         }
       }

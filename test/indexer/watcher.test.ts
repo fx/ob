@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type WatcherEvent, startWatcher } from "../../src/indexer/watcher.ts";
+import { startWatcher, type WatcherEvent } from "../../src/indexer/watcher.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { simulatedLatency, waitFor } from "../helpers/wait.ts";
 

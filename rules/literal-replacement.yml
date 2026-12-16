@@ -1,5 +1,7 @@
 id: literal-replacement-typescript
 language: TypeScript
+ignores:
+  - docs/**
 severity: error
 message: The replacement passed to replace or replaceAll must be a string literal or a function. See docs/specs/architecture/index.md#testing--lint
 rule:
@@ -23,6 +25,8 @@ rule:
 ---
 id: literal-replacement-tsx
 language: Tsx
+ignores:
+  - docs/**
 severity: error
 message: The replacement passed to replace or replaceAll must be a string literal or a function. See docs/specs/architecture/index.md#testing--lint
 rule:
@@ -46,6 +50,8 @@ rule:
 ---
 id: literal-replacement-javascript
 language: JavaScript
+ignores:
+  - docs/**
 severity: error
 message: The replacement passed to replace or replaceAll must be a string literal or a function. See docs/specs/architecture/index.md#testing--lint
 rule:

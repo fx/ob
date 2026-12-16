@@ -1,5 +1,7 @@
 id: no-undefined-cast-typescript
 language: TypeScript
+ignores:
+  - docs/**
 severity: error
 message: Do not cast undefined to another type through unknown. See docs/specs/architecture/index.md#testing--lint
 rule:
@@ -9,6 +11,8 @@ rule:
 ---
 id: no-undefined-cast-tsx
 language: Tsx
+ignores:
+  - docs/**
 severity: error
 message: Do not cast undefined to another type through unknown. See docs/specs/architecture/index.md#testing--lint
 rule:

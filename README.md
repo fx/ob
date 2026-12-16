@@ -285,7 +285,7 @@ project got from greenfield to today.
 
 Every tool version lives once, in `mise.toml`: Bun, Node, `obsidian-headless`,
 hadolint, actionlint, shellcheck, zizmor and lychee, and the minimum mise
-version. `package.json` pins the npm dependencies (`@biomejs/biome`,
+version. `package.json` pins the npm dependencies (`@biomejs/biome`, `oxlint`,
 `@ast-grep/cli`, `typescript`, runtime deps). The `Dockerfile` keeps its own
 `BUN_VERSION`, `NODE_VERSION` and `OBSIDIAN_HEADLESS_VERSION` arguments and its
 base image digests; `test/tool-versions.test.ts` fails when any copy of a
@@ -360,10 +360,10 @@ are not part of the release path.
 |--------|----------|---------|
 | `RELEASE_PLEASE_TOKEN` | recommended | A user PAT or GitHub App token used by `release-please.yml`. The default `GITHUB_TOKEN` cannot trigger downstream `pull_request` / `push` workflows, so without this secret the release PR will not get CI and the `vX.Y.Z` tag release-please cuts will not trigger `docker.yml` (and therefore the semver image tags `:X.Y.Z` / `:X.Y` / `:X` / `:latest` will not be published). With it provisioned, the full chain is automated. The workflow falls back to `GITHUB_TOKEN` if the secret is unset, so `release-please.yml` will still maintain the release PR — just not chain into CI / Docker. |
 
-`bun run lint` runs Biome, the comment check and `hadolint Dockerfile`. The
-comment check, `bun run lint:comments`, fails on any comment in a tracked code
-or config file (ast-grep for parsed languages, `git grep` for the rest and for
-ast-grep's own ignore directive); see
+`bun run lint` runs Biome, oxlint, the ast-grep rules under `rules/`, the comment
+check and `hadolint Dockerfile`. The comment check, `bun run lint:comments`,
+fails on any comment in a tracked code or config file (ast-grep for parsed
+languages, `git grep` for the rest and for ast-grep's own ignore directive); see
 [Code Comments](docs/specs/architecture/index.md#code-comments) for what it
 covers and the few directives it allows. `bun run lint:workflows` runs
 actionlint and zizmor over `.github/` (zizmor reads `.github/zizmor.yml`), and

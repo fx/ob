@@ -9,17 +9,17 @@ import { EmbedderError } from "../../src/errors.ts";
 import { type Chunk, chunkMarkdown } from "../../src/indexer/chunker.ts";
 import { startIndexer } from "../../src/indexer/index.ts";
 import {
+  buildPipeline,
   EMBED_BATCH_MAX_CHUNKS,
   EmbedBatcher,
   NOTE_CONCURRENCY,
   NoteQueue,
   NoteQueueStoppedError,
-  buildPipeline,
 } from "../../src/indexer/pipeline.ts";
 import { scanVault } from "../../src/indexer/scanner.ts";
-import { type VaultStore, openVaultStore } from "../../src/indexer/store.ts";
+import { openVaultStore, type VaultStore } from "../../src/indexer/store.ts";
 import type { WatcherEvent, WatcherHandle } from "../../src/indexer/watcher.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import { vaultPath } from "../../src/vault/path.ts";
 import { tempDir } from "../helpers/tmp.ts";
 import { TEST_SYNC_HEALTH, TEST_WATCHDOG_OFF } from "../helpers/vaultStatus.ts";

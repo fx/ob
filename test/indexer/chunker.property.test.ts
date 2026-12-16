@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
-import { MAX_CHUNK_CHARS, chunkMarkdown } from "../../src/indexer/chunker.ts";
+import { chunkMarkdown, MAX_CHUNK_CHARS } from "../../src/indexer/chunker.ts";
 
 type Block =
   | { readonly kind: "heading"; readonly level: number }

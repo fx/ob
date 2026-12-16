@@ -1,7 +1,7 @@
 import type { Config } from "../config/index.ts";
 import { EmbedderError } from "../errors.ts";
-import { type OpenAIDeps, buildOpenAIEmbedder } from "./openai.ts";
-import { type TransformersDeps, buildTransformersEmbedder } from "./transformers.ts";
+import { buildOpenAIEmbedder, type OpenAIDeps } from "./openai.ts";
+import { buildTransformersEmbedder, type TransformersDeps } from "./transformers.ts";
 
 export interface Embedder {
   readonly dim: number;

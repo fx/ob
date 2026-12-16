@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { SyncWatchdogConfig } from "../../src/config/index.ts";
 import { buildHttpApp } from "../../src/http/index.ts";
 import type { Indexer, IndexerStatus } from "../../src/indexer/index.ts";
-import { type Logger, createLogger } from "../../src/log.ts";
+import { createLogger, type Logger } from "../../src/log.ts";
 import {
   DEFAULT_CRASH_LOOP,
   DEFAULT_STALL_KILL_GRACE_MS,
@@ -13,7 +13,7 @@ import {
 import type { Supervisor } from "../../src/obsidian/index.ts";
 import { DISABLED_SYNC_WATCHDOG } from "../../src/obsidian/watchdog.ts";
 import { createFakeSpawner } from "../helpers/fakeSpawner.ts";
-import { type FakeWatchdogFs, createFakeWatchdogFs } from "../helpers/fakeWatchdogFs.ts";
+import { createFakeWatchdogFs, type FakeWatchdogFs } from "../helpers/fakeWatchdogFs.ts";
 
 const VAULT = { name: "v", slug: "v", path: "/data/vaults/v" };
 const SYNC_DIR = "/cfg/obsidian-headless/sync";

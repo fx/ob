@@ -3,8 +3,8 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -15,11 +15,11 @@ import { join } from "node:path";
 import { AlreadyExistsError, InvalidPathError } from "../../src/errors.ts";
 import { copyPath } from "../../src/vault/copy.ts";
 import {
-  type VaultServiceDeps,
   appendFile,
   patchFile,
   readFile,
   sha256,
+  type VaultServiceDeps,
   writeFile,
 } from "../../src/vault/files.ts";
 import { createFolder } from "../../src/vault/folders.ts";
@@ -30,7 +30,7 @@ import { deletePath, movePath } from "../../src/vault/paths.ts";
 import { publishFile } from "../../src/vault/publish.ts";
 import { makeFifo } from "../helpers/fifo.ts";
 import { tempDir } from "../helpers/tmp.ts";
-import { type VaultFixture, guardAt, makeVaultFixture } from "./helpers.ts";
+import { guardAt, makeVaultFixture, type VaultFixture } from "./helpers.ts";
 
 function put(root: string, rel: string, content = "x"): void {
   const abs = join(root, rel);

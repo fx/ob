@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { promises as fs, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, promises as fs, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DocNotFoundError,

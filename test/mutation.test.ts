@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempDir } from "./helpers/tmp.ts";
 import {
-  type MutationModule,
   checkModule,
+  type MutationModule,
   moduleScore,
   readModules,
   runWithScratch,

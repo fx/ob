@@ -3,8 +3,8 @@ import { NEVER_ABORTED, type OneShotDeps, runOneShot } from "./oneshot.ts";
 import { redact, redactingLogger, secretsOf } from "./redact.ts";
 import { checkSetupStatus } from "./status.ts";
 
-export { DEFAULT_BACKOFF, backoffDelay } from "./backoff.ts";
 export type { Backoff } from "./backoff.ts";
+export { backoffDelay, DEFAULT_BACKOFF } from "./backoff.ts";
 export type SetupBackoff = Backoff;
 
 export class SetupTransientError extends Error {

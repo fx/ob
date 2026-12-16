@@ -1,5 +1,9 @@
 id: no-fixed-sleep
 language: TypeScript
+files:
+  - test/**
+ignores:
+  - test/helpers/wait.ts
 severity: error
 message: A test waits for a condition, not for a time. Use waitFor, nextMacrotask, simulatedLatency, quietPeriod or heartbeat from test/helpers/wait.ts. See docs/specs/architecture/index.md#test-trustworthiness
 utils:
