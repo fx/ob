@@ -215,25 +215,26 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
 
   const runtimes = new Map<string, VaultRuntime>();
 
-  const failVault = (rt: VaultRuntime, e: unknown): void => {
-    rt.state = "failed";
-    log.error("indexer: vault failed", { vault: rt.slug, error: errorMessage(e) });
-  };
-
   const makeUnavailable = (rt: VaultRuntime, e: unknown): void => {
     rt.unavailable = errorMessage(e);
-    failVault(rt, e);
+    rt.state = "failed";
+    log.error("indexer: vault failed", { vault: rt.slug, error: rt.unavailable });
   };
 
-  const teardown = async (rt: VaultRuntime): Promise<void> => {
-    const live = rt.live;
-    if (live === null) return;
+  const teardown = async (live: LiveVault, inFlight: InFlight): Promise<void> => {
     live.pipeline.markStopped();
     await live.watcher.stop().catch(() => undefined);
-    await rt.inFlight.drain();
+    await inFlight.drain();
     try {
       await live.store.close();
     } catch {}
+  };
+
+  const disable = async (rt: VaultRuntime, e: unknown): Promise<void> => {
+    const live = rt.live;
+    rt.live = null;
+    makeUnavailable(rt, e);
+    if (live !== null) await teardown(live, rt.inFlight);
   };
 
   const startVault = async (vault: VaultConfig, rt: VaultRuntime): Promise<void> => {
@@ -279,9 +280,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
     try {
       await pipeline.hydrateCounters();
     } catch (e) {
-      await teardown(rt);
-      rt.live = null;
-      makeUnavailable(rt, e);
+      await disable(rt, e);
       return;
     }
     rt.readyPromise = (async (): Promise<void> => {
@@ -308,7 +307,7 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
         rt.state = "ready";
         await store.upkeep?.();
       } catch (e) {
-        failVault(rt, e);
+        await disable(rt, e);
       }
     })();
   };
@@ -329,7 +328,11 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
       await startVault(vault, rt);
     }
   } catch (e) {
-    await Promise.allSettled(Array.from(runtimes.values(), teardown));
+    await Promise.allSettled(
+      Array.from(runtimes.values(), (rt) =>
+        rt.live === null ? undefined : teardown(rt.live, rt.inFlight),
+      ),
+    );
     throw e;
   }
 
@@ -456,11 +459,12 @@ export async function startIndexer(cfg: Config, deps: IndexerDeps): Promise<Inde
           Promise.allSettled(
             Array.from(runtimes.values(), async (rt) => {
               const live = rt.live;
-              if (live === null) return;
-              await live.watcher.stop();
-              await rt.inFlight.drain();
+              if (live !== null) {
+                await live.watcher.stop();
+                await rt.inFlight.drain();
+              }
               await rt.readyPromise;
-              await live.store.close();
+              await rt.live?.store.close();
             }),
           ),
           stopTimeoutMs,
