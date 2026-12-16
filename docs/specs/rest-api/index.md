@@ -160,7 +160,7 @@ One reading of frontmatter applies everywhere a note is interpreted: the JSON re
 - Reading a note MUST NOT execute any part of it, and MUST NOT construct anything but plain data from it.
 - A block whose aliases expand to more than 10,000 values counts as no frontmatter, because a few hundred bytes of nested aliases can otherwise expand without limit.
 - Reading MUST NOT fail because of a note's frontmatter, and reading the same bytes twice gives the same answer. No parsed note is kept after the request or reindex that read it.
-- `content` followed by a write of the same `content` and `frontmatter` gives a note that reads back with an equal `content` and `frontmatter`, for any keys and any JSON values. With an empty `frontmatter` the content is written as it is, with no block in front. Comments and formatting inside the YAML are not preserved by such a write; `PATCH` is the edit that preserves them.
+- `content` followed by a write of the same `content` and `frontmatter` gives a note that reads back with an equal `content` and `frontmatter`, for any keys and any JSON values. With an empty `frontmatter` the content is written as it is, with no block in front, unless the content itself begins with a block that would read as frontmatter; then an empty block is written in front of it, so the round trip holds. Comments and formatting inside the YAML are not preserved by such a write; `PATCH` is the edit that preserves them.
 
 #### Scenario: A note cannot run code
 

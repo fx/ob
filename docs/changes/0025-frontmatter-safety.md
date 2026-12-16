@@ -70,9 +70,9 @@ Skipping or weakening any of these rules to land the PR MUST be treated as a bug
 ## Tasks
 
 - [ ] Add `src/frontmatter.ts` and move every caller to it; declare `js-yaml` and its types at exact versions; remove `gray-matter`.
-  - [ ] Table test over block shapes, each read twice: YAML mapping, empty, comment only, unclosed, scalar, list, invalid YAML, duplicate key, `---js`, `---javascript`, `---JS`, `---json`, `---toml`, CRLF line ends, byte-order mark, `---` later in the body, nested aliases past the limit. Every row asserts `content`, `frontmatter`, and that no byte of the note is missing from the two.
+  - [ ] Table test over block shapes, each read twice: YAML mapping, empty, comment only, unclosed, scalar, list, invalid YAML, duplicate key, `---js`, `---javascript`, `---JS`, `---json`, `---toml`, CRLF line ends, byte-order mark, `---` later in the body, nested aliases past the limit, an empty block followed by a second YAML block. Every row asserts `content`, `frontmatter`, and that no byte of the note is missing from the two.
   - [ ] Security test: a `---js` note that would set a global, sent through the indexer, the JSON read and MCP `read_file`, sets nothing.
-  - [ ] Round-trip test: keys needing quotes (`see: also`, `yes`, `null`, a number, a key with a newline, an empty key) and nested values read back equal after a write, and three cycles leave the bytes of the third equal to the first.
+  - [ ] Round-trip test: keys needing quotes (`see: also`, `yes`, `null`, a number, a key with a newline, an empty key), nested values, and an empty `frontmatter` with content that begins with a YAML block read back equal after a write, and three cycles leave the bytes of the third equal to the first.
   - [ ] Memory: parsing the same note in many versions keeps no reference (no module-level store in `src/frontmatter.ts`).
 - [ ] Ban both libraries outside `src/frontmatter.ts` with Biome `noRestrictedImports` (nursery in 1.9.4). Measured on `gray-matter`: 3 hits today, all real.
 - [ ] Release notes: say that notes could execute code, and that deployments with untrusted writers should upgrade.
