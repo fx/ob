@@ -28,10 +28,10 @@
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
     "@lancedb/lancedb": "0.42.1",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "apache-arrow": "21.2.0",
-    "chokidar": "6.0.0",
-    "hono": "5.0.0",
+    "chokidar": "6.0.1",
+    "hono": "5.0.3",
     "js-yaml": "3.15.3",
     "remark": "15.0.1",
     "remark-frontmatter": "5.0.0",
@@ -43,15 +43,15 @@
   "devDependencies": {
     "@ast-grep/cli": "0.51.4",
     "@biomejs/biome": "2.6.11",
-    "@stryker-mutator/core": "10.1.1",
-    "@types/bun": "1.4.5",
+    "@stryker-mutator/core": "10.2.0",
+    "@types/bun": "1.5.0",
     "@types/js-yaml": "3.12.10",
     "fast-check": "4.11.0",
-    "knip": "6.56.0",
-    "oxc-parser": "0.162.0",
+    "knip": "6.57.0",
+    "oxc-parser": "0.163.0",
     "oxlint": "1.98.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "typescript": "7.0.2"
+    "oxlint-tsgolint": "7.1.2000",
+    "typescript": "7.1.2"
   },
   "overrides": {
     "adm-zip": "0.6.1",
